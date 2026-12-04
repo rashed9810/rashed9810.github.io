@@ -1,0 +1,197 @@
+---
+// "Meaning map": sentences placed so that similar meanings sit close.
+// Pick a question; it lands on the map and the k nearest sentences are
+// retrieved. Real embeddings have hundreds of dimensions; this is a 2-D sketch.
+type Pt = { id: number; text: string; x: number; y: number; group: 0 | 1 | 2 };
+const points: Pt[] = [
+  { id: 1, text: 'বিড়াল দুধ খায়', x: 92, y: 78, group: 0 },
+  { id: 2, text: 'বিড়ালছানা দুধ পছন্দ করে', x: 140, y: 58, group: 0 },
+  { id: 3, text: 'My cat loves milk', x: 118, y: 118, group: 0 },
+  { id: 4, text: 'কুকুর হাড় চিবায়', x: 182, y: 140, group: 0 },
+  { id: 5, text: 'শেয়ারবাজারে দরপতন', x: 392, y: 66, group: 1 },
+  { id: 6, text: 'সূচক ৩% কমেছে', x: 452, y: 98, group: 1 },
+  { id: 7, text: 'Stock prices fell', x: 372, y: 116, group: 1 },
+  { id: 8, text: 'বছরে ১৪ দিন sick leave', x: 352, y: 258, group: 2 },
+  { id: 9, text: 'অসুস্থ হলে সার্টিফিকেট লাগে', x: 300, y: 296, group: 2 },
+  { id: 10, text: 'Casual leave ১০ দিন', x: 412, y: 296, group: 2 },
+  { id: 11, text: 'Annual leave policy', x: 430, y: 236, group: 2 },
+];
+const queries = [
+  { text: 'বিড়াল কী খেতে ভালোবাসে?', x: 110, y: 90 },
+  { text: 'অসুস্থতায় কয় দিন ছুটি?', x: 334, y: 272 },
+  { text: 'বাজার কেন পড়ল?', x: 408, y: 88 },
+  { text: 'ছুটির দিনে বিড়ালের যত্ন', x: 238, y: 196 },
+];
+const groups = ['পোষা প্রাণী', 'শেয়ারবাজার', 'ছুটির নিয়ম (HR)'];
+const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+---
+<div class="em" data-em data-points={JSON.stringify(points)} data-queries={JSON.stringify(queries)}>
+  <div class="em-qs" role="radiogroup" aria-label="প্রশ্ন বেছে নিন">
+    {queries.map((q, i) => <button type="button" class="fig-btn" role="radio" aria-checked="false" data-q={i}>{q.text}</button>)}
+  </div>
+
+  <svg class="em-map" viewBox="0 0 520 340" role="img" aria-label="অর্থের মানচিত্র: একই বিষয়ের বাক্য কাছাকাছি">
+    <defs>
+      <pattern id="em-grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="rgb(255 255 255 / 0.04)" /></pattern>
+    </defs>
+    <rect width="520" height="340" rx="12" fill="url(#em-grid)" />
+    <ellipse class="em-zone z0" cx="138" cy="98" rx="92" ry="68" />
+    <ellipse class="em-zone z1" cx="412" cy="90" rx="82" ry="52" />
+    <ellipse class="em-zone z2" cx="372" cy="270" rx="104" ry="58" />
+    <text class="em-zone-lab" x="48" y="26">{groups[0]}</text>
+    <text class="em-zone-lab" x="364" y="26">{groups[1]}</text>
+    <text class="em-zone-lab" x="268" y="334">{groups[2]}</text>
+    <g data-lines></g>
+    {points.map((p) => (
+      <g class="em-pt" data-id={p.id} data-g={p.group} transform={`translate(${p.x} ${p.y})`}>
+        <circle r="11" />
+        <text class="em-n" text-anchor="middle" dy="4">{bn(p.id)}</text>
+      </g>
+    ))}
+    <g class="em-q" data-qmark style="transform: translate(260px, 170px)" opacity="0">
+      <circle class="em-q-halo" r="18" />
+      <path d="M0-10 2.9-3.1 10-3.1 4.3 1.2 6.4 8.1 0 3.9-6.4 8.1-4.3 1.2-10-3.1-2.9-3.1Z" />
+    </g>
+  </svg>
+
+  <label class="fig-range em-k">
+    <span>top-k = <output data-kout>৩</output> (কয়টা সবচেয়ে কাছের বাক্য আনবে)</span>
+    <input type="range" min="1" max="5" value="3" data-k />
+  </label>
+
+  <div class="em-bottom">
+    <ol class="em-legend">
+      {points.map((p) => (
+        <li data-id={p.id} data-g={p.group}><span class="em-dot">{bn(p.id)}</span>{p.text}</li>
+      ))}
+    </ol>
+    <div class="fig-note em-result" aria-live="polite" data-result>
+      <strong>উপরে একটা প্রশ্ন বেছে নিন</strong>
+      <span>প্রশ্নটাও একই model দিয়ে vector হবে, তারপর মানচিত্রে তার সবচেয়ে কাছের বাক্যগুলো খোঁজা হবে।</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { onVisible, reducedMotion } from '../player';
+  type Pt = { id: number; text: string; x: number; y: number; group: number };
+  type Q = { text: string; x: number; y: number };
+  const bn = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+  const NS = 'http://www.w3.org/2000/svg';
+
+  document.querySelectorAll<HTMLElement>('[data-em]').forEach((root) => {
+    const pts: Pt[] = JSON.parse(root.dataset.points!);
+    const qs: Q[] = JSON.parse(root.dataset.queries!);
+    const lines = root.querySelector<SVGGElement>('[data-lines]')!;
+    const qmark = root.querySelector<SVGGElement>('[data-qmark]')!;
+    const kIn = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const result = root.querySelector<HTMLElement>('[data-result]')!;
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-q]')];
+    let current = -1;
+
+    const run = (qi: number) => {
+      current = qi;
+      const q = qs[qi];
+      const k = Number(kIn.value);
+      root.querySelector('[data-kout]')!.textContent = bn(k);
+      btns.forEach((b, i) => { b.setAttribute('aria-checked', String(i === qi)); b.classList.toggle('is-on', i === qi); });
+      qmark.setAttribute('opacity', '1');
+      qmark.style.transform = `translate(${q.x}px, ${q.y}px)`;
+
+      const ranked = pts
+        .map((p) => ({ p, d: Math.hypot(p.x - q.x, p.y - q.y) }))
+        .sort((a, b) => a.d - b.d);
+      const top = ranked.slice(0, k);
+      const maxD = Math.hypot(520, 340);
+
+      lines.replaceChildren(
+        ...top.map(({ p }, i) => {
+          const l = document.createElementNS(NS, 'line');
+          l.setAttribute('x1', String(q.x)); l.setAttribute('y1', String(q.y));
+          l.setAttribute('x2', String(p.x)); l.setAttribute('y2', String(p.y));
+          l.setAttribute('class', 'em-line');
+          l.style.setProperty('--len', String(Math.hypot(p.x - q.x, p.y - q.y)));
+          l.style.animationDelay = `${300 + i * 180}ms`;
+          return l;
+        }),
+      );
+      const hit = new Set(top.map((t) => t.p.id));
+      root.querySelectorAll<SVGGElement | HTMLElement>('[data-id]').forEach((el) => el.classList.toggle('is-hit', hit.has(Number(el.dataset.id))));
+      root.classList.add('has-q');
+
+      const groupsHit = new Set(top.map((t) => t.p.group));
+      result.replaceChildren();
+      const title = document.createElement('strong');
+      title.textContent = `“${q.text}”-এর top-${bn(k)}:`;
+      const ol = document.createElement('ol');
+      ol.className = 'em-ranked';
+      top.forEach(({ p, d }, i) => {
+        const li = document.createElement('li');
+        li.textContent = `${bn(i + 1)}. ${p.text}`;
+        const s = document.createElement('span');
+        s.textContent = ` similarity ≈ ${bn((1 - d / maxD).toFixed(2))}`;
+        li.append(s);
+        ol.append(li);
+      });
+      const tip = document.createElement('span');
+      tip.className = 'em-tip';
+      tip.textContent = groupsHit.size > 1
+        ? 'লক্ষ করুন: প্রশ্নটা দুই বিষয়ের মাঝখানে, তাই ভিন্ন বিষয়ের বাক্যও চলে এসেছে। এজন্য পরে reranking আর metadata filter লাগে।'
+        : 'শব্দ না মিললেও (যেমন ইংরেজি বাক্য) অর্থ মিললে কাছে থাকে — এটাই semantic search।';
+      result.append(title, ol, tip);
+    };
+
+    btns.forEach((b, i) => b.addEventListener('click', () => run(i)));
+    kIn.addEventListener('input', () => { if (current >= 0) run(current); else root.querySelector('[data-kout]')!.textContent = bn(kIn.value); });
+    if (!reducedMotion()) onVisible(root, () => { if (current < 0) run(0); });
+  });
+</script>
+
+<style>
+  .em { display: grid; gap: 1rem; }
+  .em-qs { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .em-map { width: 100%; height: auto; border-radius: 12px; background: var(--color-night); border: 1px solid var(--color-rule); overflow: visible; }
+  .em-zone { stroke-width: 1; stroke-dasharray: 4 5; }
+  .em-zone.z0 { fill: rgb(70 211 230 / 0.05); stroke: rgb(70 211 230 / 0.35); }
+  .em-zone.z1 { fill: rgb(240 198 116 / 0.05); stroke: rgb(240 198 116 / 0.35); }
+  .em-zone.z2 { fill: rgb(190 160 255 / 0.05); stroke: rgb(190 160 255 / 0.35); }
+  .em-zone-lab { font-size: 13px; font-weight: 600; fill: var(--color-faint) !important; }
+
+  @media (max-width: 640px) { .em-zone-lab { font-size: 19px; } .em-n { font-size: 14px; } }
+  .em-pt circle { stroke-width: 1.5; transition: r 0.3s, fill 0.3s, opacity 0.3s; }
+  .em-pt[data-g='0'] circle { fill: rgb(70 211 230 / 0.25); stroke: var(--color-signal); }
+  .em-pt[data-g='1'] circle { fill: rgb(240 198 116 / 0.25); stroke: #f0c674; }
+  .em-pt[data-g='2'] circle { fill: rgb(190 160 255 / 0.25); stroke: #bea0ff; }
+  .em-n { font-size: 11px; font-weight: 700; fill: var(--color-ink) !important; pointer-events: none; }
+  :global(.has-q) .em-pt:not(:global(.is-hit)) { opacity: 0.35; }
+  .em-pt:global(.is-hit) circle { r: 14; fill: var(--color-ok); stroke: var(--color-ok); }
+  .em-pt:global(.is-hit) .em-n { fill: var(--color-night) !important; }
+
+  .em-q { transition: transform 0.9s var(--ease-out-soft), opacity 0.3s; }
+  .em-q path { fill: #fff; }
+  .em-q-halo { fill: rgb(255 255 255 / 0.12); animation: em-pulse 1.6s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+  @keyframes em-pulse { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
+  .em-map :global(.em-line) {
+    stroke: var(--color-ok); stroke-width: 2; stroke-dasharray: var(--len); stroke-dashoffset: var(--len);
+    animation: em-draw 0.6s var(--ease-out-soft) forwards;
+  }
+  @keyframes em-draw { to { stroke-dashoffset: 0; } }
+
+  .em-bottom { display: grid; gap: 1rem; }
+  @media (min-width: 720px) { .em-bottom { grid-template-columns: 1fr 1fr; align-items: start; } }
+  .em-legend { display: grid; gap: 0.25rem; font-size: 0.86rem; }
+  .em-legend li { display: flex; align-items: center; gap: 0.5rem; transition: color 0.3s, opacity 0.3s; }
+  :global(.has-q) .em-legend li:not(:global(.is-hit)) { opacity: 0.5; }
+  .em-legend li:global(.is-hit) { color: var(--color-ok); font-weight: 600; }
+  .em-dot {
+    display: grid; place-items: center; flex: none;
+    width: 1.35rem; height: 1.35rem; border-radius: 999px;
+    font-size: 0.7rem; font-weight: 700; color: var(--color-ink);
+  }
+  .em-legend li[data-g='0'] .em-dot { background: rgb(70 211 230 / 0.3); }
+  .em-legend li[data-g='1'] .em-dot { background: rgb(240 198 116 / 0.3); }
+  .em-legend li[data-g='2'] .em-dot { background: rgb(190 160 255 / 0.3); }
+  .em-result :global(.em-ranked) { margin-top: 0.4rem; display: grid; gap: 0.2rem; color: var(--color-ink); }
+  .em-result :global(.em-ranked span) { color: var(--color-faint); font-size: 0.85em; }
+  .em-result :global(.em-tip) { display: block; margin-top: 0.6rem; font-size: 0.88rem; }
+</style>

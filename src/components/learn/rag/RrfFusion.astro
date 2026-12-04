@@ -1,0 +1,144 @@
+---
+// Hybrid search with Reciprocal Rank Fusion. Switch between BM25 only,
+// vector only and hybrid, and change k to see how the final order forms.
+const docs = [
+  { id: 'D1', text: 'ERR-4012: VPN token-এর মেয়াদ শেষ — সমাধান', bm25: 1, vec: 3, answer: true },
+  { id: 'D2', text: 'Connection ব্যর্থ হলে করণীয়', bm25: null, vec: 1 },
+  { id: 'D3', text: 'সব VPN error code-এর তালিকা', bm25: 2, vec: 4 },
+  { id: 'D4', text: 'Network setup-এর প্রাথমিক ধাপ', bm25: null, vec: 2 },
+  { id: 'D5', text: 'Login সংক্রান্ত FAQ', bm25: 3, vec: null },
+];
+---
+<div class="rr" data-rr data-docs={JSON.stringify(docs)}>
+  <p class="rr-q">প্রশ্ন: <strong>“ERR-4012 এলে কী করব?”</strong> <span>(সঠিক উত্তর আছে D1-এ)</span></p>
+  <div class="rr-controls">
+    <div class="rr-modes" role="radiogroup" aria-label="Search method">
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="bm25">শুধু BM25</button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="vec">শুধু Vector</button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="true" data-mode="hybrid">Hybrid (RRF)</button>
+    </div>
+    <label class="fig-range rr-k">
+      <span>RRF k = <output data-kout>৬০</output></span>
+      <input type="range" min="1" max="100" value="60" data-k />
+    </label>
+  </div>
+  <ol class="rr-list" data-list></ol>
+  <p class="fig-note rr-formula" data-formula aria-live="polite"></p>
+</div>
+
+<script>
+  type Doc = { id: string; text: string; bm25: number | null; vec: number | null; answer?: boolean };
+  const bn = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+
+  document.querySelectorAll<HTMLElement>('[data-rr]').forEach((root) => {
+    const docs: Doc[] = JSON.parse(root.dataset.docs!);
+    const list = root.querySelector<HTMLElement>('[data-list]')!;
+    const formula = root.querySelector<HTMLElement>('[data-formula]')!;
+    const kIn = root.querySelector<HTMLInputElement>('[data-k]')!;
+    const modes = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+    let mode = 'hybrid';
+    const rows = new Map<string, HTMLLIElement>();
+
+    // Build rows once so they can slide to their new places (FLIP).
+    docs.forEach((d) => {
+      const li = document.createElement('li');
+      li.className = 'rr-row' + (d.answer ? ' is-answer' : '');
+      li.innerHTML = `<span class="rr-pos"></span><span class="rr-doc"><b></b><span></span></span><span class="rr-ranks"></span><span class="rr-bar"><i></i></span><span class="rr-score"></span>`;
+      li.querySelector('.rr-doc b')!.textContent = d.id;
+      li.querySelector('.rr-doc span')!.textContent = d.text;
+      rows.set(d.id, li);
+      list.append(li);
+    });
+
+    const draw = () => {
+      const k = Number(kIn.value);
+      root.querySelector('[data-kout]')!.textContent = bn(k);
+      root.querySelector<HTMLElement>('.rr-k')!.style.opacity = mode === 'hybrid' ? '1' : '0.4';
+      const score = (d: Doc) => {
+        if (mode === 'bm25') return d.bm25 ? 1 / d.bm25 : 0;
+        if (mode === 'vec') return d.vec ? 1 / d.vec : 0;
+        return (d.bm25 ? 1 / (k + d.bm25) : 0) + (d.vec ? 1 / (k + d.vec) : 0);
+      };
+      const ranked = docs.map((d) => ({ d, s: score(d) })).sort((a, b) => b.s - a.s);
+      const max = ranked[0].s || 1;
+
+      const before = new Map([...rows].map(([id, el]) => [id, el.getBoundingClientRect().top]));
+      ranked.forEach(({ d, s }, i) => {
+        const li = rows.get(d.id)!;
+        li.querySelector('.rr-pos')!.textContent = s ? `#${bn(i + 1)}` : '—';
+        li.querySelector('.rr-ranks')!.textContent =
+          `BM25: ${d.bm25 ? '#' + bn(d.bm25) : 'নেই'} · Vector: ${d.vec ? '#' + bn(d.vec) : 'নেই'}`;
+        li.querySelector<HTMLElement>('.rr-bar i')!.style.width = `${(s / max) * 100}%`;
+        li.querySelector('.rr-score')!.textContent = s ? bn(s.toFixed(mode === 'hybrid' ? 4 : 2)) : '০';
+        li.classList.toggle('is-out', !s);
+        list.append(li);
+      });
+      rows.forEach((li, id) => {
+        const dy = before.get(id)! - li.getBoundingClientRect().top;
+        if (!dy) return;
+        li.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 500, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+      });
+
+      const top = ranked[0].d;
+      const d1Pos = ranked.findIndex((r) => r.d.answer) + 1;
+      if (mode === 'hybrid') {
+        formula.innerHTML = '';
+        const b = document.createElement('strong');
+        b.textContent = bn(`D1-এর স্কোর = 1/(${k}+1) + 1/(${k}+3) = ${score(docs[0]).toFixed(4)}`);
+        const s = document.createElement('span');
+        s.textContent = `দুই তালিকাতেই ভালো অবস্থানে থাকায় D1 এখন #${bn(d1Pos)}। RRF স্কোর দেখে না, শুধু rank দেখে — তাই BM25 আর vector-এর আলাদা স্কেল মেলাতে হয় না।`;
+        formula.append(b, s);
+      } else {
+        formula.innerHTML = '';
+        const b = document.createElement('strong');
+        b.textContent = mode === 'bm25' ? 'BM25 হুবহু শব্দ “ERR-4012” ধরে ফেলে।' : 'Vector search অর্থ বোঝে, কিন্তু কোডটা হুবহু ধরতে পারে না।';
+        const s = document.createElement('span');
+        s.textContent = `সঠিক ডকুমেন্ট D1 এখানে #${bn(d1Pos)}; প্রথমে আছে ${top.id}।`;
+        formula.append(b, s);
+      }
+    };
+
+    modes.forEach((b) => b.addEventListener('click', () => {
+      mode = b.dataset.mode!;
+      modes.forEach((m) => { m.setAttribute('aria-checked', String(m === b)); m.classList.toggle('is-on', m === b); });
+      draw();
+    }));
+    modes[2].classList.add('is-on');
+    kIn.addEventListener('input', draw);
+    draw();
+  });
+</script>
+
+<style>
+  .rr { display: grid; gap: 1rem; }
+  .rr-q { color: var(--color-ink); }
+  .rr-q span { font-size: 0.85rem; color: var(--color-faint); }
+  .rr-controls { display: grid; gap: 0.8rem; }
+  @media (min-width: 640px) { .rr-controls { grid-template-columns: auto minmax(12rem, 1fr); align-items: end; } }
+  .rr-modes { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .rr-k { transition: opacity 0.3s; }
+  .rr-list { display: grid; gap: 0.45rem; }
+  .rr-list :global(.rr-row) {
+    display: grid;
+    grid-template-columns: 2.2rem minmax(0, 1fr) 5.5rem;
+    grid-template-areas: 'pos doc score' 'pos ranks score' 'pos bar bar';
+    column-gap: 0.7rem;
+    padding: 0.6rem 0.8rem;
+    border-radius: 12px;
+    background: var(--color-deep);
+    border: 1px solid var(--color-rule);
+    transition: opacity 0.3s, border-color 0.3s;
+  }
+  .rr-list :global(.rr-row.is-answer) { border-color: rgb(126 226 184 / 0.55); }
+  .rr-list :global(.rr-row.is-out) { opacity: 0.45; }
+  .rr-list :global(.rr-pos) { grid-area: pos; align-self: center; font-weight: 700; color: var(--color-signal); }
+  .rr-list :global(.rr-doc) { grid-area: doc; color: var(--color-ink); font-size: 0.93rem; }
+  .rr-list :global(.rr-doc b) { margin-right: 0.45rem; color: var(--color-faint); font-weight: 600; }
+  .rr-list :global(.is-answer .rr-doc b) { color: var(--color-ok); }
+  .rr-list :global(.rr-ranks) { grid-area: ranks; font-size: 0.78rem; color: var(--color-faint); }
+  .rr-list :global(.rr-score) { grid-area: score; align-self: center; text-align: right; font-variant-numeric: tabular-nums; color: var(--color-ink); font-size: 0.9rem; }
+  .rr-list :global(.rr-bar) { grid-area: bar; margin-top: 0.4rem; height: 5px; border-radius: 999px; background: rgb(255 255 255 / 0.05); overflow: hidden; }
+  .rr-list :global(.rr-bar i) { display: block; height: 100%; border-radius: inherit; background: var(--color-signal); transition: width 0.6s var(--ease-out-soft); }
+  .rr-list :global(.is-answer .rr-bar i) { background: var(--color-ok); }
+  .rr-formula :global(span) { display: block; margin-top: 0.3rem; }
+</style>

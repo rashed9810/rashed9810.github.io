@@ -1,0 +1,219 @@
+---
+// Drag the arrow tips (or focus one and use the arrow keys) and watch
+// cosine similarity, dot product and Euclidean distance change live.
+const presets = [
+  { label: 'পর্বের উদাহরণ', q: [1, 2], a: [2, 4], b: [4, -1] },
+  { label: 'মাপগুলো একমত না', q: [1, 1], a: [4, 4], b: [1.5, 0.5] },
+  { label: 'বিপরীত দিক', q: [2, 1], a: [-1, -0.5], b: [1, 2] },
+];
+---
+<div class="vp" data-vp data-presets={JSON.stringify(presets)}>
+  <div class="vp-presets">
+    {presets.map((p, i) => <button type="button" class="fig-btn" data-preset={i}>{p.label}</button>)}
+  </div>
+  <div class="vp-grid">
+    <svg class="vp-svg" viewBox="0 0 340 360" role="img" aria-label="তিনটা vector: প্রশ্ন q, ডকুমেন্ট A আর B">
+      <defs>
+        <marker id="vp-head-q" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#e7edf6" /></marker>
+        <marker id="vp-head-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7ee2b8" /></marker>
+        <marker id="vp-head-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f0c674" /></marker>
+      </defs>
+      <g class="vp-axes" data-axes></g>
+      <path class="vp-arc vp-arc-a" data-arc="a" />
+      <path class="vp-arc vp-arc-b" data-arc="b" />
+      <line class="vp-dist vp-dist-a" data-dist="a" />
+      <line class="vp-dist vp-dist-b" data-dist="b" />
+      <line class="vp-vec vp-q" data-vec="q" marker-end="url(#vp-head-q)" />
+      <line class="vp-vec vp-a" data-vec="a" marker-end="url(#vp-head-a)" />
+      <line class="vp-vec vp-b" data-vec="b" marker-end="url(#vp-head-b)" />
+      <text class="vp-lab vp-lab-q" data-lab="q">q</text>
+      <text class="vp-lab vp-lab-a" data-lab="a">A</text>
+      <text class="vp-lab vp-lab-b" data-lab="b">B</text>
+      {['q', 'a', 'b'].map((k) => (
+        <g class={`vp-handle vp-h-${k}`} data-handle={k} tabindex="0" role="slider" aria-label={`${k === 'q' ? 'প্রশ্ন q' : k.toUpperCase()} vector-এর মাথা`}>
+          <circle r="16" class="vp-hit" />
+          <circle r="6.5" class="vp-dot" />
+        </g>
+      ))}
+    </svg>
+
+    <div class="vp-read" aria-live="polite">
+      <p class="vp-coords" data-coords></p>
+      <table class="vp-table">
+        <thead><tr><th scope="col">মাপ</th><th scope="col" class="ca">A</th><th scope="col" class="cb">B</th></tr></thead>
+        <tbody>
+          <tr data-row="cos"><th scope="row">Cosine <small>বেশি = কাছে</small></th><td data-a></td><td data-b></td></tr>
+          <tr data-row="dot"><th scope="row">Dot product <small>বেশি = কাছে</small></th><td data-a></td><td data-b></td></tr>
+          <tr data-row="euc"><th scope="row">Euclidean <small>কম = কাছে</small></th><td data-a></td><td data-b></td></tr>
+        </tbody>
+      </table>
+      <p class="vp-verdict" data-verdict></p>
+    </div>
+  </div>
+</div>
+
+<script>
+  type V = [number, number];
+  const U = 50, OX = 60, OY = 280;
+  const px = ([x, y]: V) => [OX + x * U, OY - y * U] as const;
+  const bn = (s: string) => s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]).replace('-', '−');
+  const f = (n: number, d = 2) => bn(n.toFixed(d));
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+  document.querySelectorAll<HTMLElement>('[data-vp]').forEach((root) => {
+    const svg = root.querySelector<SVGSVGElement>('svg')!;
+    const presets = JSON.parse(root.dataset.presets!) as { q: V; a: V; b: V }[];
+    const v: Record<'q' | 'a' | 'b', V> = { q: [...presets[0].q], a: [...presets[0].a], b: [...presets[0].b] };
+
+    // Axes and grid
+    const axes = root.querySelector<SVGGElement>('[data-axes]')!;
+    let grid = '';
+    for (let x = -1; x <= 5; x++) grid += `<line x1="${OX + x * U}" y1="10" x2="${OX + x * U}" y2="350" class="${x === 0 ? 'ax' : 'gl'}"/>` + (x ? `<text x="${OX + x * U}" y="${OY + 16}" text-anchor="middle" class="tick">${bn(String(x))}</text>` : '');
+    for (let y = -1; y <= 5; y++) grid += `<line x1="10" y1="${OY - y * U}" x2="330" y2="${OY - y * U}" class="${y === 0 ? 'ax' : 'gl'}"/>` + (y ? `<text x="${OX - 8}" y="${OY - y * U + 4}" text-anchor="end" class="tick">${bn(String(y))}</text>` : '');
+    axes.innerHTML = grid;
+
+    const len = (a: V) => Math.hypot(a[0], a[1]);
+    const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1];
+    const cos = (a: V, b: V) => (len(a) && len(b) ? dot(a, b) / (len(a) * len(b)) : 0);
+    const euc = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+    const arc = (from: V, to: V, r: number) => {
+      const a1 = Math.atan2(from[1], from[0]);
+      const a2 = Math.atan2(to[1], to[0]);
+      let d = a2 - a1;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      const p1 = [OX + r * Math.cos(a1), OY - r * Math.sin(a1)];
+      const p2 = [OX + r * Math.cos(a1 + d), OY - r * Math.sin(a1 + d)];
+      return `M${p1[0]} ${p1[1]} A${r} ${r} 0 0 ${d > 0 ? 0 : 1} ${p2[0]} ${p2[1]}`;
+    };
+
+    const draw = () => {
+      (['q', 'a', 'b'] as const).forEach((k) => {
+        const [x, y] = px(v[k]);
+        const line = root.querySelector(`[data-vec="${k}"]`)!;
+        line.setAttribute('x1', String(OX)); line.setAttribute('y1', String(OY));
+        line.setAttribute('x2', String(x)); line.setAttribute('y2', String(y));
+        root.querySelector(`[data-handle="${k}"]`)!.setAttribute('transform', `translate(${x} ${y})`);
+        const lab = root.querySelector(`[data-lab="${k}"]`)!;
+        lab.setAttribute('x', String(x + 10)); lab.setAttribute('y', String(y - 10));
+        root.querySelector(`[data-handle="${k}"]`)!.setAttribute('aria-valuetext', `${bn(String(v[k][0]))}, ${bn(String(v[k][1]))}`);
+      });
+      (['a', 'b'] as const).forEach((k, i) => {
+        root.querySelector(`[data-arc="${k}"]`)!.setAttribute('d', arc(v.q, v[k], 34 + i * 14));
+        const [x1, y1] = px(v.q), [x2, y2] = px(v[k]);
+        const d = root.querySelector(`[data-dist="${k}"]`)!;
+        d.setAttribute('x1', String(x1)); d.setAttribute('y1', String(y1)); d.setAttribute('x2', String(x2)); d.setAttribute('y2', String(y2));
+      });
+
+      const m = {
+        cos: [cos(v.q, v.a), cos(v.q, v.b)],
+        dot: [dot(v.q, v.a), dot(v.q, v.b)],
+        euc: [euc(v.q, v.a), euc(v.q, v.b)],
+      };
+      const winners: Record<string, string> = {};
+      (Object.keys(m) as (keyof typeof m)[]).forEach((row) => {
+        const [a, b] = m[row];
+        const tr = root.querySelector(`[data-row="${row}"]`)!;
+        tr.querySelector('[data-a]')!.textContent = f(a);
+        tr.querySelector('[data-b]')!.textContent = f(b);
+        const aWins = row === 'euc' ? a < b : a > b;
+        const tie = Math.abs(a - b) < 1e-9;
+        tr.querySelector('[data-a]')!.classList.toggle('win', !tie && aWins);
+        tr.querySelector('[data-b]')!.classList.toggle('win', !tie && !aWins);
+        winners[row] = tie ? '=' : aWins ? 'A' : 'B';
+      });
+      root.querySelector('[data-coords]')!.textContent =
+        `q = [${bn(String(v.q[0]))}, ${bn(String(v.q[1]))}]   A = [${bn(String(v.a[0]))}, ${bn(String(v.a[1]))}]   B = [${bn(String(v.b[0]))}, ${bn(String(v.b[1]))}]`;
+      const agree = winners.cos === winners.euc;
+      const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+      verdict.textContent = agree
+        ? `সব মাপে ${winners.cos === '=' ? 'সমান' : winners.cos + ' বেশি কাছে'}। Cosine শুধু দিক দেখে: q আর A-এর মাঝের কোণ যত ছোট, cosine তত ১-এর কাছে।`
+        : `Cosine বলছে ${winners.cos}, কিন্তু Euclidean বলছে ${winners.euc}! Cosine দিক দেখে, Euclidean দূরত্ব দেখে। Text-এ সাধারণত দিকই (অর্থ) গুরুত্বপূর্ণ, তাই cosine জনপ্রিয়।`;
+      verdict.classList.toggle('is-warn', !agree);
+    };
+
+    // Dragging
+    const toV = (e: PointerEvent): V => {
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX; pt.y = e.clientY;
+      const p = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+      const snap = (n: number) => Math.round(n * 2) / 2;
+      return [clamp(snap((p.x - OX) / U), -1, 5), clamp(snap((OY - p.y) / U), -1, 5)];
+    };
+    root.querySelectorAll<SVGGElement>('[data-handle]').forEach((h) => {
+      const k = h.dataset.handle as 'q' | 'a' | 'b';
+      h.addEventListener('pointerdown', (e) => {
+        h.setPointerCapture(e.pointerId);
+        h.classList.add('is-drag');
+        const move = (ev: PointerEvent) => { v[k] = toV(ev); draw(); };
+        const up = () => { h.classList.remove('is-drag'); h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
+        h.addEventListener('pointermove', move);
+        h.addEventListener('pointerup', up);
+      });
+      h.addEventListener('keydown', (e) => {
+        const step: Record<string, V> = { ArrowRight: [0.5, 0], ArrowLeft: [-0.5, 0], ArrowUp: [0, 0.5], ArrowDown: [0, -0.5] };
+        if (!step[e.key]) return;
+        e.preventDefault();
+        v[k] = [clamp(v[k][0] + step[e.key][0], -1, 5), clamp(v[k][1] + step[e.key][1], -1, 5)];
+        draw();
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const p = presets[Number(b.dataset.preset)];
+        v.q = [...p.q]; v.a = [...p.a]; v.b = [...p.b];
+        root.querySelectorAll('[data-preset]').forEach((x) => x.classList.toggle('is-on', x === b));
+        draw();
+      }),
+    );
+    root.querySelector('[data-preset="0"]')!.classList.add('is-on');
+    draw();
+  });
+</script>
+
+<style>
+  .vp { display: grid; gap: 1rem; }
+  .vp-presets { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .vp-grid { display: grid; gap: 1rem; }
+  @media (min-width: 720px) { .vp-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; } }
+  .vp-svg { width: 100%; max-width: 26rem; height: auto; justify-self: center; touch-action: none; border-radius: 12px; background: var(--color-night); border: 1px solid var(--color-rule); }
+  .vp-svg :global(.gl) { stroke: rgb(255 255 255 / 0.05); }
+  .vp-svg :global(.ax) { stroke: var(--color-rule-strong); stroke-width: 1.5; }
+  .vp-svg :global(.tick) { font-size: 11px; fill: var(--color-faint) !important; }
+  @media (max-width: 640px) { .vp-svg :global(.tick) { font-size: 14px; } }
+  .vp-vec { stroke-width: 3; stroke-linecap: round; }
+  .vp-q { stroke: #e7edf6; }
+  .vp-a { stroke: var(--color-ok); }
+  .vp-b { stroke: #f0c674; }
+  .vp-arc { fill: none; stroke-width: 2; }
+  .vp-arc-a { stroke: rgb(126 226 184 / 0.7); }
+  .vp-arc-b { stroke: rgb(240 198 116 / 0.7); }
+  .vp-dist { stroke-width: 1.5; stroke-dasharray: 3 4; }
+  .vp-dist-a { stroke: rgb(126 226 184 / 0.45); }
+  .vp-dist-b { stroke: rgb(240 198 116 / 0.45); }
+  .vp-lab { font-size: 16px; font-weight: 700; }
+  .vp-lab-q { fill: #e7edf6 !important; }
+  .vp-lab-a { fill: var(--color-ok) !important; }
+  .vp-lab-b { fill: #f0c674 !important; }
+  .vp-handle { cursor: grab; outline: none; }
+  .vp-handle:global(.is-drag) { cursor: grabbing; }
+  .vp-hit { fill: transparent; }
+  .vp-dot { stroke: var(--color-night); stroke-width: 2; transition: r 0.2s; }
+  .vp-h-q .vp-dot { fill: #e7edf6; }
+  .vp-h-a .vp-dot { fill: var(--color-ok); }
+  .vp-h-b .vp-dot { fill: #f0c674; }
+  .vp-handle:hover .vp-dot, .vp-handle:focus-visible .vp-dot { r: 9; }
+  .vp-handle:focus-visible .vp-hit { stroke: var(--color-signal); stroke-width: 2; }
+
+  .vp-coords { font-family: var(--font-mono); font-size: 0.82rem; color: var(--color-ink); white-space: pre-wrap; }
+  .vp-table { display: table !important; margin-top: 0.6rem; width: 100%; }
+  .vp-table th small { display: block; font-weight: 400; font-size: 0.75rem; color: var(--color-faint); }
+  .vp-table td { font-variant-numeric: tabular-nums; color: var(--color-ink); }
+  .vp-table td:global(.win) { color: var(--color-night); font-weight: 700; background: var(--color-ok); }
+  .vp-table .ca { color: var(--color-ok); }
+  .vp-table .cb { color: #f0c674; }
+  .vp-verdict { margin-top: 0.8rem; font-size: 0.92rem; padding: 0.7rem 0.9rem; border-radius: 10px; background: rgb(126 226 184 / 0.07); border: 1px solid rgb(126 226 184 / 0.25); }
+  .vp-verdict:global(.is-warn) { background: rgb(240 198 116 / 0.08); border-color: rgb(240 198 116 / 0.35); }
+</style>

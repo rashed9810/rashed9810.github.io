@@ -1,0 +1,86 @@
+---
+// Which evaluation metric checks which link in the RAG chain. Each metric
+// lights up the parts it compares; a low score tells you where to look.
+import FigControls from '../FigControls.astro';
+
+const parts = [
+  { id: 'q', label: 'প্রশ্ন' },
+  { id: 'r', label: 'Retriever' },
+  { id: 'c', label: 'Context (chunk)' },
+  { id: 'g', label: 'LLM' },
+  { id: 'a', label: 'উত্তর' },
+];
+const metrics = [
+  { name: 'Recall@k', side: 'Retrieval', on: ['r', 'c', 'ref'], q: 'দরকারি chunk-গুলোর কত ভাগ top-k-তে এল?', low: 'কম হলে: k বাড়ান, hybrid search, chunking বা embedding model বদলান।' },
+  { name: 'MRR', side: 'Retrieval', on: ['r', 'c'], q: 'প্রথম সঠিক chunk কত উপরে এল? (১ম হলে ১, ৩য় হলে ০.৩৩)', low: 'কম হলে: reranker যোগ করুন।' },
+  { name: 'Context precision', side: 'Retrieval', on: ['q', 'c'], q: 'আনা chunk-গুলোর মধ্যে দরকারিগুলো কি উপরের দিকে?', low: 'কম হলে: reranking, metadata filter।' },
+  { name: 'Context recall', side: 'Retrieval', on: ['c', 'ref'], q: 'সঠিক উত্তরের (reference) সব তথ্য কি context-এ আছে?', low: 'কম হলে: retrieval আরও ভালো করতে হবে — উত্তর দেওয়ার মতো তথ্যই আসছে না।' },
+  { name: 'Faithfulness', side: 'Generation', on: ['c', 'g', 'a'], q: 'উত্তরের প্রতিটা দাবি কি context দিয়ে সমর্থিত? (hallucination মাপে)', low: 'কম হলে: prompt কড়া করুন ("শুধু context থেকে"), temperature 0, ভালো মডেল।' },
+  { name: 'Answer relevance', side: 'Generation', on: ['q', 'a'], q: 'উত্তরটা কি আসলে প্রশ্নের জবাব দিচ্ছে?', low: 'কম হলে: prompt-এ প্রশ্ন স্পষ্ট করুন, অপ্রাসঙ্গিক context কমান।' },
+];
+---
+<div class="mm" data-mm data-metrics={JSON.stringify(metrics)}>
+  <ol class="mm-chain">
+    {parts.map((p) => <li data-part={p.id}>{p.label}</li>)}
+  </ol>
+  <p class="mm-ref" data-part="ref">Reference (সঠিক উত্তর, test set থেকে)</p>
+
+  <div class="mm-chips">
+    {['Retrieval', 'Generation'].map((side) => (
+      <div>
+        <p class="mm-side">{side} অংশ মাপে</p>
+        <div class="mm-row">
+          {metrics.map((m, i) => m.side === side && <button type="button" class="fig-btn" data-m={i}>{m.name}</button>)}
+        </div>
+      </div>
+    ))}
+  </div>
+  <div class="fig-note" aria-live="polite"><strong data-name>{metrics[0].name}</strong><span data-q>{metrics[0].q}</span><span class="mm-low" data-low>{metrics[0].low}</span></div>
+  <FigControls />
+</div>
+
+<script>
+  import { stepper } from '../player';
+  type M = { name: string; on: string[]; q: string; low: string };
+  document.querySelectorAll<HTMLElement>('[data-mm]').forEach((root) => {
+    const ms: M[] = JSON.parse(root.dataset.metrics!);
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-m]')];
+    const p = stepper({
+      root,
+      count: ms.length,
+      interval: 2800,
+      render: (i) => {
+        const m = ms[i];
+        root.querySelectorAll<HTMLElement>('[data-part]').forEach((el) => el.classList.toggle('is-on', m.on.includes(el.dataset.part!)));
+        btns.forEach((b) => b.classList.toggle('is-on', Number(b.dataset.m) === i));
+        root.querySelector('[data-name]')!.textContent = m.name;
+        root.querySelector('[data-q]')!.textContent = m.q;
+        root.querySelector('[data-low]')!.textContent = m.low;
+      },
+    });
+    btns.forEach((b) => b.addEventListener('click', () => { p.stop(); p.show(Number(b.dataset.m)); }));
+  });
+</script>
+
+<style>
+  .mm { display: grid; gap: 0.9rem; }
+  .mm-chain { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.2rem; }
+  .mm-chain li, .mm-ref {
+    position: relative; padding: 0.55rem 0.4rem; border-radius: 10px; text-align: center;
+    font-size: 0.85rem; font-weight: 600; color: var(--color-muted);
+    background: var(--color-deep); border: 1px solid var(--color-rule-strong);
+    transition: color 0.35s, border-color 0.35s, background-color 0.35s, transform 0.35s var(--ease-out-soft);
+  }
+  .mm-chain li + li::before { content: '→'; position: absolute; left: -1rem; top: 50%; transform: translateY(-50%); color: var(--color-faint); font-weight: 400; }
+  .mm-ref { justify-self: center; padding-inline: 0.9rem; font-weight: 500; border-style: dashed; }
+  .mm :global(.is-on[data-part]) { color: var(--color-night); background: var(--color-ok); border-color: var(--color-ok); transform: translateY(-2px); }
+  @media (max-width: 640px) {
+    .mm-chain { grid-template-columns: 1fr; gap: 0.9rem; }
+    .mm-chain li + li::before { content: '↓'; left: 50%; top: -0.85rem; transform: translateX(-50%); }
+  }
+  .mm-chips { display: grid; gap: 0.7rem; }
+  @media (min-width: 640px) { .mm-chips { grid-template-columns: 1fr 1fr; } }
+  .mm-side { margin-bottom: 0.35rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-faint); }
+  .mm-row { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .mm-low { display: block; margin-top: 0.35rem; font-size: 0.88rem; color: #f0c674; }
+</style>

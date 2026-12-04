@@ -41,6 +41,7 @@ All text lives in `src/data/`. You should not need to touch the components.
 | Jobs | `src/data/experience.ts` |
 | Skills | `src/data/skills.ts` |
 | Degrees | `src/data/education.ts` |
+| Learning guides (the "Learn" section) | `src/content/learn/*.md` and `src/data/learn.ts` |
 | CV download | replace `public/cv/Md-Rashed-Miah-CV.pdf` (keep the file name) |
 | Photo | replace `public/img/portrait-320.webp` and `portrait-640.webp` (square) |
 
@@ -63,6 +64,64 @@ Add an entry to `works` in `src/data/research.ts`:
 
 The page groups entries under **Published papers**, **Under review**, **Ongoing research** and **Completed research**, and hides empty groups. Use `published` only once a paper has a DOI or an official venue page.
 
+### Adding a learning guide
+
+The **Learn** section on the home page and the page at `/learn/` list every guide automatically.
+
+**A written guide** (like `RAG, A to Z`):
+
+1. Copy `src/content/learn/rag.mdx` to a new file, e.g. `src/content/learn/transformers.mdx`. The file name becomes the address: `/learn/transformers/`.
+2. Change the frontmatter at the top:
+   ```yaml
+   ---
+   title: 'Transformers, A to Z'
+   subtitle: 'এক লাইনের বাংলা উপশিরোনাম'
+   summary: 'One or two sentences shown on the card.'
+   description: 'Sentence for search engines.'
+   lang: bn            # bn for Bangla, en for English
+   order: 3            # lower numbers appear first
+   tags: ['Transformers', 'LLM', 'বাংলা']
+   updated: '2026-12-20'
+   draft: false        # true hides it while you are still writing
+   ---
+   ```
+3. Write the guide below in Markdown. Every `## heading` appears in the contents list beside the text. Code blocks get syntax highlighting; tables and `<details><summary>question</summary>answer</details>` quiz boxes are styled.
+4. `npm run dev`, check `http://localhost:4321/learn/transformers/`, then commit and push.
+
+A plain `.md` file works too if the guide has no figures.
+
+### Adding figures and animations to a guide
+
+Guides written as `.mdx` can use the figure components in `src/components/learn/`. Import them at the top of the file (under the frontmatter), then use them anywhere in the text. Figures are numbered automatically.
+
+```mdx
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+
+<Figure caption="What the figure shows" hint="How to use it (optional)">
+  <StepFlow steps={[
+    { title: 'Tokenize', sub: 'text → tokens', note: 'Shown in the note box when this step is active.' },
+    { title: 'Attention', sub: 'tokens look at each other', note: '…', tone: 'ok' },
+  ]} />
+</Figure>
+```
+
+Reusable components (work for any topic, all data-driven):
+
+| Component | What it draws | Props |
+|---|---|---|
+| `Figure` | Numbered frame with caption | `caption`, `hint?`, `wide?`, `label?` ("Figure" for English guides) |
+| `StepFlow` | Animated step-by-step process; steps light up in turn, click any step | `steps` or `lanes` (`[{ label, steps }]`), `vertical?`, `interval?`, `autoplay?` |
+| `Compare` | Two or three approaches side by side with an animated mini-flow | `sides: [{ title, tag?, tone: 'good' \| 'bad' \| 'neutral', flow?, points? }]` |
+| `DecisionTree` | Interactive yes/no questions that end in a recommendation | `start`, `nodes: { id: { q, yes, no } \| { answer, detail?, tone? } }` |
+| `NextToken` | How an LLM picks the next token | `rounds: [{ context, options: [{ t, p }] }]`, `finalNote?` |
+
+Step tones: `signal` (default), `ok`, `warn`, `danger`, `muted`. Pass `lang="en"` to `StepFlow`, `DecisionTree` or `NextToken` for English button labels.
+
+Topic-specific figures for the RAG guide live in `src/components/learn/rag/` (chunking playground, embedding map, vector playground, HNSW search, RRF fusion, encoder comparison, query journey, metric map). To build a new interactive figure, copy one of them: animated ones use `stepper()` from `src/components/learn/player.ts`, which gives Play / Pause / Next / Previous buttons (`<FigControls />`), keyboard arrows, play-once-when-visible, and no autoplay for visitors who turn on "reduce motion".
+
+**An interactive app** (like `public/go/`): put its folder in `public/`, then add an entry to `appGuides` in `src/data/learn.ts`.
+
 ### Adding Google Scholar or ORCID
 
 Add them to `academicProfiles` in `src/data/site.ts`. They appear in the Contact section and in the structured data search engines read.
@@ -71,10 +130,11 @@ Add them to `academicProfiles` in `src/data/site.ts`. They appear in the Contact
 
 ```
 src/
+  content/learn/ written guides in Markdown (one file = one page)
   data/          content (edit these)
   components/    one file per section; VerifyDemo is the hero animation
   layouts/       Base.astro: <head>, SEO, Open Graph, JSON-LD
-  pages/         index.astro, 404.astro
+  pages/         index.astro, 404.astro, learn/ (guide list and guide pages)
   styles/        global.css: colour tokens, type, motion
 public/          CV, photo, favicon, social image, robots.txt
 .github/workflows/deploy.yml   build + deploy to GitHub Pages

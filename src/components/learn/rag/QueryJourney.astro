@@ -1,0 +1,197 @@
+---
+// One question's full trip through a RAG system, step by step:
+// question → embedding → retrieve → rerank → prompt → answer with citations.
+import FigControls from '../FigControls.astro';
+
+const chunks = [
+  { id: 'c1', src: 'p.12', text: 'Sick leave: কর্মীরা বছরে ১৪ দিন পাবেন।', retr: 0.82, rr: 0.94 },
+  { id: 'c2', src: 'p.13', text: 'টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট লাগবে।', retr: 0.74, rr: 0.88 },
+  { id: 'c3', src: 'p.12', text: 'Casual leave: বছরে ১০ দিন।', retr: 0.79, rr: 0.31 },
+  { id: 'c4', src: 'p.5', text: 'অফিস সময় সকাল ৯টা থেকে বিকেল ৫টা।', retr: 0.41, rr: 0.08 },
+  { id: 'c5', src: 'p.30', text: 'Password প্রতি ৯০ দিনে বদলাতে হবে।', retr: 0.12, rr: null },
+];
+const steps = [
+  { title: 'প্রশ্ন আসে', note: 'User প্রশ্ন করল। Knowledge base-এ (বামে) আগেই chunk করে, embed করে রাখা আছে — এটা offline phase-এ হয়ে গেছে।' },
+  { title: 'Query embedding', note: 'প্রশ্নটাকে একই embedding model দিয়ে vector বানানো হলো, যাতে chunk-এর vector-এর সাথে তুলনা করা যায়।' },
+  { title: 'Retrieve (top-৪)', note: 'Hybrid search প্রতিটা chunk-এর মিল মাপল। সবচেয়ে মিলের ৪টা এল — খেয়াল করুন, "Casual leave"-ও এসেছে কারণ শব্দে মিল আছে।' },
+  { title: 'Rerank', note: 'Cross-encoder প্রশ্ন আর প্রতিটা chunk একসাথে পড়ে নতুন স্কোর দিল। Casual leave (০.৩১) আর অফিস সময় বাদ পড়ল।' },
+  { title: 'Prompt তৈরি', note: 'সেরা ২টা chunk নম্বরসহ ([1], [2]) prompt-এ বসল — নিয়ম + context + প্রশ্ন। এটাই Augmentation।' },
+  { title: 'উত্তর + citation', note: 'LLM শুধু দেওয়া context থেকে উত্তর লিখল, আর প্রতিটা তথ্যের পাশে source দিল। RAG ছাড়া সে হয়তো "সাধারণত ১০ দিন" বানিয়ে বলত।' },
+];
+const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+---
+<div class="qj" data-qj data-chunks={JSON.stringify(chunks)} data-steps={JSON.stringify(steps)}>
+  <ol class="qj-steps" aria-hidden="true">
+    {steps.map((s, i) => <li data-i={i}><span>{bn(i + 1)}</span>{s.title}</li>)}
+  </ol>
+
+  <div class="qj-stage">
+    <div class="qj-kb">
+      <p class="qj-label">Knowledge base · hr_policy.pdf</p>
+      <ol class="qj-chunks" data-list>
+        {chunks.map((c) => (
+          <li class="qj-chunk" data-id={c.id}>
+            <span class="qj-src">{c.src}</span>
+            <span class="qj-ref" data-ref></span>
+            <span class="qj-text">{c.text}</span>
+            <span class="qj-score" data-score></span>
+          </li>
+        ))}
+      </ol>
+    </div>
+
+    <div class="qj-flow">
+      <div class="qj-q">
+        <p class="qj-label">প্রশ্ন</p>
+        <p class="qj-bubble">বছরে কয় দিন sick leave পাব, ডাক্তারের সার্টিফিকেট লাগবে?</p>
+        <p class="qj-vec">→ vector [০.১২, −০.৪০, ০.৮৮, … ৩৮৪টা সংখ্যা]</p>
+      </div>
+      <div class="qj-prompt">
+        <p class="qj-label">Prompt (LLM যা পড়বে)</p>
+        <pre><span class="qj-rule">শুধু CONTEXT থেকে উত্তর দাও, source দাও [n]।</span>
+<span class="qj-ctx">CONTEXT:
+[1] (p.12) Sick leave: বছরে ১৪ দিন।
+[2] (p.13) টানা ৩ দিনের বেশি হলে সার্টিফিকেট।</span>
+<span class="qj-rule">প্রশ্ন: বছরে কয় দিন sick leave…?</span></pre>
+      </div>
+      <div class="qj-answer">
+        <p class="qj-label">উত্তর</p>
+        <p class="qj-out" data-out aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+
+  <div class="fig-note"><strong data-title>{steps[0].title}</strong><span data-note>{steps[0].note}</span></div>
+  <FigControls />
+</div>
+
+<script>
+  import { stepper, reducedMotion } from '../player';
+  type C = { id: string; src: string; text: string; retr: number; rr: number | null };
+  const bn = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+  const ANSWER = 'বছরে ১৪ দিন sick leave পাবেন [1]। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট লাগবে [2]।';
+
+  document.querySelectorAll<HTMLElement>('[data-qj]').forEach((root) => {
+    const chunks: C[] = JSON.parse(root.dataset.chunks!);
+    const steps: { title: string; note: string }[] = JSON.parse(root.dataset.steps!);
+    const list = root.querySelector<HTMLElement>('[data-list]')!;
+    const out = root.querySelector<HTMLElement>('[data-out]')!;
+    const items = new Map([...list.querySelectorAll<HTMLElement>('[data-id]')].map((el) => [el.dataset.id!, el]));
+    let typing: number | undefined;
+
+    const order = (ids: string[]) => {
+      const before = new Map([...items].map(([id, el]) => [id, el.getBoundingClientRect().top]));
+      ids.forEach((id) => list.append(items.get(id)!));
+      items.forEach((el, id) => {
+        const dy = before.get(id)! - el.getBoundingClientRect().top;
+        if (dy && !reducedMotion()) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 600, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+      });
+    };
+
+    const typeAnswer = () => {
+      window.clearInterval(typing);
+      const withRefs = (s: string) => {
+        out.replaceChildren();
+        s.split(/(\[\d\])/).forEach((part) => {
+          if (/^\[\d\]$/.test(part)) { const b = document.createElement('b'); b.textContent = part; out.append(b); }
+          else out.append(part);
+        });
+      };
+      if (reducedMotion()) return withRefs(ANSWER);
+      const chars = Array.from(ANSWER);
+      let n = 0;
+      typing = window.setInterval(() => {
+        n += 2;
+        withRefs(chars.slice(0, n).join(''));
+        if (n >= chars.length) window.clearInterval(typing);
+      }, 40);
+    };
+
+    stepper({
+      root,
+      count: steps.length,
+      interval: (i) => (i === steps.length - 2 ? 2600 : 2900),
+      render: (i) => {
+        root.dataset.s = String(i);
+        root.querySelectorAll('.qj-steps li').forEach((li, j) => { li.classList.toggle('is-on', j === i); li.classList.toggle('is-done', j < i); });
+        root.querySelector('[data-title]')!.textContent = steps[i].title;
+        root.querySelector('[data-note]')!.textContent = steps[i].note;
+
+        const byRetr = [...chunks].sort((a, b) => b.retr - a.retr);
+        const top4 = new Set(byRetr.slice(0, 4).map((c) => c.id));
+        const byRr = [...chunks].sort((a, b) => (b.rr ?? -1) - (a.rr ?? -1));
+        const top2 = new Set(byRr.slice(0, 2).map((c) => c.id));
+
+        chunks.forEach((c) => {
+          const el = items.get(c.id)!;
+          const score = el.querySelector('[data-score]')!;
+          el.classList.remove('is-top', 'is-out', 'is-keep');
+          el.querySelector('[data-ref]')!.textContent = '';
+          if (i === 2) { score.textContent = bn(c.retr.toFixed(2)); el.classList.add(top4.has(c.id) ? 'is-top' : 'is-out'); }
+          else if (i >= 3) {
+            score.textContent = c.rr === null ? '—' : bn(c.rr.toFixed(2));
+            el.classList.add(top2.has(c.id) ? 'is-keep' : 'is-out');
+            if (i >= 4 && top2.has(c.id)) el.querySelector('[data-ref]')!.textContent = `[${[...top2].indexOf(c.id) + 1}]`;
+          } else score.textContent = '';
+        });
+        order(i >= 3 ? byRr.map((c) => c.id) : i === 2 ? byRetr.map((c) => c.id) : chunks.map((c) => c.id));
+        if (i === steps.length - 1) typeAnswer();
+        else { window.clearInterval(typing); out.textContent = ''; }
+      },
+    });
+  });
+</script>
+
+<style>
+  .qj { display: grid; gap: 1rem; }
+  .qj-steps { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .qj-steps li {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    padding: 0.25rem 0.65rem 0.25rem 0.3rem; border-radius: 999px;
+    font-size: 0.8rem; color: var(--color-faint); border: 1px solid var(--color-rule);
+    transition: color 0.3s, border-color 0.3s, background-color 0.3s;
+  }
+  .qj-steps li span { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 999px; font-size: 0.7rem; font-weight: 700; background: var(--color-rule); color: var(--color-ink); }
+  .qj-steps li:global(.is-done) { color: var(--color-muted); }
+  .qj-steps li:global(.is-done) span { background: var(--color-signal-deep); }
+  .qj-steps li:global(.is-on) { color: var(--color-ink); border-color: var(--color-signal); background: rgb(70 211 230 / 0.08); }
+  .qj-steps li:global(.is-on) span { background: var(--color-signal); color: var(--color-night); }
+
+  .qj-stage { display: grid; gap: 1rem; }
+  @media (min-width: 760px) { .qj-stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+  .qj-label { margin-bottom: 0.4rem; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-faint); }
+  .qj-chunks { display: grid; gap: 0.4rem; }
+  .qj-chunk {
+    display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; gap: 0.45rem;
+    padding: 0.5rem 0.65rem; border-radius: 10px; font-size: 0.86rem;
+    background: var(--color-deep); border: 1px solid var(--color-rule);
+    transition: opacity 0.4s, border-color 0.4s, background-color 0.4s;
+  }
+  .qj-src { font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-faint); }
+  .qj-ref { font-weight: 700; color: var(--color-ok); }
+  .qj-text { color: var(--color-ink); }
+  .qj-score { font-variant-numeric: tabular-nums; font-size: 0.8rem; font-weight: 600; color: var(--color-signal); }
+  .qj-chunk:global(.is-top) { border-color: rgb(70 211 230 / 0.6); background: rgb(70 211 230 / 0.07); }
+  .qj-chunk:global(.is-keep) { border-color: var(--color-ok); background: rgb(126 226 184 / 0.08); }
+  .qj-chunk:global(.is-keep) .qj-score { color: var(--color-ok); }
+  .qj-chunk:global(.is-out) { opacity: 0.35; }
+
+  .qj-flow { display: grid; gap: 0.8rem; align-content: start; }
+  .qj-bubble { display: inline-block; padding: 0.55rem 0.85rem; border-radius: 14px 14px 14px 4px; color: var(--color-ink); background: rgb(255 255 255 / 0.06); border: 1px solid var(--color-rule-strong); }
+  .qj-vec { margin-top: 0.4rem; font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-signal); }
+  .qj-prompt pre {
+    margin: 0; padding: 0.7rem 0.8rem; border-radius: 10px; white-space: pre-wrap;
+    font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.6; color: var(--color-muted);
+    background: var(--color-night) !important; border: 1px dashed var(--color-rule-strong);
+  }
+  .qj-ctx { color: var(--color-ok); }
+  .qj-out { min-height: 3.2em; padding: 0.6rem 0.8rem; border-radius: 10px; color: var(--color-ink); background: rgb(126 226 184 / 0.06); border: 1px solid rgb(126 226 184 / 0.3); }
+  .qj-out :global(b) { color: var(--color-ok); }
+
+  /* What is visible at each step */
+  .qj-vec, .qj-prompt, .qj-answer { transition: opacity 0.5s var(--ease-out-soft), transform 0.5s var(--ease-out-soft); }
+  [data-s='0'] .qj-vec { opacity: 0; transform: translateY(-4px); }
+  [data-s='0'] .qj-prompt, [data-s='1'] .qj-prompt, [data-s='2'] .qj-prompt, [data-s='3'] .qj-prompt { opacity: 0.25; }
+  [data-s='0'] .qj-answer, [data-s='1'] .qj-answer, [data-s='2'] .qj-answer, [data-s='3'] .qj-answer, [data-s='4'] .qj-answer { opacity: 0.25; }
+  [data-s='4'] .qj-prompt { box-shadow: 0 0 0 2px rgb(126 226 184 / 0.5); border-radius: 10px; }
+</style>

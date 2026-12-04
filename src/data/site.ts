@@ -42,11 +42,11 @@ export const nav = [
   { label: 'Projects', href: '#projects' },
   { label: 'Experience', href: '#experience' },
   { label: 'Skills', href: '#skills' },
-  { label: 'Learn Go', href: '/go/' },
+  { label: 'Learn', href: '#learn' },
   { label: 'Contact', href: '#contact' },
 ];
 
 export type IconName =
   | 'github' | 'linkedin' | 'mail' | 'download' | 'external' | 'arrow-up' | 'lock' | 'check'
   | 'menu' | 'x' | 'pin' | 'code' | 'cpu' | 'message' | 'scan' | 'server' | 'layout'
-  | 'database' | 'box' | 'file';
+  | 'database' | 'box' | 'file' | 'book' | 'arrow-right' | 'arrow-left';

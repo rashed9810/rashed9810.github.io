@@ -5,8 +5,8 @@ import { experience } from '../data/experience';
 import serifFont from '@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2?url';
 import sansFont from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url';
 
-interface Props { title?: string; description?: string; noindex?: boolean }
-const { title = site.title, description = site.description, noindex = false } = Astro.props;
+interface Props { title?: string; description?: string; noindex?: boolean; lang?: string; preloadAvatar?: boolean }
+const { title = site.title, description = site.description, noindex = false, lang = 'en', preloadAvatar = true } = Astro.props;
 
 const canonical = new URL(Astro.url.pathname, site.url).href;
 const ogImage = new URL('/og.png', site.url).href;
@@ -36,7 +36,7 @@ const jsonLd = {
 };
 ---
 <!doctype html>
-<html lang="en">
+<html lang={lang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -70,7 +70,7 @@ const jsonLd = {
 
     <link rel="preload" href={sansFont} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={serifFont} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={site.avatar.src} imagesrcset={`${site.avatar.src} 1x, ${site.avatar.src2x} 2x`} as="image" type="image/webp" />
+    {preloadAvatar && <link rel="preload" href={site.avatar.src} imagesrcset={`${site.avatar.src} 1x, ${site.avatar.src2x} 2x`} as="image" type="image/webp" />}
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline>document.documentElement.classList.add('js');</script>
   </head>

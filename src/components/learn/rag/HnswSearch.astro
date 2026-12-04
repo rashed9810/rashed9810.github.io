@@ -1,0 +1,136 @@
+---
+// HNSW search: start on the sparse top layer, take big jumps toward the
+// target, drop down a layer when no neighbour is closer, finish on the dense
+// bottom layer. Like highway → main road → lane.
+import FigControls from '../FigControls.astro';
+
+type N = { id: string; x: number; y: number; level: number };
+const nodes: N[] = [
+  { id: 'a', x: 40, y: 0.5, level: 2 }, { id: 'b', x: 160, y: 0.3, level: 2 }, { id: 'c', x: 300, y: 0.6, level: 2 }, { id: 'd', x: 450, y: 0.4, level: 2 },
+  { id: 'e', x: 95, y: 0.75, level: 1 }, { id: 'f', x: 215, y: 0.2, level: 1 }, { id: 'g', x: 365, y: 0.25, level: 1 }, { id: 'h', x: 255, y: 0.85, level: 1 },
+  { id: 'i', x: 65, y: 0.15, level: 0 }, { id: 'j', x: 125, y: 0.9, level: 0 }, { id: 'k', x: 185, y: 0.6, level: 0 }, { id: 'l', x: 240, y: 0.45, level: 0 },
+  { id: 'm', x: 330, y: 0.85, level: 0 }, { id: 'n', x: 400, y: 0.65, level: 0 }, { id: 'o', x: 420, y: 0.1, level: 0 }, { id: 'p', x: 485, y: 0.8, level: 0 }, { id: 'q', x: 280, y: 0.1, level: 0 },
+];
+const target = { x: 338, y: 0.66 };
+const W = 520, BAND = 88, GAP = 22, TOP = 8;
+const bandTop = (layer: number) => TOP + (2 - layer) * (BAND + GAP);
+const ny = (n: { y: number }, layer: number) => bandTop(layer) + 22 + n.y * (BAND - 34);
+const at = (id: string) => nodes.find((n) => n.id === id)!;
+
+const edges: Record<number, [string, string][]> = {
+  2: [['a', 'b'], ['b', 'c'], ['c', 'd']],
+  1: [['a', 'e'], ['e', 'b'], ['b', 'f'], ['f', 'h'], ['h', 'c'], ['f', 'c'], ['c', 'g'], ['g', 'd']],
+  0: [],
+};
+const l0 = nodes.slice().sort((p, q) => p.x - q.x);
+l0.forEach((n, i) => {
+  if (l0[i + 1]) edges[0].push([n.id, l0[i + 1].id]);
+  if (l0[i + 2] && i % 2 === 0) edges[0].push([n.id, l0[i + 2].id]);
+});
+
+// The search, step by step. `cur` is "layer-node"; `edge` lights a hop; `drop` a move down.
+const steps = [
+  { cur: '2-a', note: 'শুরু: সবচেয়ে উপরের স্তরে (Layer 2) একটা নির্দিষ্ট entry point থেকে। এখানে node খুব কম — হাইওয়ের মতো।' },
+  { cur: '2-b', edge: '2-a-b', note: 'বড় লাফ: পাশের node-গুলোর মধ্যে যেটা লক্ষ্যের (★) সবচেয়ে কাছে, সেখানে যাও।' },
+  { cur: '2-c', edge: '2-b-c', note: 'আরেক লাফে আরও কাছে। পরের node (ডানদিকের) লক্ষ্য থেকে দূরে, তাই এই স্তরে আর এগোনোর নেই।' },
+  { cur: '1-c', drop: 'c-2', note: 'নিচে নামো: একই node, কিন্তু Layer 1-এ রাস্তা বেশি — বড় রাস্তা।' },
+  { cur: '1-g', edge: '1-c-g', note: 'Layer 1-এ পাশের node দেখে আরও কাছে গেলাম। এর চেয়ে কাছের প্রতিবেশী নেই।' },
+  { cur: '0-g', drop: 'g-1', note: 'আবার নামো: Layer 0-এ সব vector আছে — ঘন গলির মতো।' },
+  { cur: '0-m', edge: '0-g-m', found: true, note: 'গলিতে খুঁজে পেলাম সবচেয়ে কাছের vector! মাত্র কয়েকটা তুলনায় — সবগুলোর সাথে মেলাতে হয়নি। লাখো vector-এ এই পার্থক্যই HNSW-কে দ্রুত করে।' },
+];
+// Extra hop edge used by the last step if missing from the generated L0 edges.
+if (!edges[0].some(([p, q]) => (p === 'g' && q === 'm') || (p === 'm' && q === 'g'))) edges[0].push(['g', 'm']);
+const labels = ['Layer 0 · সব vector (গলি)', 'Layer 1 · কিছু vector (বড় রাস্তা)', 'Layer 2 · অল্প vector (হাইওয়ে)'];
+---
+<div class="hn" data-hn data-steps={JSON.stringify(steps)}>
+  <svg class="hn-svg" viewBox={`0 0 ${W} ${TOP * 2 + 3 * BAND + 2 * GAP}`} role="img" aria-label="HNSW-এর তিন স্তরে খোঁজা">
+    {[2, 1, 0].map((layer) => (
+      <g>
+        <rect class="hn-band" x="4" y={bandTop(layer)} width={W - 8} height={BAND} rx="12" />
+        <text class="hn-lab" x="16" y={bandTop(layer) + 16}>{labels[layer]}</text>
+        {edges[layer].map(([p, q]) => (
+          <line class="hn-edge" data-edge={`${layer}-${p}-${q}`} x1={at(p).x} y1={ny(at(p), layer)} x2={at(q).x} y2={ny(at(q), layer)} />
+        ))}
+      </g>
+    ))}
+    {nodes.filter((n) => n.level >= 1).map((n) =>
+      [2, 1].filter((l) => n.level >= l).map((l) => (
+        <line class="hn-drop" data-drop={`${n.id}-${l}`} x1={n.x} y1={ny(n, l) + 7} x2={n.x} y2={ny(n, l - 1) - 7} />
+      )),
+    )}
+    {[2, 1, 0].map((layer) =>
+      nodes.filter((n) => n.level >= layer).map((n) => (
+        <circle class="hn-node" data-node={`${layer}-${n.id}`} cx={n.x} cy={ny(n, layer)} r={layer === 0 ? 5.5 : 7} />
+      )),
+    )}
+    <g class="hn-target" transform={`translate(${target.x} ${ny(target, 0)})`}>
+      <circle r="13" class="hn-target-ring" />
+      <path d="M0-8 2.3-2.5 8-2.5 3.4 1 5.1 6.5 0 3.1-5.1 6.5-3.4 1-8-2.5-2.3-2.5Z" />
+    </g>
+  </svg>
+  <div class="fig-note" aria-live="polite"><span data-note>{steps[0].note}</span> <span class="hn-count" data-count></span></div>
+  <FigControls />
+</div>
+
+<script>
+  import { stepper } from '../player';
+  type Step = { cur: string; edge?: string; drop?: string; found?: boolean; note: string };
+  const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+
+  document.querySelectorAll<HTMLElement>('[data-hn]').forEach((root) => {
+    const steps: Step[] = JSON.parse(root.dataset.steps!);
+    const note = root.querySelector<HTMLElement>('[data-note]')!;
+    const count = root.querySelector<HTMLElement>('[data-count]')!;
+    const total = new Set([...root.querySelectorAll<SVGElement>('[data-node^="0-"]')].map((n) => n.dataset.node)).size;
+    root.toggleAttribute('data-ready', true);
+
+    stepper({
+      root,
+      count: steps.length,
+      interval: 2400,
+      render: (i) => {
+        root.querySelectorAll('.is-cur, .is-seen, .is-path, .is-found').forEach((el) => el.classList.remove('is-cur', 'is-seen', 'is-path', 'is-found'));
+        let compared = 0;
+        steps.slice(0, i + 1).forEach((s, j) => {
+          const [layer, id] = s.cur.split('-');
+          // Count the neighbours looked at on each hop (rough, for the story).
+          if (s.edge) compared += layer === '0' ? 3 : 2;
+          root.querySelectorAll(`[data-node$="-${id}"]`).forEach((n) => {
+            if ((n as SVGElement).dataset.node!.startsWith(layer)) n.classList.add(j === i ? 'is-cur' : 'is-seen');
+          });
+          if (s.edge) {
+            const [l, p, q] = s.edge.split('-');
+            root.querySelector(`[data-edge="${l}-${p}-${q}"], [data-edge="${l}-${q}-${p}"]`)?.classList.add('is-path');
+          }
+          if (s.drop) root.querySelector(`[data-drop="${s.drop}"]`)?.classList.add('is-path');
+          if (s.found && j === i) root.querySelector(`[data-node="${s.cur}"]`)?.classList.add('is-found');
+        });
+        root.querySelector('[data-node="2-a"]')?.classList.add(i === 0 ? 'is-cur' : 'is-seen');
+        note.textContent = steps[i].note;
+        count.textContent = `তুলনা হয়েছে ≈ ${bn(compared + 1)}টা · সবগুলোর সাথে মেলালে ${bn(total)}টা`;
+      },
+    });
+  });
+</script>
+
+<style>
+  .hn { display: grid; gap: 1rem; }
+  .hn-svg { width: 100%; height: auto; }
+  .hn-band { fill: rgb(255 255 255 / 0.025); stroke: var(--color-rule); }
+  .hn-lab { font-size: 12px; font-weight: 600; fill: var(--color-faint) !important; }
+  .hn-edge { stroke: var(--color-rule-strong); stroke-width: 1.2; transition: stroke 0.4s, stroke-width 0.4s; }
+  .hn-drop { stroke: transparent; stroke-width: 2; stroke-dasharray: 4 4; }
+  .hn-node { fill: var(--color-deep); stroke: #8fa3c2; stroke-width: 1.5; transition: fill 0.35s, stroke 0.35s, r 0.35s; }
+  .hn-target path { fill: #fff; }
+  .hn-target-ring { fill: none; stroke: rgb(255 255 255 / 0.5); stroke-dasharray: 3 3; }
+
+  .hn-edge:global(.is-path) { stroke: var(--color-signal); stroke-width: 3; }
+  .hn-drop:global(.is-path) { stroke: var(--color-signal); animation: hn-dash 0.8s linear infinite; }
+  @keyframes hn-dash { to { stroke-dashoffset: -16; } }
+  .hn-node:global(.is-seen) { fill: rgb(70 211 230 / 0.35); stroke: var(--color-signal); }
+  .hn-node:global(.is-cur) { fill: var(--color-signal); stroke: #fff; stroke-width: 2; animation: hn-pulse 1.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  .hn-node:global(.is-found) { fill: var(--color-ok); stroke: #fff; }
+  @keyframes hn-pulse { 50% { transform: scale(1.35); } }
+  @media (max-width: 640px) { .hn-lab { font-size: 19px; } .hn-node { stroke-width: 2.2; } }
+  .hn-count { display: block; margin-top: 0.35rem; font-size: 0.85rem; color: var(--color-faint); }
+</style>

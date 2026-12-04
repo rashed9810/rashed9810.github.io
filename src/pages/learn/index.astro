@@ -1,0 +1,32 @@
+---
+import Base from '../../layouts/Base.astro';
+import GuideHeader from '../../components/GuideHeader.astro';
+import Footer from '../../components/Footer.astro';
+import Icon from '../../components/Icon.astro';
+import { guides } from '../../data/learn';
+import { site } from '../../data/site';
+---
+<Base preloadAvatar={false} title={`Learn — ${site.name}`} description="Learning guides by Md. Rashed Miah: interactive Go lessons and written guides on AI topics, mostly in Bangla.">
+  <GuideHeader />
+  <main id="main" class="wrap pb-24">
+    <header class="max-w-[42rem] pt-14 pb-10 sm:pt-20">
+      <h1 class="text-[clamp(2.4rem,5vw,3.6rem)] font-medium leading-[1.05] text-ink">Learn</h1>
+      <p class="mt-4 text-lg text-muted">Guides I write to learn a topic properly, mostly in Bangla with the technical terms kept in English.</p>
+    </header>
+    <ul class="divide-y divide-rule border-y border-rule">
+      {guides.map((g) => (
+        <li>
+          <a href={g.href} class="group grid gap-2 py-7 sm:grid-cols-[12rem_1fr_auto] sm:items-baseline sm:gap-8">
+            <span class="text-sm text-faint">{g.kind}</span>
+            <span>
+              <span class="block font-serif text-[1.5rem] font-medium leading-snug text-ink group-hover:text-signal">{g.title}</span>
+              <span class="mt-1 block text-muted">{g.summary}</span>
+            </span>
+            <Icon name="arrow-right" size={18} class="hidden text-faint transition-transform duration-300 group-hover:translate-x-1 group-hover:text-signal sm:block" />
+          </a>
+        </li>
+      ))}
+    </ul>
+  </main>
+  <Footer />
+</Base>

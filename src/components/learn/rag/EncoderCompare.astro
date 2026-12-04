@@ -1,0 +1,104 @@
+---
+// Bi-encoder (retrieval) vs cross-encoder (reranking), animated when it
+// scrolls into view: data pulses along each path in order.
+---
+<div class="ec" data-ec>
+  <div class="ec-side">
+    <p class="ec-head"><span class="ec-badge">Retrieval</span> Bi-encoder <small>দুটো আলাদা পড়ে</small></p>
+    <div class="ec-row" style="--d:0">
+      <span class="ec-box">প্রশ্ন</span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.21 .80 …]</span>
+    </div>
+    <div class="ec-row" style="--d:1">
+      <span class="ec-box">ডকুমেন্ট</span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.30 .72 …]</span>
+    </div>
+    <p class="ec-pre" style="--d:1">ডকুমেন্টের vector আগেই বানিয়ে index-এ রাখা যায়</p>
+    <div class="ec-join" style="--d:2"><span class="ec-op">cosine</span><span class="ec-arrow"></span><span class="ec-score">০.৮১</span></div>
+    <dl class="ec-meter">
+      <div><dt>গতি</dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
+      <div><dt>নির্ভুলতা</dt><dd><i class="on"></i><i class="on"></i><i></i></dd></div>
+    </dl>
+  </div>
+
+  <div class="ec-side ec-cross">
+    <p class="ec-head"><span class="ec-badge">Reranking</span> Cross-encoder <small>দুটো একসাথে পড়ে</small></p>
+    <div class="ec-row ec-pair" style="--d:0">
+      <span class="ec-box ec-both"><span>প্রশ্ন</span><b>+</b><span>ডকুমেন্ট</span></span>
+    </div>
+    <div class="ec-down" style="--d:1"><span class="ec-arrow ec-arrow-v"></span></div>
+    <div class="ec-row" style="--d:1"><span class="ec-model ec-model-wide">Cross-encoder: প্রতিটা শব্দ অন্যটার সাথে মিলিয়ে দেখে</span></div>
+    <div class="ec-down" style="--d:2"><span class="ec-arrow ec-arrow-v"></span></div>
+    <div class="ec-join" style="--d:2"><span class="ec-op">relevance</span><span class="ec-arrow"></span><span class="ec-score">০.৯৭</span></div>
+    <dl class="ec-meter">
+      <div><dt>গতি</dt><dd><i class="on"></i><i></i><i></i></dd></div>
+      <div><dt>নির্ভুলতা</dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
+    </dl>
+  </div>
+
+  <p class="ec-take">
+    <strong>তাই দুই ধাপ:</strong> দ্রুত bi-encoder দিয়ে লাখো ডকুমেন্ট থেকে ২০–৫০টা shortlist, তারপর ধীর-কিন্তু-নির্ভুল cross-encoder দিয়ে শুধু ওই কয়টাকে আবার সাজানো।
+  </p>
+</div>
+
+<script>
+  import { onVisible } from '../player';
+  document.querySelectorAll<HTMLElement>('[data-ec]').forEach((el) => {
+    el.toggleAttribute('data-ready', true);
+    onVisible(el, () => el.classList.add('is-in'));
+  });
+</script>
+
+<style>
+  .ec { display: grid; gap: 1rem; }
+  @media (min-width: 720px) { .ec { grid-template-columns: 1fr 1fr; } .ec-take { grid-column: 1 / -1; } }
+  .ec-side { display: grid; gap: 0.6rem; align-content: start; padding: 1rem; border-radius: 14px; background: var(--color-deep); border: 1px solid var(--color-rule-strong); }
+  .ec-cross { border-color: rgb(126 226 184 / 0.4); }
+  .ec-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--color-ink); }
+  .ec-head small { flex-basis: 100%; font-weight: 400; color: var(--color-faint); font-size: 0.85rem; }
+  .ec-badge { font-size: 0.72rem; padding: 0.1rem 0.5rem; border-radius: 999px; color: var(--color-signal); border: 1px solid currentColor; }
+  .ec-cross .ec-badge { color: var(--color-ok); }
+
+  .ec-row, .ec-join { display: flex; align-items: center; gap: 0.4rem; flex-wrap: nowrap; }
+  .ec-box, .ec-model, .ec-vec, .ec-op, .ec-score {
+    padding: 0.3rem 0.55rem; border-radius: 8px; font-size: 0.82rem; white-space: nowrap;
+  }
+  .ec-box { color: var(--color-ink); background: rgb(255 255 255 / 0.05); border: 1px solid var(--color-rule-strong); }
+  .ec-model { color: var(--color-night); background: var(--color-signal); font-weight: 600; }
+  .ec-cross .ec-model { background: var(--color-ok); }
+  .ec-model-wide { white-space: normal; width: 100%; text-align: center; }
+  .ec-vec { font-family: var(--font-mono); font-size: 0.74rem; color: var(--color-signal); background: rgb(70 211 230 / 0.08); }
+  .ec-op { color: var(--color-muted); border: 1px dashed var(--color-rule-strong); }
+  .ec-score { font-weight: 700; color: var(--color-ink); background: rgb(255 255 255 / 0.06); }
+  .ec-cross .ec-score { color: var(--color-ok); }
+  .ec-both { display: flex; gap: 0.4rem; align-items: center; width: 100%; justify-content: center; }
+  .ec-both b { color: var(--color-ok); }
+  .ec-pre { font-size: 0.78rem; color: var(--color-faint); }
+  .ec-down { display: flex; justify-content: center; height: 1.1rem; }
+
+  .ec-arrow { position: relative; flex: 1 1 1.2rem; min-width: 1.2rem; height: 2px; background: var(--color-rule-strong); overflow: hidden; }
+  .ec-arrow-v { flex: none; width: 2px; height: 100%; }
+  .ec-arrow::after {
+    content: ''; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, var(--color-signal), transparent);
+    transform: translateX(-100%);
+  }
+  .ec-arrow-v::after { background: linear-gradient(180deg, transparent, var(--color-ok), transparent); transform: translateY(-100%); }
+  .is-in .ec-arrow::after { animation: ec-flow 1.6s ease-in-out infinite; animation-delay: calc(var(--d) * 0.55s); }
+  .is-in .ec-arrow-v::after { animation-name: ec-flow-v; }
+  @keyframes ec-flow { 0% { transform: translateX(-100%); } 60%, 100% { transform: translateX(100%); } }
+  @keyframes ec-flow-v { 0% { transform: translateY(-100%); } 60%, 100% { transform: translateY(100%); } }
+
+  [data-ready] .ec-row, [data-ready] .ec-join, [data-ready] .ec-pre, [data-ready] .ec-down { opacity: 0; transform: translateY(6px); }
+  [data-ready].is-in .ec-row, [data-ready].is-in .ec-join, [data-ready].is-in .ec-pre, [data-ready].is-in .ec-down {
+    opacity: 1; transform: none;
+    transition: opacity 0.5s var(--ease-out-soft), transform 0.5s var(--ease-out-soft);
+    transition-delay: calc(var(--d) * 0.5s + 0.15s);
+  }
+
+  .ec-meter { display: grid; gap: 0.3rem; margin-top: 0.3rem; font-size: 0.82rem; }
+  .ec-meter div { display: flex; align-items: center; justify-content: space-between; }
+  .ec-meter dd { display: flex; gap: 0.25rem; }
+  .ec-meter i { width: 1.4rem; height: 0.4rem; border-radius: 999px; background: rgb(255 255 255 / 0.08); }
+  .ec-meter i.on { background: var(--color-signal); }
+  .ec-cross .ec-meter i.on { background: var(--color-ok); }
+  .ec-take { font-size: 0.95rem; }
+</style>
