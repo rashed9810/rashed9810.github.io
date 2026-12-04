@@ -1,0 +1,139 @@
+---
+// Interactive yes/no decision tree. The reader answers one question at a
+// time and lands on a recommendation; "পুরো গাছ" shows every branch at once.
+//
+//   <DecisionTree start="size" nodes={{
+//     size: { q: 'ডেটা কি ছোট?', yes: 'prompt', no: 'rag' },
+//     prompt: { answer: 'সব prompt-এ দিন', tone: 'ok', detail: '…' },
+//     rag: { answer: 'RAG', tone: 'signal' },
+//   }} />
+type Ask = { q: string; yes: string; no: string; yesLabel?: string; noLabel?: string };
+type Leaf = { answer: string; detail?: string; tone?: 'ok' | 'signal' | 'warn' | 'danger' };
+type Node = Ask | Leaf;
+interface Props { nodes: Record<string, Node>; start: string; lang?: 'bn' | 'en' }
+const { nodes, start, lang = 'bn' } = Astro.props;
+const t = lang === 'bn'
+  ? { yes: 'হ্যাঁ', no: 'না', restart: 'আবার শুরু', all: 'পুরো গাছ একসাথে দেখো', result: 'পরামর্শ' }
+  : { yes: 'Yes', no: 'No', restart: 'Start again', all: 'Show the whole tree', result: 'Recommendation' };
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const tree = (id: string, depth = 0): string => {
+  const n = nodes[id];
+  if (!n || depth > 12) return '';
+  if ('answer' in n) return `<div class="dt-leaf" data-tone="${n.tone ?? 'signal'}"><strong>${esc(n.answer)}</strong>${n.detail ? `<span>${esc(n.detail)}</span>` : ''}</div>`;
+  return `<div class="dt-q">${esc(n.q)}</div><ul><li><span class="dt-edge">${esc(n.yesLabel ?? t.yes)}</span>${tree(n.yes, depth + 1)}</li><li><span class="dt-edge">${esc(n.noLabel ?? t.no)}</span>${tree(n.no, depth + 1)}</li></ul>`;
+};
+---
+<div class="dt" data-dt data-nodes={JSON.stringify(nodes)} data-start={start} data-yes={t.yes} data-no={t.no} data-result={t.result}>
+  <div class="dt-live" hidden>
+    <ol class="dt-trail" aria-label="Answers so far"></ol>
+    <div class="dt-card" aria-live="polite"></div>
+    <button type="button" class="fig-btn dt-restart" hidden>↺ {t.restart}</button>
+  </div>
+  <details class="dt-all" open>
+    <summary>{t.all}</summary>
+    <div class="dt-tree" set:html={tree(start)} />
+  </details>
+</div>
+
+<script>
+  type Node = { q?: string; yes?: string; no?: string; yesLabel?: string; noLabel?: string; answer?: string; detail?: string; tone?: string };
+
+  document.querySelectorAll<HTMLElement>('[data-dt]').forEach((root) => {
+    const nodes: Record<string, Node> = JSON.parse(root.dataset.nodes!);
+    const live = root.querySelector<HTMLElement>('.dt-live')!;
+    const trail = root.querySelector<HTMLElement>('.dt-trail')!;
+    const card = root.querySelector<HTMLElement>('.dt-card')!;
+    const restart = root.querySelector<HTMLButtonElement>('.dt-restart')!;
+    const all = root.querySelector<HTMLDetailsElement>('.dt-all')!;
+    live.hidden = false;
+    all.open = false;
+
+    const el = (tag: string, cls: string, text?: string) => {
+      const e = document.createElement(tag);
+      e.className = cls;
+      if (text) e.textContent = text;
+      return e;
+    };
+
+    const show = (id: string) => {
+      const n = nodes[id];
+      card.replaceChildren();
+      card.classList.remove('dt-enter');
+      void card.offsetWidth;
+      card.classList.add('dt-enter');
+      if (n.answer) {
+        const leaf = el('div', 'dt-result');
+        leaf.dataset.tone = n.tone ?? 'signal';
+        leaf.append(el('span', 'dt-result-label', root.dataset.result), el('strong', '', n.answer));
+        if (n.detail) leaf.append(el('p', '', n.detail));
+        card.append(leaf);
+        restart.hidden = false;
+        return;
+      }
+      restart.hidden = trail.children.length === 0;
+      card.append(el('p', 'dt-question', n.q));
+      const row = el('div', 'dt-choices');
+      for (const [label, next] of [[n.yesLabel ?? root.dataset.yes!, n.yes!], [n.noLabel ?? root.dataset.no!, n.no!]]) {
+        const b = el('button', 'fig-btn dt-choice', label) as HTMLButtonElement;
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          const li = el('li', '');
+          li.append(el('span', '', n.q!), el('b', '', label));
+          trail.append(li);
+          show(next);
+          (card.querySelector('button') as HTMLButtonElement | null)?.focus({ preventScroll: true });
+        });
+        row.append(b);
+      }
+      card.append(row);
+    };
+
+    restart.addEventListener('click', () => { trail.replaceChildren(); show(root.dataset.start!); });
+    show(root.dataset.start!);
+  });
+</script>
+
+<style>
+  .dt { display: grid; gap: 1rem; }
+  .dt-trail { display: grid; gap: 0.4rem; }
+  .dt-trail:empty { display: none; }
+  .dt-trail :global(li) {
+    display: flex; justify-content: space-between; gap: 1rem;
+    padding: 0.45rem 0.8rem; border-radius: 10px;
+    font-size: 0.9rem; color: var(--color-muted);
+    background: rgb(255 255 255 / 0.03); border: 1px solid var(--color-rule);
+  }
+  .dt-trail :global(li b) { color: var(--color-signal); font-weight: 600; white-space: nowrap; }
+  .dt-card :global(.dt-question) { font-size: 1.12rem; font-weight: 600; color: var(--color-ink); }
+  .dt-card :global(.dt-choices) { display: flex; gap: 0.6rem; margin-top: 0.9rem; }
+  .dt-card :global(.dt-choice) { min-width: 6rem; justify-content: center; }
+  .dt-card :global(.dt-result) {
+    padding: 1rem 1.15rem; border-radius: 14px;
+    border: 1px solid var(--c); background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
+  .dt-card :global(.dt-result strong) { display: block; margin-top: 0.15rem; font-size: 1.2rem; color: var(--color-ink); }
+  .dt-card :global(.dt-result p) { margin-top: 0.4rem; color: var(--color-muted); }
+  .dt-card :global(.dt-result-label) { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--c); }
+  .dt :global([data-tone='ok']) { --c: var(--color-ok); }
+  .dt :global([data-tone='signal']) { --c: var(--color-signal); }
+  .dt :global([data-tone='warn']) { --c: #f0c674; }
+  .dt :global([data-tone='danger']) { --c: #f4978e; }
+  .dt-card:global(.dt-enter) { animation: dt-in 0.45s var(--ease-out-soft); }
+  @keyframes dt-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .dt-restart { justify-self: start; }
+
+  .dt-all > summary { cursor: pointer; font-size: 0.9rem; color: var(--color-faint); }
+  .dt-tree { margin-top: 0.8rem; font-size: 0.9rem; }
+  .dt-tree :global(.dt-q) {
+    display: inline-block; padding: 0.35rem 0.7rem; border-radius: 8px;
+    color: var(--color-ink); background: rgb(255 255 255 / 0.04); border: 1px solid var(--color-rule-strong);
+  }
+  .dt-tree :global(ul) { margin: 0.4rem 0 0 0.9rem; padding-left: 0.9rem; border-left: 1px dashed var(--color-rule-strong); display: grid; gap: 0.45rem; }
+  .dt-tree :global(.dt-edge) { display: inline-block; margin-right: 0.45rem; font-size: 0.78rem; font-weight: 600; color: var(--color-signal); }
+  .dt-tree :global(.dt-leaf) {
+    display: inline-flex; flex-direction: column; padding: 0.35rem 0.7rem; border-radius: 8px;
+    border: 1px solid var(--c); color: var(--color-ink); background: color-mix(in srgb, var(--c) 10%, transparent);
+  }
+  .dt-tree :global(.dt-leaf span) { font-size: 0.82rem; color: var(--color-muted); }
+</style>

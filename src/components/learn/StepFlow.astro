@@ -1,0 +1,203 @@
+---
+// Animated step-by-step flow. Reusable for any process: a pipeline, an
+// algorithm, a request's journey. Steps light up one by one, the line between
+// them carries a moving dot, and the note box explains the current step.
+//
+//   <StepFlow lanes={[
+//     { label: 'Offline', steps: [
+//       { title: 'Load', sub: 'PDF, web', note: 'কেন এই ধাপ…' },
+//       { title: 'Chunk', note: '…', tone: 'ok' },
+//     ]},
+//   ]} />
+//
+// Or pass `steps={[...]}` for a single row. Tones: signal (default), ok, warn, danger, muted.
+import FigControls from './FigControls.astro';
+
+type Tone = 'signal' | 'ok' | 'warn' | 'danger' | 'muted';
+type Step = { title: string; sub?: string; note?: string; tone?: Tone };
+type Lane = { label?: string; steps: Step[] };
+
+interface Props {
+  lanes?: Lane[];
+  steps?: Step[];
+  /** Milliseconds per step while playing. */
+  interval?: number;
+  autoplay?: boolean;
+  /** Stack steps vertically even on wide screens (good for 7+ steps). */
+  vertical?: boolean;
+  lang?: 'bn' | 'en';
+  intro?: string;
+}
+const { lanes: lanesProp, steps, interval = 2300, autoplay = true, vertical = false, lang = 'bn', intro } = Astro.props;
+const lanes: Lane[] = lanesProp ?? [{ steps: steps ?? [] }];
+const bn = '০১২৩৪৫৬৭৮৯';
+const num = (n: number) => (lang === 'bn' ? String(n).replace(/\d/g, (d) => bn[+d]) : String(n));
+let n = 0;
+---
+<div class:list={['sflow', { 'sflow-vertical': vertical }]} data-sflow data-interval={interval} data-autoplay={String(autoplay)}>
+  {lanes.map((lane) => (
+    <div class="sflow-lane">
+      {lane.label && <p class="sflow-lane-label">{lane.label}</p>}
+      <ol class="sflow-steps" style={`--cols:${lane.steps.length}`}>
+        {lane.steps.map((s) => {
+          n += 1;
+          return (
+            <li class="sflow-step" data-tone={s.tone ?? 'signal'} data-title={s.title} data-note={s.note ?? s.sub ?? ''}>
+              <button type="button">
+                <span class="sflow-n">{num(n)}</span>
+                <span class="sflow-title">{s.title}</span>
+                {s.sub && <span class="sflow-sub">{s.sub}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  ))}
+  <div class="fig-note" aria-live="polite">
+    <strong data-note-title>{intro ? '' : lanes[0]?.steps[0]?.title}</strong>
+    <span data-note-text>{intro ?? lanes[0]?.steps[0]?.note}</span>
+  </div>
+  <FigControls lang={lang} />
+</div>
+
+<script>
+  import { stepper } from './player';
+
+  document.querySelectorAll<HTMLElement>('[data-sflow]').forEach((root) => {
+    const steps = [...root.querySelectorAll<HTMLElement>('.sflow-step')];
+    const title = root.querySelector<HTMLElement>('[data-note-title]')!;
+    const text = root.querySelector<HTMLElement>('[data-note-text]')!;
+    root.toggleAttribute('data-ready', true);
+    const p = stepper({
+      root,
+      count: steps.length,
+      interval: Number(root.dataset.interval) || 2300,
+      autoplay: root.dataset.autoplay !== 'false',
+      render: (i) => {
+        steps.forEach((s, j) => {
+          s.classList.toggle('is-done', j < i);
+          s.classList.toggle('is-active', j === i);
+          s.querySelector('button')!.setAttribute('aria-current', j === i ? 'step' : 'false');
+        });
+        title.textContent = steps[i].dataset.title ?? '';
+        text.textContent = steps[i].dataset.note ?? '';
+      },
+    });
+    steps.forEach((s, j) => s.querySelector('button')!.addEventListener('click', () => { p.stop(); p.show(j); }));
+  });
+</script>
+
+<style>
+  .sflow { display: grid; gap: 1.1rem; }
+  .sflow-lane-label {
+    margin-bottom: 0.55rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-faint);
+  }
+  .sflow-steps {
+    --gap: 1.6rem;
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    gap: var(--gap);
+  }
+  .sflow-step { position: relative; }
+  .sflow-step button {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    padding: 0.7rem 0.75rem;
+    border-radius: 12px;
+    border: 1px solid var(--color-rule-strong);
+    background: var(--color-deep);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.35s, background-color 0.35s, opacity 0.35s, transform 0.35s var(--ease-out-soft), box-shadow 0.35s;
+  }
+  .sflow-step button:hover { border-color: var(--color-muted); }
+  .sflow-n {
+    display: grid;
+    place-items: center;
+    width: 1.45rem;
+    height: 1.45rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--color-night);
+    background: var(--tone-c);
+  }
+  .sflow-title { margin-top: 0.3rem; font-size: 0.92rem; font-weight: 600; line-height: 1.3; color: var(--color-ink); }
+  .sflow-sub { font-size: 0.8rem; line-height: 1.35; color: var(--color-muted); }
+
+  .sflow-step[data-tone='signal'] { --tone-c: var(--color-signal); --tone-bg: rgb(70 211 230 / 0.12); }
+  .sflow-step[data-tone='ok'] { --tone-c: var(--color-ok); --tone-bg: rgb(126 226 184 / 0.12); }
+  .sflow-step[data-tone='warn'] { --tone-c: #f0c674; --tone-bg: rgb(240 198 116 / 0.12); }
+  .sflow-step[data-tone='danger'] { --tone-c: #f4978e; --tone-bg: rgb(244 151 142 / 0.13); }
+  .sflow-step[data-tone='muted'] { --tone-c: #b7c4d8; --tone-bg: rgb(183 196 216 / 0.1); }
+
+  /* Connector with a dot that travels into the active step */
+  .sflow-step + .sflow-step::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: calc(var(--gap) * -1);
+    width: var(--gap);
+    height: 2px;
+    background: var(--color-rule-strong);
+  }
+  .sflow-step + .sflow-step::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 4px);
+    left: -9px;
+    border: 5px solid transparent;
+    border-left: 6px solid var(--color-rule-strong);
+  }
+
+  [data-ready] .sflow-step:not(.is-done):not(.is-active) button { opacity: 0.45; }
+  [data-ready] .sflow-step.is-done button { border-color: color-mix(in srgb, var(--tone-c) 45%, transparent); }
+  [data-ready] .sflow-step.is-active button {
+    border-color: var(--tone-c);
+    background: var(--tone-bg);
+    transform: translateY(-3px);
+    box-shadow: 0 8px 24px -12px var(--tone-c);
+  }
+  [data-ready] .sflow-step.is-done + .sflow-step::before { background: var(--color-signal-deep); }
+  [data-ready] .sflow-step.is-active:not(:first-child) .sflow-n { animation: pop 0.5s var(--ease-out-soft); }
+  [data-ready] .sflow-step.is-active::before {
+    background-image: linear-gradient(90deg, transparent 0 40%, var(--tone-c) 40% 60%, transparent 60%);
+    background-size: 200% 100%;
+    animation: travel 0.9s linear;
+  }
+  @keyframes travel { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  @keyframes pop { 0% { transform: scale(0.6); } 70% { transform: scale(1.15); } 100% { transform: scale(1); } }
+
+  /* Vertical layout: phones, or when asked */
+  @media (max-width: 640px) {
+    .sflow-steps { grid-template-columns: 1fr; --gap: 1.1rem; }
+    .sflow-step button { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 0.6rem; padding-block: 0.55rem; }
+    .sflow-n { align-self: center; }
+    .sflow-title { margin-top: 0; }
+    .sflow-sub { flex-basis: 100%; padding-left: 2.05rem; }
+    [data-ready] .sflow-step.is-active button { transform: translateX(4px); }
+    .sflow-step + .sflow-step::before { top: calc(var(--gap) * -1); left: 1.45rem; width: 2px; height: var(--gap); }
+    .sflow-step + .sflow-step::after { top: -8px; left: calc(1.45rem - 4px); border: 5px solid transparent; border-top: 6px solid var(--color-rule-strong); }
+    [data-ready] .sflow-step.is-active::before { background-image: linear-gradient(180deg, transparent 0 40%, var(--tone-c) 40% 60%, transparent 60%); background-size: 100% 200%; animation-name: travel-y; }
+  }
+  .sflow-vertical .sflow-steps { grid-template-columns: 1fr; --gap: 1.1rem; }
+  .sflow-vertical .sflow-step + .sflow-step::before { top: calc(var(--gap) * -1); left: 1.45rem; width: 2px; height: var(--gap); }
+  .sflow-vertical .sflow-step + .sflow-step::after { top: -8px; left: calc(1.45rem - 4px); border: 5px solid transparent; border-top: 6px solid var(--color-rule-strong); }
+  .sflow-vertical .sflow-step button { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 0.6rem; }
+  .sflow-vertical .sflow-n { align-self: center; }
+  .sflow-vertical .sflow-title { margin-top: 0; }
+  .sflow-vertical .sflow-sub { flex-basis: 100%; padding-left: 2.05rem; }
+  [data-ready].sflow-vertical .sflow-step.is-active button { transform: translateX(4px); }
+  .sflow-vertical .sflow-step.is-active::before { background-image: linear-gradient(180deg, transparent 0 40%, var(--tone-c) 40% 60%, transparent 60%) !important; background-size: 100% 200% !important; animation-name: travel-y !important; }
+  @keyframes travel-y { from { background-position: 0 100%; } to { background-position: 0 0; } }
+</style>

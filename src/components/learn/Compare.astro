@@ -1,0 +1,93 @@
+---
+// Side-by-side comparison: two (or three) approaches, each with a short
+// animated flow and the points that matter. Good for "X vs Y" ideas.
+//
+//   <Compare sides={[
+//     { title: 'Closed-book', tone: 'bad', flow: ['প্রশ্ন', 'মুখস্থ', 'উত্তর?'], points: ['…'] },
+//     { title: 'Open-book (RAG)', tone: 'good', flow: ['প্রশ্ন', 'বই খোঁজা', 'পড়া', 'উত্তর + সূত্র'] },
+//   ]} />
+type Side = { title: string; tag?: string; tone?: 'bad' | 'good' | 'neutral'; flow?: string[]; points?: string[] };
+interface Props { sides: Side[] }
+const { sides } = Astro.props;
+const mark = { bad: '✕', good: '✓', neutral: '•' };
+---
+<div class="cmp" data-cmp style={`--n:${sides.length}`}>
+  {sides.map((s) => (
+    <div class="cmp-side" data-tone={s.tone ?? 'neutral'}>
+      <p class="cmp-head">
+        <span class="cmp-mark" aria-hidden="true">{mark[s.tone ?? 'neutral']}</span>
+        <span class="cmp-title">{s.title}</span>
+        {s.tag && <span class="cmp-tag">{s.tag}</span>}
+      </p>
+      {s.flow && (
+        <ol class="cmp-flow">
+          {s.flow.map((f, i) => <li style={`--k:${i}`}>{f}</li>)}
+        </ol>
+      )}
+      {s.points && (
+        <ul class="cmp-points">{s.points.map((p) => <li>{p}</li>)}</ul>
+      )}
+    </div>
+  ))}
+</div>
+
+<script>
+  import { onVisible } from './player';
+  document.querySelectorAll<HTMLElement>('[data-cmp]').forEach((el) => {
+    el.toggleAttribute('data-ready', true);
+    onVisible(el, () => el.classList.add('is-in'));
+  });
+</script>
+
+<style>
+  .cmp { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 1rem; }
+  @media (max-width: 640px) { .cmp { grid-template-columns: 1fr; } }
+  .cmp-side {
+    padding: 1rem 1.1rem 1.1rem;
+    border-radius: 14px;
+    border: 1px solid var(--color-rule-strong);
+    background: var(--color-deep);
+  }
+  .cmp-side[data-tone='bad'] { --c: #f4978e; }
+  .cmp-side[data-tone='good'] { --c: var(--color-ok); border-color: rgb(126 226 184 / 0.45); }
+  .cmp-side[data-tone='neutral'] { --c: var(--color-signal); }
+  .cmp-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+  .cmp-mark {
+    display: grid; place-items: center;
+    width: 1.5rem; height: 1.5rem; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700;
+    color: var(--color-night); background: var(--c);
+  }
+  .cmp-title { font-weight: 600; color: var(--color-ink); }
+  .cmp-tag { font-size: 0.75rem; padding: 0.1rem 0.5rem; border-radius: 999px; color: var(--c); border: 1px solid currentColor; }
+
+  .cmp-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1.4rem; margin-top: 0.9rem; }
+  .cmp-flow li {
+    position: relative;
+    padding: 0.3rem 0.65rem;
+    border-radius: 8px;
+    font-size: 0.86rem;
+    color: var(--color-ink);
+    background: rgb(255 255 255 / 0.04);
+    border: 1px solid var(--color-rule-strong);
+  }
+  .cmp-flow li:last-child { border-color: var(--c); color: var(--c); font-weight: 600; }
+  .cmp-flow li + li::before {
+    content: '→';
+    position: absolute;
+    left: -1.15rem;
+    color: var(--color-faint);
+  }
+  [data-ready] .cmp-flow li { opacity: 0; transform: translateX(-6px); }
+  .is-in .cmp-flow li {
+    opacity: 1; transform: none;
+    transition: opacity 0.5s var(--ease-out-soft), transform 0.5s var(--ease-out-soft);
+    transition-delay: calc(var(--k) * 380ms + 200ms);
+  }
+  .cmp-points { margin-top: 0.9rem; display: grid; gap: 0.35rem; font-size: 0.93rem; }
+  .cmp-points li { position: relative; padding-left: 1rem; }
+  .cmp-points li::before {
+    content: ''; position: absolute; left: 0; top: 0.7em;
+    width: 0.4rem; height: 0.4rem; border-radius: 999px; background: var(--c);
+  }
+</style>

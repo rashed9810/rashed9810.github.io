@@ -1,0 +1,14 @@
+---
+// Slim top bar for pages outside the home page (the guides).
+import Icon from './Icon.astro';
+import { site } from '../data/site';
+---
+<header id="top" class="sticky top-0 z-50 border-b border-rule bg-night/85 backdrop-blur-md">
+  <nav class="wrap flex h-14 items-center justify-between gap-4" aria-label="Main">
+    <a href="/" class="font-serif text-lg font-semibold tracking-tight text-ink">{site.shortName}</a>
+    <div class="flex items-center gap-1 text-[0.95rem]">
+      <a href="/learn/" class="rounded-full px-3 py-1.5 text-muted transition-colors hover:text-ink">All guides</a>
+      <a href="/#learn" class="btn !min-h-9 !py-1.5 !text-sm"><Icon name="arrow-left" size={15} /> Home</a>
+    </div>
+  </nav>
+</header>

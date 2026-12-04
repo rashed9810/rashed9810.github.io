@@ -1,0 +1,236 @@
+---
+// Chunking playground: drag chunk size and overlap, switch between
+// fixed-size and recursive (sentence-aware) splitting, and watch where the
+// text gets cut. Red marks show a word cut in half.
+interface Props { text?: string }
+const {
+  text = 'কর্মীরা বছরে ১৪ দিন sick leave পাবেন। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট জমা দিতে হবে। Casual leave বছরে ১০ দিন, তবে একবারে ৩ দিনের বেশি নেওয়া যাবে না। বছরের শেষে অব্যবহৃত casual leave বাতিল হয়ে যায়। মাতৃত্বকালীন ছুটি ১৬ সপ্তাহ, পূর্ণ বেতনসহ।',
+} = Astro.props;
+---
+<div class="cp" data-cp data-text={text}>
+  <div class="cp-controls">
+    <div class="cp-modes" role="radiogroup" aria-label="Splitting method">
+      <button type="button" class="fig-btn" role="radio" aria-checked="true" data-mode="fixed">Fixed-size</button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="recursive">Recursive (বাক্য মেনে)</button>
+    </div>
+    <label class="fig-range">
+      <span>Chunk size: <output data-out="size">৯০</output> অক্ষর</span>
+      <input type="range" min="40" max="170" step="5" value="90" data-in="size" />
+    </label>
+    <label class="fig-range">
+      <span>Overlap: <output data-out="overlap">২০</output> অক্ষর</span>
+      <input type="range" min="0" max="45" step="5" value="20" data-in="overlap" />
+    </label>
+  </div>
+
+  <p class="cp-text" data-view aria-label="Text split into chunks">{text}</p>
+  <p class="cp-stats" data-stats aria-live="polite"></p>
+  <ol class="cp-list" data-list></ol>
+  <p class="cp-legend">
+    <span><i class="sw sw-0"></i><i class="sw sw-1"></i><i class="sw sw-2"></i> আলাদা chunk</span>
+    <span><i class="sw sw-ov"></i> overlap (দুই chunk-এই আছে)</span>
+    <span><i class="sw sw-bad"></i> শব্দের মাঝখানে কাটা</span>
+  </p>
+</div>
+
+<script>
+  type Chunk = { start: number; end: number };
+
+  const toBn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+
+  // Split into user-perceived characters so Bangla vowel signs stay attached.
+  const graphemes = (s: string): string[] => {
+    const Seg = (Intl as unknown as { Segmenter?: new (l: string, o: object) => { segment(s: string): Iterable<{ segment: string }> } }).Segmenter;
+    return Seg ? Array.from(new Seg('bn', { granularity: 'grapheme' }).segment(s), (x) => x.segment) : Array.from(s);
+  };
+
+  function fixedChunks(n: number, size: number, overlap: number): Chunk[] {
+    const out: Chunk[] = [];
+    const step = Math.max(1, size - overlap);
+    for (let s = 0; s < n; s += step) {
+      out.push({ start: s, end: Math.min(n, s + size) });
+      if (s + size >= n) break;
+    }
+    return out;
+  }
+
+  // Word-level greedy packing that prefers to break after a sentence end
+  // (like RecursiveCharacterTextSplitter trying "।", then spaces).
+  function recursiveChunks(chars: string[], size: number, overlap: number): Chunk[] {
+    const words: Chunk[] = [];
+    let i = 0;
+    while (i < chars.length) {
+      const s = i;
+      while (i < chars.length && chars[i] !== ' ') i++;
+      while (i < chars.length && chars[i] === ' ') i++;
+      words.push({ start: s, end: i });
+    }
+    const endsSentence = (w: Chunk) => /[।.!?]\s*$/.test(chars.slice(w.start, w.end).join(''));
+    const out: Chunk[] = [];
+    let first = 0;
+    while (first < words.length) {
+      let last = first;
+      while (last + 1 < words.length && words[last + 1].end - words[first].start <= size) last++;
+      if (last + 1 < words.length) {
+        for (let k = last; k > first; k--) {
+          if (endsSentence(words[k]) && words[k].end - words[first].start >= size * 0.4) { last = k; break; }
+        }
+      }
+      out.push({ start: words[first].start, end: words[last].end });
+      if (last + 1 >= words.length) break;
+      let next = last + 1;
+      while (next - 1 > first && words[last].end - words[next - 1].start <= overlap) next--;
+      first = next;
+    }
+    // Trim trailing spaces so boundaries sit on the word.
+    return out.map((c) => {
+      let e = c.end;
+      while (e > c.start && chars[e - 1] === ' ') e--;
+      return { start: c.start, end: e };
+    });
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-cp]').forEach((root) => {
+    const chars = graphemes(root.dataset.text!);
+    const view = root.querySelector<HTMLElement>('[data-view]')!;
+    const list = root.querySelector<HTMLElement>('[data-list]')!;
+    const stats = root.querySelector<HTMLElement>('[data-stats]')!;
+    const sizeIn = root.querySelector<HTMLInputElement>('[data-in="size"]')!;
+    const ovIn = root.querySelector<HTMLInputElement>('[data-in="overlap"]')!;
+    const modes = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')];
+    let mode = 'fixed';
+
+    const isLetter = (c?: string) => !!c && c !== ' ' && !/[।.,!?]/.test(c);
+
+    const draw = () => {
+      const size = Number(sizeIn.value);
+      const overlap = Math.min(Number(ovIn.value), size - 10);
+      root.querySelector('[data-out="size"]')!.textContent = toBn(size);
+      root.querySelector('[data-out="overlap"]')!.textContent = toBn(overlap);
+      const chunks = mode === 'fixed' ? fixedChunks(chars.length, size, overlap) : recursiveChunks(chars, size, overlap);
+
+      // Which chunks cover each character?
+      const cover = chars.map((_, i) => chunks.reduce<number[]>((a, c, k) => (i >= c.start && i < c.end ? [...a, k] : a), []));
+      // A boundary is any chunk start or end inside the text.
+      const cutAt = new Set<number>();
+      chunks.forEach((c) => {
+        if (c.end < chars.length) cutAt.add(c.end);
+        if (c.start > 0) cutAt.add(c.start);
+      });
+      const badCuts = [...cutAt].filter((i) => isLetter(chars[i - 1]) && isLetter(chars[i])).length;
+
+      const frag = document.createDocumentFragment();
+      let run = '';
+      let runKey = '';
+      const flush = () => {
+        if (!run) return;
+        const span = document.createElement('span');
+        const ks = runKey.split(',').filter(Boolean).map(Number);
+        span.className = ks.length > 1 ? 'seg ov' : ks.length ? `seg c${ks[0] % 3}` : 'seg';
+        span.textContent = run;
+        frag.append(span);
+        run = '';
+      };
+      chars.forEach((ch, i) => {
+        const key = cover[i].join(',');
+        if (cutAt.has(i)) {
+          flush();
+          const mark = document.createElement('i');
+          mark.className = isLetter(chars[i - 1]) && isLetter(ch) ? 'cut bad' : 'cut';
+          mark.setAttribute('aria-hidden', 'true');
+          frag.append(mark);
+        }
+        if (key !== runKey) { flush(); runKey = key; }
+        run += ch;
+      });
+      flush();
+      view.replaceChildren(frag);
+
+      list.replaceChildren(
+        ...chunks.map((c, k) => {
+          const li = document.createElement('li');
+          li.className = `c${k % 3}`;
+          const head = document.createElement('span');
+          head.className = 'cp-head';
+          const brokenEnd = c.end < chars.length && isLetter(chars[c.end - 1]) && isLetter(chars[c.end]);
+          const brokenStart = c.start > 0 && isLetter(chars[c.start - 1]) && isLetter(chars[c.start]);
+          const broken = brokenEnd || brokenStart;
+          const where = brokenStart && brokenEnd ? 'শুরু আর শেষ কাটা' : brokenStart ? 'শুরুটা কাটা' : 'শেষটা কাটা';
+          head.textContent = `chunk ${toBn(k + 1)} · ${toBn(c.end - c.start)} অক্ষর${broken ? ` · ${where} ✂` : ''}`;
+          if (broken) head.classList.add('is-bad');
+          const body = document.createElement('span');
+          body.textContent = chars.slice(c.start, c.end).join('');
+          li.append(head, body);
+          return li;
+        }),
+      );
+      stats.textContent = `মোট ${toBn(chunks.length)}টা chunk · শব্দের মাঝখানে কাটা: ${toBn(badCuts)} জায়গায়`;
+      stats.classList.toggle('is-bad', badCuts > 0);
+    };
+
+    modes.forEach((b) =>
+      b.addEventListener('click', () => {
+        mode = b.dataset.mode!;
+        modes.forEach((m) => { m.setAttribute('aria-checked', String(m === b)); m.classList.toggle('is-on', m === b); });
+        draw();
+      }),
+    );
+    modes[0].classList.add('is-on');
+    sizeIn.addEventListener('input', draw);
+    ovIn.addEventListener('input', draw);
+    draw();
+  });
+</script>
+
+<style>
+  .cp { display: grid; gap: 1rem; }
+  .cp-controls { display: grid; gap: 0.9rem; }
+  @media (min-width: 640px) { .cp-controls { grid-template-columns: 1fr 1fr; } .cp-modes { grid-column: 1 / -1; } }
+  .cp-modes { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+
+  .cp-text {
+    padding: 1rem 1.1rem;
+    border-radius: 12px;
+    background: var(--color-night);
+    border: 1px solid var(--color-rule);
+    font-size: 1.05rem;
+    line-height: 2.2;
+    color: var(--color-ink);
+  }
+  .cp-text :global(.seg) { padding: 0.18em 0; border-bottom: 3px solid transparent; transition: background-color 0.25s; }
+  .cp :global(.c0) { --cc: 70 211 230; }
+  .cp :global(.c1) { --cc: 240 198 116; }
+  .cp :global(.c2) { --cc: 190 160 255; }
+  .cp-text :global(.seg.c0), .cp-text :global(.seg.c1), .cp-text :global(.seg.c2) { background: rgb(var(--cc) / 0.16); border-bottom-color: rgb(var(--cc) / 0.75); }
+  .cp-text :global(.seg.ov) {
+    background: repeating-linear-gradient(135deg, rgb(126 226 184 / 0.32) 0 6px, rgb(126 226 184 / 0.1) 6px 12px);
+    border-bottom-color: var(--color-ok);
+  }
+  .cp-text :global(.cut) {
+    display: inline-block; width: 2px; height: 1.5em; margin: 0 1px; vertical-align: -0.35em;
+    background: var(--color-faint); border-radius: 2px;
+  }
+  .cp-text :global(.cut.bad) { width: 3px; background: #f4978e; box-shadow: 0 0 0 3px rgb(244 151 142 / 0.25); }
+
+  .cp-stats { font-size: 0.92rem; color: var(--color-ok); }
+  .cp-stats:global(.is-bad) { color: #f4978e; }
+  .cp-list { display: grid; gap: 0.5rem; max-height: 18rem; overflow-y: auto; }
+  .cp-list :global(li) {
+    display: grid; gap: 0.15rem;
+    padding: 0.55rem 0.8rem; border-radius: 10px;
+    border-left: 3px solid rgb(var(--cc) / 0.8);
+    background: rgb(var(--cc) / 0.06);
+    font-size: 0.92rem; color: var(--color-ink);
+  }
+  .cp-list :global(.cp-head) { font-size: 0.78rem; color: var(--color-faint); }
+  .cp-list :global(.cp-head.is-bad) { color: #f4978e; }
+
+  .cp-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.82rem; color: var(--color-faint); }
+  .cp-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .sw { display: inline-block; width: 0.9rem; height: 0.9rem; border-radius: 3px; }
+  .sw-0 { background: rgb(70 211 230 / 0.5); }
+  .sw-1 { background: rgb(240 198 116 / 0.5); margin-left: -0.25rem; }
+  .sw-2 { background: rgb(190 160 255 / 0.5); margin-left: -0.25rem; }
+  .sw-ov { background: repeating-linear-gradient(135deg, rgb(126 226 184 / 0.7) 0 3px, rgb(126 226 184 / 0.2) 3px 6px); }
+  .sw-bad { width: 3px; background: #f4978e; }
+</style>

@@ -1,0 +1,25 @@
+---
+// Prev / Play / Next buttons used by animated figures. Pair with stepper() from ./player.
+interface Props { lang?: 'bn' | 'en' }
+const { lang = 'bn' } = Astro.props;
+const t = lang === 'bn'
+  ? { prev: 'আগের ধাপ', next: 'পরের ধাপ', play: 'চালাও', pause: 'থামাও', again: 'আবার দেখো', reset: 'শুরুতে যাও' }
+  : { prev: 'Previous step', next: 'Next step', play: 'Play', pause: 'Pause', again: 'Replay', reset: 'Back to start' };
+---
+<div class="fig-controls">
+  <button type="button" class="fig-btn" data-act="reset" aria-label={t.reset} title={t.reset}>
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></svg>
+  </button>
+  <button type="button" class="fig-btn" data-act="prev" aria-label={t.prev} title={t.prev}>
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+  </button>
+  <button type="button" class="fig-btn fig-btn-main" data-act="play" aria-pressed="false" data-play={t.play} data-pause={t.pause} data-again={t.again}>
+    <svg class="i-play" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor" stroke="none" /></svg>
+    <svg class="i-pause" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+    <span data-label>{t.play}</span>
+  </button>
+  <button type="button" class="fig-btn" data-act="next" aria-label={t.next} title={t.next}>
+    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+  </button>
+  <span class="fig-progress" data-progress aria-live="off"></span>
+</div>
