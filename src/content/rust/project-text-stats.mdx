@@ -1,0 +1,744 @@
+---
+title: 'Project: a Bangla-aware text analyzer'
+titleBn: 'Project: বাংলা-বোঝা text analyzer'
+summary: 'Build textstat, a tool that counts lines, words and letters and finds the most common words, and that gets Bangla right as well as English. Along the way you will see why "how long is this string?" has three different answers (bytes, chars and graphemes), why splitting on letters breaks Bangla words, and how a HashMap turns words into a frequency table.'
+summaryBn: 'textstat বানান, এমন একটা tool যা লাইন, শব্দ আর অক্ষর গোনে আর সবচেয়ে বেশি আসা শব্দগুলো খুঁজে বের করে, আর ইংরেজির মতো বাংলাতেও ঠিক থাকে। পথে দেখবেন "এই string কত লম্বা?" প্রশ্নের কেন তিনটে আলাদা উত্তর (byte, char আর grapheme), অক্ষর ধরে ভাগ করলে বাংলা শব্দ কেন ভেঙে যায়, আর একটা HashMap কীভাবে শব্দগুলোকে frequency table বানায়।'
+description: 'A Unicode text analysis project in Rust for beginners, in English and Bangla: bytes vs chars vs grapheme clusters, Bangla vowel signs, hasanta and conjuncts, word splitting with unicode-segmentation, word frequency with HashMap entry, sorting ties, script detection with char ranges, invalid UTF-8 with from_utf8_lossy, and unit tests, with an animation, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const freqCode = `use std::collections::HashMap;
+
+fn main() {
+    let text = "ভাত খাই, ভাত খাও। rice Rice";
+    let mut freq: HashMap<String, usize> = HashMap::new();
+    for raw in text.split_whitespace() {
+        let word = raw.trim_matches(|c: char| c.is_ascii_punctuation() || c == '।');
+        *freq.entry(word.to_lowercase()).or_insert(0) += 1;
+    }
+    let mut pairs: Vec<(String, usize)> = freq.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (word, n) in &pairs {
+        println!("{n} {word}");
+    }
+}`;
+
+export const quizLen = `fn main() {
+    let word = "নদী";
+    println!("{} {}", word.len(), word.chars().count());
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why a string has **three lengths**: bytes, `char`s, and the letters a reader sees (**grapheme clusters**)
+- How Bangla is built from **vowel signs**, the **hasanta** (্) and **conjuncts**, and why that matters to code
+- Splitting text into **words** correctly with the `unicode-segmentation` crate
+- Counting words with a **`HashMap`** and `entry().or_insert()`, then sorting with a tie-breaker
+- Telling **Bangla from English** with `char` ranges
+- Handling files that are **not valid UTF-8**
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- একটা string-এর কেন **তিনটে দৈর্ঘ্য**: byte, `char`, আর পাঠক যে অক্ষর দেখেন (**grapheme cluster**)
+- বাংলা কীভাবে **কার-চিহ্ন**, **হসন্ত** (্) আর **যুক্তাক্ষর** দিয়ে গড়া, আর code-এর জন্য তা কেন জরুরি
+- `unicode-segmentation` crate দিয়ে লেখাকে ঠিকভাবে **শব্দে** ভাগ করা
+- **`HashMap`** আর `entry().or_insert()` দিয়ে শব্দ গোনা, তারপর tie-breaker-সহ সাজানো
+- `char` range দিয়ে **বাংলা আর ইংরেজি আলাদা করা**
+- **বৈধ UTF-8 নয়** এমন file সামলানো
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 19 showed that a `String` is UTF-8 bytes and that you cannot index it with `s[0]`. This project is where that knowledge pays off. You will also reuse `HashMap` and `entry` (lesson 20), closures and sorting (lessons 21 and 22), and the `lib.rs` + `main.rs` + tests layout from lesson 42.
+
+</En>
+<Bn>
+
+Lesson 19 দেখিয়েছিল একটা `String` হলো UTF-8 byte, আর `s[0]` দিয়ে একে index করা যায় না। এই project-এ সেই জ্ঞান কাজে লাগে। আরও আবার ব্যবহার করবেন `HashMap` আর `entry` (lesson 20), closure আর sorting (lesson 21 আর 22), আর lesson 42-এর `lib.rs` + `main.rs` + test বিন্যাস।
+
+</Bn>
+</Note>
+
+<H2 id="goal" en="What we are building" bn="আমরা কী বানাচ্ছি" />
+
+<En>
+
+`textstat` reads a file (or standard input) and prints a small report. Given this two-line file, `sample.txt`:
+
+</En>
+<Bn>
+
+`textstat` একটা file (বা standard input) পড়ে ছোট একটা report print করে। এই দুই লাইনের file, `sample.txt` দিলে:
+
+</Bn>
+
+```text
+আমি ভাত খাই। তুমি ভাত খাও?
+I eat rice. You eat rice too!
+```
+
+<En>
+
+it prints:
+
+</En>
+<Bn>
+
+এটা print করে:
+
+</Bn>
+
+```text
+$ textstat sample.txt
+lines        2
+words       13
+visible     37
+chars       57
+bytes       97
+Bangla characters: 19, English letters: 21
+top words:
+   2  eat
+   2  rice
+   2  ভাত
+   1  i
+   1  too
+```
+
+<En>
+
+Why are there three different "sizes" (37, 57 and 97) for the same text? That question is the heart of this lesson.
+
+</En>
+<Bn>
+
+একই লেখার তিনটে আলাদা "আকার" (37, 57 আর 97) কেন? এই প্রশ্নটাই এই lesson-এর হৃদয়।
+
+</Bn>
+
+<H2 id="three" en="Three ways to measure a string" bn="String মাপার তিনটে উপায়" />
+
+<Note kind="analogy">
+<En>
+
+Think of a word written with stamps. A **grapheme** is one stamped shape that a reader sees, like **কি**. But that shape was made with two stamps pressed on top of each other: **ক** and the vowel sign **ি**. Each stamp is a **`char`** (a Unicode code point). And each stamp is stored in the computer as 1 to 4 **bytes** of UTF-8. Bangla stamps take 3 bytes each.
+
+</En>
+<Bn>
+
+ভাবুন একটা শব্দ stamp দিয়ে লেখা। একটা **grapheme** হলো পাঠকের চোখে দেখা একটা ছাপ, যেমন **কি**। কিন্তু সেই ছাপ বানানো হয়েছে দুটো stamp একটার ওপর আরেকটা চেপে: **ক** আর কার-চিহ্ন **ি**। প্রতিটা stamp একটা **`char`** (একটা Unicode code point)। আর প্রতিটা stamp computer-এ জমা থাকে UTF-8-এর 1 থেকে 4টা **byte** হিসেবে। বাংলার প্রতিটা stamp-এ লাগে 3 byte।
+
+</Bn>
+</Note>
+
+<En>
+
+Rust gives you each measure directly:
+
+- `s.len()` is the number of **bytes**. Fast, and what memory cares about.
+- `s.chars().count()` is the number of **`char`s** (code points).
+- `s.graphemes(true).count()` (from the `unicode-segmentation` crate) is the number of **grapheme clusters**: what a person would call "letters", and what the cursor jumps over when you press the arrow key once.
+
+Here are real measurements, all checked with Rust:
+
+</En>
+<Bn>
+
+Rust প্রতিটা মাপ সরাসরি দেয়:
+
+- `s.len()` হলো **byte**-এর সংখ্যা। দ্রুত, আর memory এটাই গোনে।
+- `s.chars().count()` হলো **`char`**-এর (code point) সংখ্যা।
+- `s.graphemes(true).count()` (`unicode-segmentation` crate থেকে) হলো **grapheme cluster**-এর সংখ্যা: মানুষ যাকে "অক্ষর" বলবে, আর arrow key একবার চাপলে cursor যতটা লাফায়।
+
+এই হলো আসল মাপ, সবগুলো Rust দিয়ে যাচাই করা:
+
+</Bn>
+
+| text | bytes `len()` | chars | graphemes |
+| --- | --- | --- | --- |
+| `hello` | 5 | 5 | 5 |
+| `café` | 5 | 4 | 4 |
+| `নদী` | 9 | 3 | 2 (`ন` `দী`) |
+| `কিশোর` | 15 | 5 | 3 (`কি` `শো` `র`) |
+| `স্কুল` | 15 | 5 | 2 (`স্কু` `ল`) |
+| `👍🏽` | 8 | 2 | 1 |
+
+<En>
+
+Look at `স্কুল` (school). Its five `char`s are **স**, the hasanta **্**, **ক**, the vowel sign **ু** and **ল**. The hasanta glues স and ক into one conjunct, so a reader sees just two units: **স্কু** and **ল**. Modern Unicode rules (which `unicode-segmentation` follows) keep a Bangla conjunct together in one grapheme. And the thumbs-up with a skin tone is two `char`s (the emoji plus a colour modifier) that show as one picture.
+
+</En>
+<Bn>
+
+`স্কুল` দেখুন। এর পাঁচটা `char` হলো **স**, হসন্ত **্**, **ক**, কার-চিহ্ন **ু** আর **ল**। হসন্ত স আর ক-কে জুড়ে একটা যুক্তাক্ষর বানায়, তাই পাঠক দেখেন মাত্র দুটো একক: **স্কু** আর **ল**। আধুনিক Unicode নিয়ম (যা `unicode-segmentation` মানে) একটা বাংলা যুক্তাক্ষরকে একটা grapheme-এ একসাথে রাখে। আর গায়ের রংসহ thumbs-up হলো দুটো `char` (emoji আর একটা রং-বদলের চিহ্ন), যা দেখায় একটা ছবি হিসেবে।
+
+</Bn>
+
+<Figure caption={{ en: 'Which length should I use?', bn: 'কোন দৈর্ঘ্য ব্যবহার করব?' }}>
+  <Compare sides={[
+    {
+      title: 'len()',
+      tag: 'bytes',
+      tone: 'good',
+      points: [
+        { en: 'File sizes, buffers, network limits', bn: 'File-এর আকার, buffer, network-এর সীমা' },
+        { en: 'Slicing: &s[a..b] uses byte positions', bn: 'Slicing: &s[a..b] byte অবস্থান ব্যবহার করে' },
+        { en: 'Instant: no counting needed', bn: 'তাৎক্ষণিক: গোনার দরকার নেই' },
+      ],
+    },
+    {
+      title: 'graphemes(true)',
+      tag: { en: 'what people see', bn: 'মানুষ যা দেখে' },
+      tone: 'good',
+      points: [
+        { en: '"Letters" for humans: word length, text limits', bn: 'মানুষের "অক্ষর": শব্দের দৈর্ঘ্য, লেখার সীমা' },
+        { en: 'Cutting text without splitting a letter in half', bn: 'অক্ষর মাঝখানে না কেটে লেখা ছাঁটা' },
+        { en: 'Needs the unicode-segmentation crate', bn: 'unicode-segmentation crate লাগে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+The middle measure, `chars().count()`, is rarely what you want for display: it counts invisible pieces like the hasanta. It is still useful when you look at characters one by one, for example to ask "is this character Bangla?".
+
+</En>
+<Bn>
+
+মাঝের মাপ, `chars().count()`, দেখানোর জন্য খুব কমই কাজের: এটা হসন্তের মতো অদৃশ্য টুকরোও গোনে। তবু এটা কাজে লাগে যখন অক্ষর একটা একটা করে দেখেন, যেমন জিজ্ঞেস করতে "এই অক্ষরটা কি বাংলা?"।
+
+</Bn>
+
+<H2 id="words" en="Splitting into words" bn="শব্দে ভাগ করা" />
+
+<En>
+
+The simplest idea is `split_whitespace()`, then trim punctuation from each end. Step through it on a short mixed sentence, and watch the `HashMap` count each word:
+
+</En>
+<Bn>
+
+সবচেয়ে সহজ ধারণা হলো `split_whitespace()`, তারপর প্রতিটার দুই মাথা থেকে বিরামচিহ্ন ছেঁটে ফেলা। ছোট একটা মিশ্র বাক্যে ধাপে ধাপে দেখুন, আর দেখুন `HashMap` কীভাবে প্রতিটা শব্দ গোনে:
+
+</Bn>
+
+<Figure caption={{ en: 'Counting word frequency with a HashMap.', bn: 'HashMap দিয়ে শব্দের frequency গোনা।' }} hint={{ en: 'Watch the comma and the dari (।) being trimmed off.', bn: 'কমা আর দাঁড়ি (।) ছেঁটে ফেলা দেখুন।' }}>
+<CodeTrace
+  code={freqCode}
+  steps={[
+    { line: [4, 5], title: { en: 'Text and an empty map', bn: 'লেখা আর খালি map' }, note: { en: 'freq will map each word to how many times it appears.', bn: 'freq প্রতিটা শব্দকে তার আসার সংখ্যার সাথে জুড়বে।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: '&str', value: '"ভাত খাই, ভাত খাও। rice Rice"' }, { name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['(empty)'], state: 'new' }] },
+    { line: [6, 7, 8], title: { en: '"ভাত"', bn: '"ভাত"' }, note: { en: 'No punctuation to trim. entry("ভাত") is missing, so or_insert(0) adds it, then += 1 makes it 1.', bn: 'ছাঁটার মতো বিরামচিহ্ন নেই। entry("ভাত") নেই, তাই or_insert(0) যোগ করে, তারপর += 1 করে 1 বানায়।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1' }, { name: 'raw', type: '&str', value: '"ভাত"', state: 'new' }, { name: 'word', type: '&str', value: '"ভাত"', state: 'new' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['ভাত: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: { en: '"খাই," loses its comma', bn: '"খাই," কমা হারায়' }, note: { en: 'trim_matches removes the comma from the end, so the word is খাই, not খাই,.', bn: 'trim_matches শেষের কমা সরায়, তাই শব্দটা খাই, খাই, নয়।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1' }, { name: 'raw', type: '&str', value: '"খাই,"', state: 'changed' }, { name: 'word', type: '&str', value: '"খাই"', state: 'changed' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['ভাত: 1', 'খাই: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: { en: '"ভাত" again', bn: 'আবার "ভাত"' }, tone: 'ok', note: { en: 'This time entry finds ভাত, so or_insert leaves it, and += 1 makes it 2.', bn: 'এবার entry ভাত খুঁজে পায়, তাই or_insert কিছু বদলায় না, আর += 1 করে 2 বানায়।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1' }, { name: 'raw', type: '&str', value: '"ভাত"', state: 'changed' }, { name: 'word', type: '&str', value: '"ভাত"', state: 'changed' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['ভাত: 2', 'খাই: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: { en: '"খাও।" loses its dari', bn: '"খাও।" দাঁড়ি হারায়' }, note: { en: 'The dari is not ASCII punctuation, so we listed it ourselves: c == \'।\'.', bn: 'দাঁড়ি ASCII বিরামচিহ্ন নয়, তাই আমরা নিজেরাই তালিকায় রেখেছি: c == \'।\'।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1' }, { name: 'raw', type: '&str', value: '"খাও।"', state: 'changed' }, { name: 'word', type: '&str', value: '"খাও"', state: 'changed' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['ভাত: 2', 'খাই: 1', 'খাও: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: { en: '"rice", then "Rice"', bn: '"rice", তারপর "Rice"' }, tone: 'ok', note: { en: 'to_lowercase turns Rice into rice, so both land in the same entry. Bangla has no upper and lower case, so it is unchanged.', bn: 'to_lowercase Rice-কে rice বানায়, তাই দুটোই একই entry-তে যায়। বাংলায় বড়-ছোট হাতের অক্ষর নেই, তাই বদলায় না।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap<String, usize>', value: 'ptr', to: 'h1' }, { name: 'raw', type: '&str', value: '"Rice"', state: 'changed' }, { name: 'word', type: '&str', value: '"Rice"', state: 'changed' }] }], heap: [{ id: 'h1', label: 'freq', cells: ['ভাত: 2', 'খাই: 1', 'খাও: 1', 'rice: 2'], state: 'changed' }] },
+    { line: [10, 11], title: { en: 'Sort', bn: 'সাজানো' }, note: { en: 'A HashMap has no order, so move the pairs into a Vec. Sort by count, biggest first; on a tie, alphabetically.', bn: 'HashMap-এর কোনো ক্রম নেই, তাই জোড়াগুলো একটা Vec-এ নিন। সংখ্যা ধরে সাজান, বড়টা আগে; সমান হলে বর্ণানুক্রমে।' }, stack: [{ fn: 'main', vars: [{ name: 'freq', type: 'HashMap', value: 'moved', state: 'dead' }, { name: 'pairs', type: 'Vec<(String, usize)>', value: 'ptr', to: 'h2', state: 'new' }] }], heap: [{ id: 'h2', label: 'pairs', cells: ['rice 2', 'ভাত 2', 'খাই 1', 'খাও 1'], state: 'new' }] },
+    { line: [12, 13, 14], tone: 'ok', note: { en: 'English sorts before Bangla here because Latin code points are smaller numbers.', bn: 'এখানে ইংরেজি বাংলার আগে আসে, কারণ Latin code point ছোট সংখ্যা।' }, print: '2 rice\n2 ভাত\n1 খাই\n1 খাও\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+That works for this sentence, but hand-made rules break quickly. What about `it's`, quotes like `“these”`, or `১২৩`? Worse, a tempting shortcut destroys Bangla: splitting at every character that is not a letter. In Rust, the vowel signs (like **া**) count as alphabetic, but the **hasanta** (U+09CD) does **not**, so `ক্ষমা` would be cut into `ক` and `ষমা`.
+
+The `unicode-segmentation` crate implements the official Unicode rules for word boundaries. `text.unicode_words()` gives just the words, without spaces and punctuation, in any script:
+
+</En>
+<Bn>
+
+এই বাক্যের জন্য এটা চলে, কিন্তু হাতে-বানানো নিয়ম তাড়াতাড়ি ভেঙে যায়। `it's`, `“এরকম”` উদ্ধৃতি, বা `১২৩`-এর কী হবে? আরও খারাপ, একটা লোভনীয় শর্টকাট বাংলাকে ধ্বংস করে: অক্ষর নয় এমন প্রতিটা char-এ ভাগ করা। Rust-এ কার-চিহ্নগুলো (যেমন **া**) alphabetic হিসেবে গোনা হয়, কিন্তু **হসন্ত** (U+09CD) **হয় না**, তাই `ক্ষমা` কেটে হয়ে যেত `ক` আর `ষমা`।
+
+`unicode-segmentation` crate শব্দের সীমানার অফিসিয়াল Unicode নিয়ম মেনে চলে। `text.unicode_words()` যেকোনো লিপিতে স্পেস আর বিরামচিহ্ন ছাড়া শুধু শব্দগুলো দেয়:
+
+</Bn>
+
+```text
+"আমি ভাত খাই। I eat rice."   →  ["আমি", "ভাত", "খাই", "I", "eat", "rice"]
+"It's Rust's day."           →  ["It's", "Rust's", "day"]
+```
+
+<Note kind="mistake">
+<En>
+
+Printing Bangla with `{:?}` (Debug) looks broken: `println!("{:?}", "বাংলা")` shows `"ব\u{9be}ংল\u{9be}"`, because Debug escapes combining marks so you can see every hidden `char`. That is handy for debugging, but for normal output always use `{}`.
+
+</En>
+<Bn>
+
+`{:?}` (Debug) দিয়ে বাংলা print করলে ভাঙা দেখায়: `println!("{:?}", "বাংলা")` দেখায় `"ব\u{9be}ংল\u{9be}"`, কারণ Debug মিশে-থাকা চিহ্নগুলোকে escape করে, যাতে প্রতিটা লুকোনো `char` দেখা যায়। Debugging-এ এটা কাজের, কিন্তু সাধারণ output-এ সবসময় `{}` ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="build" en="Building textstat" bn="textstat বানানো" />
+
+```bash
+cargo new textstat
+cd textstat
+cargo add unicode-segmentation
+```
+
+<En>
+
+(Tested with unicode-segmentation 1.13.) As in lesson 42, the logic lives in `src/lib.rs` with its tests:
+
+</En>
+<Bn>
+
+(unicode-segmentation 1.13 দিয়ে পরীক্ষা করা।) Lesson 42-এর মতো logic থাকে `src/lib.rs`-এ, তার test-সহ:
+
+</Bn>
+
+```rust
+// src/lib.rs
+use std::collections::HashMap;
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Everything we count in one pass over the text.
+#[derive(Debug, PartialEq)]
+pub struct Counts {
+    pub lines: usize,
+    pub words: usize,
+    pub visible: usize,
+    pub chars: usize,
+    pub bytes: usize,
+}
+
+pub fn counts(text: &str) -> Counts {
+    Counts {
+        lines: text.lines().count(),
+        words: text.unicode_words().count(),
+        visible: text.graphemes(true).filter(|g| !g.trim().is_empty()).count(),
+        chars: text.chars().count(),
+        bytes: text.len(),
+    }
+}
+
+/// The `n` most common words, most common first. Ties are sorted alphabetically.
+pub fn top_words(text: &str, n: usize) -> Vec<(String, usize)> {
+    let mut freq: HashMap<String, usize> = HashMap::new();
+    for word in text.unicode_words() {
+        *freq.entry(word.to_lowercase()).or_insert(0) += 1;
+    }
+    let mut pairs: Vec<(String, usize)> = freq.into_iter().collect();
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    pairs.truncate(n);
+    pairs
+}
+
+/// How many characters are Bangla, and how many are English letters.
+pub fn scripts(text: &str) -> (usize, usize) {
+    let mut bangla = 0;
+    let mut english = 0;
+    for c in text.chars() {
+        match c {
+            '\u{0980}'..='\u{09FF}' => bangla += 1,
+            'a'..='z' | 'A'..='Z' => english += 1,
+            _ => {}
+        }
+    }
+    (bangla, english)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bangla_word_has_15_bytes_5_chars_2_visible() {
+        let c = counts("স্কুল");
+        assert_eq!((c.bytes, c.chars, c.visible), (15, 5, 2));
+    }
+
+    #[test]
+    fn words_are_split_correctly_in_both_languages() {
+        assert_eq!(counts("আমি ভাত খাই। I eat rice.").words, 6);
+    }
+
+    #[test]
+    fn top_words_ignores_case_and_breaks_ties_alphabetically() {
+        let top = top_words("Rice rice ভাত ভাত dal", 2);
+        assert_eq!(top, vec![("rice".to_string(), 2), ("ভাত".to_string(), 2)]);
+    }
+
+    #[test]
+    fn scripts_counts_each_alphabet() {
+        assert_eq!(scripts("ভাত rice"), (3, 4));
+    }
+}
+```
+
+<En>
+
+A few details worth a second look:
+
+- **`visible`** counts graphemes but skips whitespace (`g.trim().is_empty()` is true for a space or a newline). Punctuation like `।` still counts: you can see it.
+- **`sort_by` with `then_with`**: compare counts in reverse (`b.1.cmp(&a.1)`, so bigger first); only if they are equal, compare the words. Without the tie-breaker, words with the same count would come out in random `HashMap` order, and the tests would sometimes fail.
+- **The Bangla block** in Unicode is `U+0980` to `U+09FF`, so a `char` range pattern does the job. The dari `।` (U+0964) actually lives in the Devanagari block, shared by several Indian scripts, which is why it is not counted as a Bangla character here.
+- **`to_lowercase()`** returns a new `String` because lowercasing can change the length in some languages. Bangla words pass through unchanged.
+
+</En>
+<Bn>
+
+কয়েকটা খুঁটিনাটি, যা আরেকবার দেখার মতো:
+
+- **`visible`** grapheme গোনে কিন্তু whitespace বাদ দেয় (স্পেস বা newline-এর জন্য `g.trim().is_empty()` true)। `।`-এর মতো বিরামচিহ্ন তবুও গোনা হয়: চোখে তো দেখা যায়।
+- **`then_with`-সহ `sort_by`**: সংখ্যা উল্টো ক্রমে তুলনা (`b.1.cmp(&a.1)`, তাই বড়টা আগে); শুধু সমান হলে শব্দ তুলনা। Tie-breaker ছাড়া সমান সংখ্যার শব্দগুলো এলোমেলো `HashMap` ক্রমে আসত, আর test মাঝে মাঝে ব্যর্থ হতো।
+- Unicode-এ **বাংলা block** হলো `U+0980` থেকে `U+09FF`, তাই একটা `char` range pattern-ই যথেষ্ট। দাঁড়ি `।` (U+0964) আসলে থাকে Devanagari block-এ, যা কয়েকটা ভারতীয় লিপি ভাগ করে, তাই এখানে একে বাংলা অক্ষর হিসেবে গোনা হয় না।
+- **`to_lowercase()`** একটা নতুন `String` ফেরত দেয়, কারণ কিছু ভাষায় ছোট হাতের করলে দৈর্ঘ্য বদলে যেতে পারে। বাংলা শব্দ অপরিবর্তিত থাকে।
+
+</Bn>
+
+<En>
+
+Then `src/main.rs` reads the file named on the command line, or standard input if there is none. It uses `std::env::args()` directly, since one optional argument does not need `clap`:
+
+</En>
+<Bn>
+
+তারপর `src/main.rs` command line-এ দেওয়া file পড়ে, না দিলে standard input। এটা সরাসরি `std::env::args()` ব্যবহার করে, কারণ একটা ঐচ্ছিক argument-এর জন্য `clap` লাগে না:
+
+</Bn>
+
+```rust
+// src/main.rs
+use std::io;
+use std::{env, fs};
+
+use textstat::{counts, scripts, top_words};
+
+fn main() -> io::Result<()> {
+    let text = match env::args().nth(1) {
+        Some(path) => fs::read_to_string(path)?,
+        None => io::read_to_string(io::stdin())?,
+    };
+
+    let c = counts(&text);
+    println!("lines   {:>6}", c.lines);
+    println!("words   {:>6}", c.words);
+    println!("visible {:>6}", c.visible);
+    println!("chars   {:>6}", c.chars);
+    println!("bytes   {:>6}", c.bytes);
+
+    let (bangla, english) = scripts(&text);
+    println!("Bangla characters: {bangla}, English letters: {english}");
+
+    println!("top words:");
+    for (word, n) in top_words(&text, 5) {
+        println!("{n:>4}  {word}");
+    }
+    Ok(())
+}
+```
+
+<Note kind="tip">
+<En>
+
+Notice the report prints the **number first** and the word last (`{n:>4}  {word}`). Width padding like `{:<10}` counts `char`s, not screen width, so a Bangla word with vowel signs would be padded too little and the columns would wobble. Putting the variable-width text at the end of the line avoids the problem completely.
+
+</En>
+<Bn>
+
+খেয়াল করুন report আগে **সংখ্যা** আর শেষে শব্দ print করে (`{n:>4}  {word}`)। `{:<10}`-এর মতো width padding screen-এর চওড়া নয়, `char` গোনে, তাই কার-চিহ্নসহ একটা বাংলা শব্দ কম padding পেত আর কলামগুলো আঁকাবাঁকা হতো। পরিবর্তনশীল চওড়ার লেখা লাইনের শেষে রাখলে সমস্যাটাই থাকে না।
+
+</Bn>
+</Note>
+
+<En>
+
+`cargo test` runs the 4 tests, and `cargo run -- sample.txt` prints the report at the top of this lesson. Now the numbers make sense: 97 bytes (each Bangla `char` takes 3), 57 `char`s (including spaces, newlines and invisible signs), and 37 visible letters.
+
+</En>
+<Bn>
+
+`cargo test` 4টা test চালায়, আর `cargo run -- sample.txt` এই lesson-এর শুরুর report print করে। এখন সংখ্যাগুলোর মানে বোঝা যায়: 97 byte (প্রতিটা বাংলা `char`-এ 3), 57টা `char` (স্পেস, newline আর অদৃশ্য চিহ্নসহ), আর 37টা দৃশ্যমান অক্ষর।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Using `len()` as "number of letters".** It counts bytes: `"নদী".len()` is 9.
+- **Slicing by a guessed position**, like `&s[0..1]` on Bangla text. Byte 1 is inside a `char`, so it **panics**: `byte index 1 is not a char boundary`. Use `chars()`, `graphemes()` or `char_indices()`.
+- **Splitting words on "not alphabetic".** The hasanta is not alphabetic, so conjuncts fall apart. Use `unicode_words()`.
+- **Truncating with `chars().take(n)`** for display: it can cut a vowel sign off its consonant. Take `n` graphemes instead.
+- **Sorting a frequency table without a tie-breaker**: the order of equal counts changes from run to run.
+
+</En>
+<Bn>
+
+- **`len()`-কে "অক্ষরের সংখ্যা" ধরা।** এটা byte গোনে: `"নদী".len()` হলো 9।
+- **আন্দাজে অবস্থান ধরে slicing**, যেমন বাংলা লেখায় `&s[0..1]`। Byte 1 একটা `char`-এর ভেতরে, তাই **panic** হয়: `byte index 1 is not a char boundary`। `chars()`, `graphemes()` বা `char_indices()` নিন।
+- **"Alphabetic নয়" ধরে শব্দ ভাগ।** হসন্ত alphabetic নয়, তাই যুক্তাক্ষর ভেঙে যায়। `unicode_words()` নিন।
+- **দেখানোর জন্য `chars().take(n)` দিয়ে ছাঁটা**: এটা ব্যঞ্জন থেকে কার-চিহ্ন কেটে ফেলতে পারে। বদলে `n`টা grapheme নিন।
+- **Tie-breaker ছাড়া frequency table সাজানো**: সমান সংখ্যার ক্রম প্রতিবার চালালে বদলায়।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Without running anything, fill in bytes, chars and graphemes for `আমি` (I) and `ক্ষমা` (forgiveness). Hint: every Bangla `char` is 3 bytes in UTF-8.
+
+</En>
+<Bn>
+
+কিছু না চালিয়ে `আমি` আর `ক্ষমা`-র byte, char আর grapheme লিখুন। Hint: UTF-8-এ প্রতিটা বাংলা `char` 3 byte।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+- `আমি`: chars **আ**, **ম**, **ি** = 3 chars, 9 bytes, 2 graphemes (`আ` and `মি`).
+- `ক্ষমা`: chars **ক**, **্**, **ষ**, **ম**, **া** = 5 chars, 15 bytes, 2 graphemes (`ক্ষ` and `মা`). The conjunct ক্ষ is one grapheme even though it is three `char`s.
+
+</En>
+<Bn>
+
+- `আমি`: char হলো **আ**, **ম**, **ি** = 3টা char, 9 byte, 2টা grapheme (`আ` আর `মি`)।
+- `ক্ষমা`: char হলো **ক**, **্**, **ষ**, **ম**, **া** = 5টা char, 15 byte, 2টা grapheme (`ক্ষ` আর `মা`)। যুক্তাক্ষর ক্ষ তিনটে `char` হলেও একটাই grapheme।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Add `pub fn longest_word(text: &str) -> Option<&str>` to `lib.rs`: the word with the most **visible letters** (graphemes). On a tie, return the **first** one; for empty text, `None`. Add a test that `longest_word("স্কুল কিশোর")` is `Some("কিশোর")`. Why would counting `char`s give the wrong answer here?
+
+</En>
+<Bn>
+
+`lib.rs`-এ `pub fn longest_word(text: &str) -> Option<&str>` যোগ করুন: সবচেয়ে বেশি **দৃশ্যমান অক্ষর** (grapheme) আছে এমন শব্দ। সমান হলে **প্রথমটা** ফেরত দিন; খালি লেখায় `None`। একটা test যোগ করুন যে `longest_word("স্কুল কিশোর")` হলো `Some("কিশোর")`। এখানে `char` গুনলে ভুল উত্তর আসত কেন?
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Careful: `max_by_key` returns the **last** of several equal maximums (lesson 31), but we want the first. A simple loop that only replaces the best when the new one is strictly longer does it. `Option::is_none_or` is handy for "no best yet, or this one is longer".
+
+</En>
+<Bn>
+
+সাবধান: সমান কয়েকটা সর্বোচ্চের মধ্যে `max_by_key` **শেষেরটা** ফেরত দেয় (lesson 31), কিন্তু আমরা চাই প্রথমটা। একটা সাধারণ loop, যা শুধু নতুনটা সত্যিই বেশি লম্বা হলেই সেরাটা বদলায়, কাজটা করে। "এখনো কোনো সেরা নেই, বা এটা বেশি লম্বা"-র জন্য `Option::is_none_or` কাজের।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```text
+/// The word with the most visible letters. On a tie, the first one wins.
+pub fn longest_word(text: &str) -> Option<&str> {
+    let mut best: Option<(&str, usize)> = None;
+    for word in text.unicode_words() {
+        let len = word.graphemes(true).count();
+        if best.is_none_or(|(_, best_len)| len > best_len) {
+            best = Some((word, len));
+        }
+    }
+    best.map(|(word, _)| word)
+}
+
+    #[test]
+    fn longest_word_counts_visible_letters() {
+        assert_eq!(longest_word("স্কুল কিশোর"), Some("কিশোর"));
+        assert_eq!(longest_word("I love programming"), Some("programming"));
+        assert_eq!(longest_word(""), None);
+    }
+```
+
+<En>
+
+Both words have 5 `char`s, so a `char` count would call it a tie and return `স্কুল`, the first one. But a reader sees `স্কু` `ল` (2 letters) against `কি` `শো` `র` (3 letters), so `কিশোর` is really longer. The result is a `&str` pointing into the input, so the lifetime is inferred: the output borrows from `text`.
+
+</En>
+<Bn>
+
+দুটো শব্দেই 5টা `char`, তাই `char` গুনলে সমান ধরা হতো আর প্রথমটা, `স্কুল`, ফেরত আসত। কিন্তু পাঠক দেখেন `স্কু` `ল` (2টা অক্ষর) বনাম `কি` `শো` `র` (3টা অক্ষর), তাই `কিশোর` আসলেই বেশি লম্বা। ফলটা input-এর ভেতরে আঙুল দেখানো একটা `&str`, তাই lifetime নিজে থেকেই অনুমান হয়: output `text` থেকে ধার করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Old Bangla documents are sometimes saved in a non-UTF-8 encoding, and then `fs::read_to_string` fails with `stream did not contain valid UTF-8`. Change `main.rs` so it reads the **raw bytes** instead, turns them into text with `String::from_utf8_lossy` (which replaces every broken sequence with `�`, U+FFFD), and prints a warning to stderr saying how many replacements were made. The rest of the report should still work.
+
+</En>
+<Bn>
+
+পুরোনো বাংলা document কখনো কখনো UTF-8 ছাড়া অন্য encoding-এ save করা থাকে, আর তখন `fs::read_to_string` ব্যর্থ হয় `stream did not contain valid UTF-8` বলে। `main.rs` এমনভাবে বদলান যাতে এটা বদলে **কাঁচা byte** পড়ে, `String::from_utf8_lossy` দিয়ে সেগুলোকে লেখায় বদলায় (যা প্রতিটা ভাঙা অংশকে `�`, U+FFFD দিয়ে বদলে দেয়), আর stderr-এ একটা সতর্কবার্তা print করে যে কতগুলো বদল হলো। Report-এর বাকিটা তবুও কাজ করা উচিত।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`fs::read(path)` gives a `Vec<u8>`. For standard input, use `io::stdin().read_to_end(&mut buf)` (it needs the `Read` trait in scope). `from_utf8_lossy` returns a `Cow<str>`, which you can pass anywhere a `&str` is expected with `&text`.
+
+</En>
+<Bn>
+
+`fs::read(path)` একটা `Vec<u8>` দেয়। Standard input-এর জন্য `io::stdin().read_to_end(&mut buf)` নিন (এর জন্য `Read` trait scope-এ লাগে)। `from_utf8_lossy` একটা `Cow<str>` ফেরত দেয়, যা `&text` দিয়ে যেখানে `&str` চাওয়া হয় সেখানেই দেওয়া যায়।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```text
+use std::io::{self, Read};
+use std::{env, fs};
+
+use textstat::{counts, scripts, top_words};
+
+fn main() -> io::Result<()> {
+    let bytes = match env::args().nth(1) {
+        Some(path) => fs::read(path)?,
+        None => {
+            let mut buf = Vec::new();
+            io::stdin().read_to_end(&mut buf)?;
+            buf
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let bad = text.chars().filter(|&c| c == char::REPLACEMENT_CHARACTER).count();
+    if bad > 0 {
+        eprintln!("warning: replaced {bad} invalid byte sequence(s) with \u{FFFD}");
+    }
+
+    // ...the report code is unchanged...
+}
+```
+
+<En>
+
+With a file containing `ভাত`, one invalid byte (`0xFF`) and ` rice`:
+
+</En>
+<Bn>
+
+`ভাত`, একটা অবৈধ byte (`0xFF`) আর ` rice` আছে এমন একটা file দিলে:
+
+</Bn>
+
+```text
+warning: replaced 1 invalid byte sequence(s) with �
+lines        1
+words        2
+visible      7
+chars       10
+bytes       18
+Bangla characters: 3, English letters: 4
+top words:
+   1  rice
+   1  ভাত
+```
+
+<En>
+
+`Cow` means "clone on write": if the bytes were already valid UTF-8, `from_utf8_lossy` just **borrows** them with no copy; only when it must insert `�` does it build a new `String`. Note that `bytes` is now 18, not 16: each `�` takes 3 bytes in UTF-8, replacing the single bad byte.
+
+</En>
+<Bn>
+
+`Cow` মানে "clone on write": byte-গুলো আগে থেকেই বৈধ UTF-8 হলে `from_utf8_lossy` copy না করে শুধু **ধার** করে; শুধু `�` বসাতে হলে তবেই একটা নতুন `String` বানায়। খেয়াল করুন `bytes` এখন 16 নয়, 18: প্রতিটা `�` UTF-8-এ 3 byte নেয়, একটা খারাপ byte-এর জায়গায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করে?' }}
+  code={quizLen}
+  options={[
+    { en: '9 3', bn: '9 3' },
+    { en: '3 3', bn: '3 3' },
+    { en: '2 2', bn: '2 2' },
+  ]}
+  answer={0}
+  why={{ en: 'নদী is three chars (ন, দ and the vowel sign ী), each 3 bytes in UTF-8. A reader sees only 2 letters (ন and দী), which is the grapheme count.', bn: 'নদী তিনটে char (ন, দ আর কার-চিহ্ন ী), UTF-8-এ প্রত্যেকটা 3 byte। পাঠক দেখেন মাত্র 2টা অক্ষর (ন আর দী), যা grapheme-এর সংখ্যা।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does splitting text at every "non-alphabetic" char break the word ক্ষমা?', bn: 'প্রতিটা "non-alphabetic" char-এ ভাগ করলে ক্ষমা শব্দটা কেন ভেঙে যায়?' }}
+  options={[
+    { en: 'The hasanta (্) is not alphabetic, so the split happens inside the conjunct', bn: 'হসন্ত (্) alphabetic নয়, তাই ভাগটা যুক্তাক্ষরের ভেতরে হয়' },
+    { en: 'Bangla letters are never alphabetic in Rust', bn: 'Rust-এ বাংলা অক্ষর কখনো alphabetic নয়' },
+    { en: 'Because ক্ষমা has a space inside it', bn: 'কারণ ক্ষমা-র ভেতরে একটা স্পেস আছে' },
+  ]}
+  answer={0}
+  why={{ en: 'Bangla consonants and most vowel signs are alphabetic, but the hasanta (U+09CD) is not. unicode_words() follows the real word-boundary rules and keeps ক্ষমা whole.', bn: 'বাংলা ব্যঞ্জন আর বেশিরভাগ কার-চিহ্ন alphabetic, কিন্তু হসন্ত (U+09CD) নয়। unicode_words() শব্দ-সীমানার আসল নিয়ম মানে আর ক্ষমা-কে অটুট রাখে।' }}
+/>
+
+<Quiz
+  q={{ en: 'You sort word counts with sort_by(|a, b| b.1.cmp(&a.1)) only. What goes wrong?', bn: 'শুধু sort_by(|a, b| b.1.cmp(&a.1)) দিয়ে শব্দের সংখ্যা সাজালেন। কী গোলমাল হয়?' }}
+  options={[
+    { en: 'Words with the same count can come out in a different order on each run', bn: 'সমান সংখ্যার শব্দগুলো প্রতিবার চালালে ভিন্ন ক্রমে আসতে পারে' },
+    { en: 'It sorts smallest first', bn: 'এটা সবচেয়ে ছোটটা আগে সাজায়' },
+    { en: 'It does not compile', bn: 'এটা compile হয় না' },
+  ]}
+  answer={0}
+  why={{ en: 'The pairs come from a HashMap, whose order is random on purpose. Add a tie-breaker: .then_with(|| a.0.cmp(&b.0)).', bn: 'জোড়াগুলো আসে একটা HashMap থেকে, যার ক্রম ইচ্ছে করেই এলোমেলো। একটা tie-breaker যোগ করুন: .then_with(|| a.0.cmp(&b.0))।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A string has three lengths: `len()` bytes, `chars().count()` code points, and graphemes (what people see). Bangla `char`s are 3 bytes; a Bangla letter is often 2 or more `char`s.
+- For human-facing counts and cutting text, use graphemes from `unicode-segmentation`. For words, use `unicode_words()`.
+- The hasanta is not alphabetic, so home-made "split on non-letters" rules break Bangla conjuncts.
+- Count with `*map.entry(key).or_insert(0) += 1`, then move into a `Vec` and sort with a tie-breaker.
+- Print Bangla with `{}`, not `{:?}`. For files that may not be UTF-8, read bytes and use `String::from_utf8_lossy`.
+
+</En>
+<Bn>
+
+- একটা string-এর তিনটে দৈর্ঘ্য: `len()` byte, `chars().count()` code point, আর grapheme (মানুষ যা দেখে)। বাংলা `char` 3 byte; একটা বাংলা অক্ষর প্রায়ই 2 বা তার বেশি `char`।
+- মানুষের জন্য গোনা আর লেখা ছাঁটায় `unicode-segmentation`-এর grapheme নিন। শব্দের জন্য `unicode_words()`।
+- হসন্ত alphabetic নয়, তাই ঘরে-বানানো "অক্ষর-নয়-এ ভাগ" নিয়ম বাংলা যুক্তাক্ষর ভেঙে দেয়।
+- `*map.entry(key).or_insert(0) += 1` দিয়ে গুনুন, তারপর একটা `Vec`-এ নিয়ে tie-breaker-সহ সাজান।
+- বাংলা print করুন `{}` দিয়ে, `{:?}` দিয়ে নয়। UTF-8 না-ও হতে পারে এমন file-এ byte পড়ে `String::from_utf8_lossy` নিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** a web API with Axum. Your Rust code will answer HTTP requests with JSON, keep shared state between requests, and return proper error responses.
+
+</En>
+<Bn>
+
+**পরের lesson:** Axum দিয়ে একটা web API। আপনার Rust code HTTP request-এর উত্তর দেবে JSON দিয়ে, request-গুলোর মাঝে shared state রাখবে, আর ঠিকঠাক error response ফেরত দেবে।
+
+</Bn>

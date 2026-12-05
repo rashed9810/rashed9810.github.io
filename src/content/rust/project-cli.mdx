@@ -1,0 +1,779 @@
+---
+title: 'Project: a command-line search tool'
+titleBn: 'Project: command-line search tool'
+summary: 'Build seek, a real command-line tool that searches files for a word, like a small grep. Parse arguments with clap, keep the logic in a library with unit tests, read files with helpful error messages using anyhow, and return proper exit codes. Then extend it with --count, --invert and reading from standard input.'
+summaryBn: 'seek বানান, একটা আসল command-line tool যা file-এ একটা শব্দ খোঁজে, ছোট একটা grep-এর মতো। clap দিয়ে argument parse করুন, logic একটা library-তে unit test-সহ রাখুন, anyhow দিয়ে কাজের error message-সহ file পড়ুন, আর ঠিকঠাক exit code ফেরত দিন। তারপর --count, --invert আর standard input থেকে পড়া যোগ করে বাড়ান।'
+description: 'A Rust command-line project for beginners in English and Bangla: a grep-like search tool with clap derive arguments, a lib.rs with a search function and unit tests, borrowed results with lifetimes, anyhow errors with context, stdout vs stderr, ExitCode, and extensions for --count, --invert and stdin, with an animation, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const searchCode = `#[derive(Debug, PartialEq)]
+pub struct Match<'a> {
+    pub line_no: usize,
+    pub text: &'a str,
+}
+
+pub fn search<'a>(pattern: &str, text: &'a str, ignore_case: bool) -> Vec<Match<'a>> {
+    let needle = if ignore_case { pattern.to_lowercase() } else { pattern.to_string() };
+    let mut found = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let hit = if ignore_case {
+            line.to_lowercase().contains(&needle)
+        } else {
+            line.contains(&needle)
+        };
+        if hit {
+            found.push(Match { line_no: i + 1, text: line });
+        }
+    }
+    found
+}
+
+fn main() {
+    let text = String::from("Rust is fast\\nrust never sleeps\\nTrust the compiler");
+    let found = search("rust", &text, false);
+    for m in &found {
+        println!("{}: {}", m.line_no, m.text);
+    }
+}`;
+
+<En>
+
+**What you will learn**
+
+- How to plan a small real program: **library** for the logic, **binary** for the input and output
+- Parsing command-line arguments with the **`clap`** crate, and getting `--help` for free
+- Returning **borrowed** results (`&'a str`) so no line is copied
+- Writing **unit tests** for the logic
+- Friendly **error messages** with `anyhow` and `.with_context()`, printed to **stderr**
+- **Exit codes**, so other programs and scripts can tell what happened
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- ছোট একটা আসল program-এর পরিকল্পনা: logic-এর জন্য **library**, input আর output-এর জন্য **binary**
+- **`clap`** crate দিয়ে command-line argument parse করা, আর বিনা খাটুনিতে `--help` পাওয়া
+- **ধার করা** ফল (`&'a str`) ফেরত দেওয়া, যাতে কোনো লাইন copy না হয়
+- Logic-এর জন্য **unit test** লেখা
+- `anyhow` আর `.with_context()` দিয়ে বন্ধুসুলভ **error message**, যা **stderr**-এ print হয়
+- **Exit code**, যাতে অন্য program আর script বুঝতে পারে কী হলো
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+This project uses a little of almost everything: structs (lesson 13), `Vec` and `String` (lessons 18 and 19), iterators (lesson 22), lifetimes (lessons 12 and 31), modules and the `lib.rs` + `main.rs` layout (lesson 23), Cargo and crates (lesson 24), tests (lesson 25), and `?` with `anyhow` (lesson 17). If any step feels unclear, that lesson is the place to look back.
+
+</En>
+<Bn>
+
+এই project প্রায় সব কিছুরই একটু করে ব্যবহার করে: struct (lesson 13), `Vec` আর `String` (lesson 18 আর 19), iterator (lesson 22), lifetime (lesson 12 আর 31), module আর `lib.rs` + `main.rs` বিন্যাস (lesson 23), Cargo আর crate (lesson 24), test (lesson 25), আর `anyhow`-সহ `?` (lesson 17)। কোনো ধাপ অস্পষ্ট লাগলে ওই lesson-এ ফিরে দেখুন।
+
+</Bn>
+</Note>
+
+<H2 id="goal" en="What we are building" bn="আমরা কী বানাচ্ছি" />
+
+<En>
+
+`seek` takes a word and one or more files, and prints every line that contains the word, with the file name and line number. This is how it will behave when we are done:
+
+</En>
+<Bn>
+
+`seek` একটা শব্দ আর এক বা একাধিক file নেয়, আর শব্দটা আছে এমন প্রতিটা লাইন print করে, file-এর নাম আর লাইন নম্বরসহ। শেষ হলে এটা এমন আচরণ করবে:
+
+</Bn>
+
+```text
+$ seek rust notes.txt plan.txt
+notes.txt:2: rust never sleeps
+notes.txt:3: Trust the compiler
+
+$ seek -i rust notes.txt plan.txt
+notes.txt:1: Rust is fast
+notes.txt:2: rust never sleeps
+notes.txt:3: Trust the compiler
+plan.txt:1: Learn Rust step by step
+
+$ seek rust missing.txt
+seek: could not read `missing.txt`: No such file or directory (os error 2)
+```
+
+<Figure caption={{ en: 'What seek does, from the moment you press Enter.', bn: 'Enter চাপার মুহূর্ত থেকে seek কী করে।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Parse the arguments', bn: 'Argument parse' }, sub: 'clap', note: { en: 'Turn the words you typed into a typed struct. Wrong input? clap prints help and stops.', bn: 'আপনার টাইপ করা শব্দগুলোকে একটা typed struct বানানো। ভুল input? clap help print করে থামে।' } },
+    { title: { en: 'Read each file', bn: 'প্রতিটা file পড়া' }, sub: 'std::fs + anyhow', note: { en: 'A missing file becomes a clear error message, not a panic.', bn: 'File না থাকলে panic নয়, একটা পরিষ্কার error message হয়।' } },
+    { title: { en: 'Search the text', bn: 'লেখায় খোঁজা' }, sub: 'lib.rs', note: { en: 'Pure logic: text in, matching lines out. Easy to test.', bn: 'শুধু logic: লেখা ঢোকে, মিলে যাওয়া লাইন বেরোয়। Test করা সহজ।' } },
+    { title: { en: 'Print the results', bn: 'ফল print' }, sub: 'stdout', note: { en: 'Matches go to standard output; errors go to standard error.', bn: 'মিল যায় standard output-এ; error যায় standard error-এ।' } },
+    { title: { en: 'Exit with a code', bn: 'Code দিয়ে বেরোনো' }, sub: '0 / 1 / 2', tone: 'ok', note: { en: '0 = found something, 1 = found nothing, 2 = an error happened.', bn: '0 = কিছু পাওয়া গেছে, 1 = কিছু পাওয়া যায়নি, 2 = error হয়েছে।' } },
+  ]} />
+</Figure>
+
+<H2 id="setup" en="Step 1: the project and its crates" bn="ধাপ ১: project আর তার crate" />
+
+<En>
+
+Create the project and add two crates: `clap` for arguments (with its `derive` feature, so we can describe arguments with a struct), and `anyhow` for easy error handling in an application.
+
+</En>
+<Bn>
+
+Project বানান আর দুটো crate যোগ করুন: argument-এর জন্য `clap` (তার `derive` feature-সহ, যাতে একটা struct দিয়ে argument বর্ণনা করা যায়), আর application-এ সহজ error handling-এর জন্য `anyhow`।
+
+</Bn>
+
+```bash
+cargo new seek
+cd seek
+cargo add clap --features derive
+cargo add anyhow
+```
+
+<En>
+
+Your `Cargo.toml` now looks like this (versions may be newer; this lesson was tested with clap 4.6 and anyhow 1.0):
+
+</En>
+<Bn>
+
+আপনার `Cargo.toml` এখন এমন দেখায় (version আরও নতুন হতে পারে; এই lesson clap 4.6 আর anyhow 1.0 দিয়ে পরীক্ষা করা):
+
+</Bn>
+
+```toml
+[package]
+name = "seek"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+```
+
+<En>
+
+We will have two source files. `src/lib.rs` holds the search logic and its tests; it knows nothing about files or the terminal. `src/main.rs` handles arguments, files, printing and exit codes, and calls the library. Cargo builds both automatically, and `main.rs` uses the library by the package name: `use seek::search;`.
+
+</En>
+<Bn>
+
+আমাদের দুটো source file থাকবে। `src/lib.rs`-এ থাকে খোঁজার logic আর তার test; এটা file বা terminal সম্পর্কে কিছুই জানে না। `src/main.rs` সামলায় argument, file, print আর exit code, আর library-কে ডাকে। Cargo দুটোই নিজে থেকে build করে, আর `main.rs` package-এর নাম দিয়ে library ব্যবহার করে: `use seek::search;`।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+Why split? Logic with no input or output is **easy to test**: give it a string, check what comes back. And it can be reused: a web version of seek, or a GUI, could call the same `search` function.
+
+</En>
+<Bn>
+
+ভাগ কেন? Input বা output ছাড়া logic **test করা সহজ**: একটা string দিন, কী ফেরত আসে দেখুন। আর এটা আবার ব্যবহার করা যায়: seek-এর একটা web সংস্করণ বা GUI একই `search` function ডাকতে পারে।
+
+</Bn>
+</Note>
+
+<H2 id="search" en="Step 2: the search logic" bn="ধাপ ২: খোঁজার logic" />
+
+<En>
+
+The heart of the program is one function. It returns a `Vec` of `Match` values. Each `Match` holds a line number and a `&str` that **points into the original text**, so no line is copied. That is what the lifetime `'a` says: "the `text` field of each `Match` borrows from the `text` argument, so the results cannot outlive it" (lesson 31).
+
+Step through it with a three-line text and the pattern `rust`:
+
+</En>
+<Bn>
+
+Program-এর হৃদয় একটা function। এটা `Match` value-এর একটা `Vec` ফেরত দেয়। প্রতিটা `Match`-এ থাকে একটা লাইন নম্বর আর একটা `&str`, যা **মূল লেখার ভেতরেই আঙুল দেখায়**, তাই কোনো লাইন copy হয় না। Lifetime `'a` ঠিক এটাই বলে: "প্রতিটা `Match`-এর `text` field `text` argument থেকে ধার করে, তাই ফল তার চেয়ে বেশি বাঁচতে পারবে না" (lesson 31)।
+
+তিন লাইনের একটা লেখা আর `rust` pattern দিয়ে ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'search finds two lines. Each result is a borrowed slice of the original String.', bn: 'search দুটো লাইন খুঁজে পায়। প্রতিটা ফল মূল String-এর একটা ধার করা টুকরো।' }} hint={{ en: 'Follow the arrows from found into text: nothing is copied.', bn: 'found থেকে text-এ তীরগুলো দেখুন: কিছুই copy হয় না।' }}>
+<CodeTrace
+  code={searchCode}
+  steps={[
+    { line: 24, title: { en: 'The text', bn: 'লেখাটা' }, note: { en: 'One String on the heap holds all three lines, separated by newline characters.', bn: 'Heap-এর একটা String-এ তিনটে লাইনই আছে, newline অক্ষর দিয়ে আলাদা।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'text', cells: ['Rust is fast', 'rust never sleeps', 'Trust the compiler'], state: 'new' }] },
+    { line: [25, 7, 8, 9], title: { en: 'Call search', bn: 'search ডাকা' }, note: { en: 'ignore_case is false, so needle is just "rust". found starts empty.', bn: 'ignore_case false, তাই needle শুধু "rust"। found খালি দিয়ে শুরু।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1' }] }, { fn: 'search', vars: [{ name: 'text', type: '&str', value: 'ref', to: 'h1', ref: true }, { name: 'needle', type: 'String', value: '"rust"', state: 'new' }, { name: 'found', type: 'Vec<Match>', value: 'ptr', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', label: 'text', cells: ['Rust is fast', 'rust never sleeps', 'Trust the compiler'] }, { id: 'h2', label: 'found', cells: ['(empty)'], state: 'new' }] },
+    { line: [10, 14, 16], title: { en: 'Line 1: no', bn: 'লাইন ১: না' }, tone: 'warn', note: { en: '"Rust is fast" has a capital R. contains is exact, so hit is false.', bn: '"Rust is fast"-এ বড় হাতের R। contains হুবহু মেলায়, তাই hit false।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1' }] }, { fn: 'search', vars: [{ name: 'needle', type: 'String', value: '"rust"' }, { name: 'found', type: 'Vec<Match>', value: 'ptr', to: 'h2' }, { name: 'i', type: 'usize', value: '0', state: 'new' }, { name: 'line', type: '&str', value: '"Rust is fast"', to: 'h1', ref: true, state: 'new' }, { name: 'hit', type: 'bool', value: 'false', state: 'new' }] }] },
+    { line: [10, 14, 16, 17], title: { en: 'Line 2: yes', bn: 'লাইন ২: হ্যাঁ' }, tone: 'ok', note: { en: 'Found. Push a Match with line_no = i + 1 = 2. Its text is a slice pointing into the String, not a copy.', bn: 'পাওয়া গেছে। line_no = i + 1 = 2 দিয়ে একটা Match push। এর text String-এর ভেতরে আঙুল দেখানো একটা slice, copy নয়।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1' }] }, { fn: 'search', vars: [{ name: 'needle', type: 'String', value: '"rust"' }, { name: 'found', type: 'Vec<Match>', value: 'ptr', to: 'h2' }, { name: 'i', type: 'usize', value: '1', state: 'changed' }, { name: 'line', type: '&str', value: '"rust never sleeps"', to: 'h1', ref: true, state: 'changed' }, { name: 'hit', type: 'bool', value: 'true', state: 'changed' }] }], heap: [{ id: 'h1', label: 'text', cells: ['Rust is fast', 'rust never sleeps', 'Trust the compiler'] }, { id: 'h2', label: 'found', cells: ['2 → line 2 of text'], state: 'changed' }] },
+    { line: [10, 14, 16, 17], title: { en: 'Line 3: yes, inside a word', bn: 'লাইন ৩: হ্যাঁ, একটা শব্দের ভেতরে' }, tone: 'ok', note: { en: '"Trust" contains "rust"! contains looks for the letters anywhere, not for whole words.', bn: '"Trust"-এর ভেতরে "rust" আছে! contains অক্ষরগুলো যেকোনো জায়গায় খোঁজে, পুরো শব্দ নয়।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1' }] }, { fn: 'search', vars: [{ name: 'needle', type: 'String', value: '"rust"' }, { name: 'found', type: 'Vec<Match>', value: 'ptr', to: 'h2' }, { name: 'i', type: 'usize', value: '2', state: 'changed' }, { name: 'line', type: '&str', value: '"Trust the compiler"', to: 'h1', ref: true, state: 'changed' }, { name: 'hit', type: 'bool', value: 'true' }] }], heap: [{ id: 'h1', label: 'text', cells: ['Rust is fast', 'rust never sleeps', 'Trust the compiler'] }, { id: 'h2', label: 'found', cells: ['2 → line 2 of text', '3 → line 3 of text'], state: 'changed' }] },
+    { line: [20, 25], title: { en: 'Return found', bn: 'found ফেরত' }, note: { en: 'found moves to main. needle is dropped. The Matches still borrow from text, which main still owns, so all is valid.', bn: 'found main-এ move হয়। needle drop হয়। Match-গুলো এখনো text থেকে ধার করে, যার মালিক এখনো main, তাই সব বৈধ।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'ptr', to: 'h1' }, { name: 'found', type: 'Vec<Match>', value: 'ptr', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', label: 'text', cells: ['Rust is fast', 'rust never sleeps', 'Trust the compiler'] }, { id: 'h2', label: 'found', cells: ['2 → line 2 of text', '3 → line 3 of text'] }] },
+    { line: [26, 27, 28], tone: 'ok', note: { en: 'Print each match: its number, then its text.', bn: 'প্রতিটা মিল print: আগে নম্বর, তারপর লেখা।' }, print: '2: rust never sleeps\n3: Trust the compiler\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Here is the full `src/lib.rs`, with the tests at the bottom. `.lines()` splits on newlines, `.enumerate()` adds a counter starting at 0 (so the line number is `i + 1`), and `to_lowercase()` handles any Unicode text, not just English (lesson 19).
+
+</En>
+<Bn>
+
+এই হলো পুরো `src/lib.rs`, নিচে test-সহ। `.lines()` newline-এ ভাগ করে, `.enumerate()` 0 থেকে শুরু হওয়া একটা গণক যোগ করে (তাই লাইন নম্বর `i + 1`), আর `to_lowercase()` শুধু ইংরেজি নয়, যেকোনো Unicode লেখা সামলায় (lesson 19)।
+
+</Bn>
+
+```rust
+// src/lib.rs
+/// One matching line: its number (counting from 1) and its text.
+#[derive(Debug, PartialEq)]
+pub struct Match<'a> {
+    pub line_no: usize,
+    pub text: &'a str,
+}
+
+/// Find every line of `text` that contains `pattern`.
+pub fn search<'a>(pattern: &str, text: &'a str, ignore_case: bool) -> Vec<Match<'a>> {
+    let needle = if ignore_case { pattern.to_lowercase() } else { pattern.to_string() };
+    let mut found = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let hit = if ignore_case {
+            line.to_lowercase().contains(&needle)
+        } else {
+            line.contains(&needle)
+        };
+        if hit {
+            found.push(Match { line_no: i + 1, text: line });
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = "Rust is fast\nrust never sleeps\nTrust the compiler";
+
+    #[test]
+    fn finds_lines_that_contain_the_pattern() {
+        let found = search("rust", TEXT, false);
+        assert_eq!(
+            found,
+            vec![
+                Match { line_no: 2, text: "rust never sleeps" },
+                Match { line_no: 3, text: "Trust the compiler" },
+            ]
+        );
+    }
+
+    #[test]
+    fn is_case_sensitive_by_default() {
+        assert!(search("RUST", TEXT, false).is_empty());
+    }
+
+    #[test]
+    fn ignore_case_matches_every_rust() {
+        let numbers: Vec<usize> = search("RUST", TEXT, true).iter().map(|m| m.line_no).collect();
+        assert_eq!(numbers, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn empty_text_gives_no_matches() {
+        assert!(search("rust", "", false).is_empty());
+    }
+}
+```
+
+<En>
+
+Run the tests before writing any of `main.rs`. The logic is proven before the program can even run:
+
+</En>
+<Bn>
+
+`main.rs`-এর কিছু লেখার আগেই test চালান। Program চালানোর আগেই logic প্রমাণিত:
+
+</Bn>
+
+```text
+$ cargo test
+running 4 tests
+test tests::empty_text_gives_no_matches ... ok
+test tests::ignore_case_matches_every_rust ... ok
+test tests::is_case_sensitive_by_default ... ok
+test tests::finds_lines_that_contain_the_pattern ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+<H2 id="args" en="Step 3: arguments with clap" bn="ধাপ ৩: clap দিয়ে argument" />
+
+<En>
+
+Without a crate, you would read `std::env::args()`, a list of strings, and check everything by hand: is the pattern there? is `-i` a flag or a file name? what if the user types `--help`? `clap` does all of that. You describe the arguments as a struct, put `#[derive(Parser)]` on it, and call `Args::parse()`:
+
+- A plain field (`pattern: String`) is a **positional** argument, required, in that order.
+- `Vec<String>` takes **one or more** values; `#[arg(required = true)]` says at least one.
+- A `bool` with `#[arg(short, long)]` becomes a **flag**: `-i` or `--ignore-case` (clap turns the `_` into `-`).
+- The `///` doc comments become the help text. `#[command(version)]` adds `--version`, read from `Cargo.toml`.
+
+</En>
+<Bn>
+
+Crate ছাড়া আপনাকে `std::env::args()` পড়তে হতো, string-এর একটা তালিকা, আর সব হাতে পরীক্ষা করতে হতো: pattern আছে কি? `-i` একটা flag নাকি file-এর নাম? ব্যবহারকারী `--help` টাইপ করলে? `clap` এসব করে দেয়। আপনি argument-গুলোকে একটা struct হিসেবে বর্ণনা করেন, তাতে `#[derive(Parser)]` বসান, আর `Args::parse()` ডাকেন:
+
+- সাধারণ একটা field (`pattern: String`) হলো **positional** argument, আবশ্যিক, এই ক্রমে।
+- `Vec<String>` **এক বা একাধিক** value নেয়; `#[arg(required = true)]` বলে অন্তত একটা।
+- `#[arg(short, long)]`-সহ একটা `bool` হয়ে যায় একটা **flag**: `-i` বা `--ignore-case` (clap `_`-কে `-` বানায়)।
+- `///` doc comment-গুলো help-এর লেখা হয়। `#[command(version)]` `--version` যোগ করে, `Cargo.toml` থেকে পড়ে।
+
+</Bn>
+
+<H2 id="main" en="Step 4: main.rs, errors and exit codes" bn="ধাপ ৪: main.rs, error আর exit code" />
+
+```rust
+// src/main.rs
+use std::fs;
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use seek::search;
+
+/// Search for a word in files and print the matching lines.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// The text to look for
+    pattern: String,
+
+    /// One or more files to search
+    #[arg(required = true)]
+    files: Vec<String>,
+
+    /// Treat upper and lower case as the same
+    #[arg(short, long)]
+    ignore_case: bool,
+}
+
+fn run(args: &Args) -> Result<usize> {
+    let mut total = 0;
+    for path in &args.files {
+        let text = fs::read_to_string(path)
+            .with_context(|| format!("could not read `{path}`"))?;
+        let found = search(&args.pattern, &text, args.ignore_case);
+        total += found.len();
+        for m in found {
+            println!("{path}:{}: {}", m.line_no, m.text);
+        }
+    }
+    Ok(total)
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    match run(&args) {
+        Ok(0) => ExitCode::from(1),
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("seek: {e:#}");
+            ExitCode::from(2)
+        }
+    }
+}
+```
+
+<En>
+
+The important ideas, one by one:
+
+- **`run` returns `anyhow::Result<usize>`**: the number of matching lines, or an error. Inside it, `?` passes any error up, exactly like lesson 17.
+- **`.with_context(|| ...)`** wraps the raw error (`No such file or directory`) with a sentence a human understands (`could not read missing.txt`). The closure only runs if there was an error, so the `format!` costs nothing on success.
+- **`{e:#}`** prints the whole chain on one line, `context: cause`. Without `#`, you would only see the outer message.
+- **`eprintln!`** writes to **standard error**, `println!` to **standard output**. When someone redirects the output to a file (`seek rust *.txt > hits.txt`), errors still show up on screen instead of hiding in the file.
+- **`ExitCode`**: a program tells the shell how it went with a number. We follow `grep`'s tradition: `0` = found matches, `1` = found nothing, `2` = error. Scripts can then write `if seek TODO notes.txt; then ...`.
+
+</En>
+<Bn>
+
+গুরুত্বপূর্ণ ধারণাগুলো, একে একে:
+
+- **`run` ফেরত দেয় `anyhow::Result<usize>`**: মিলে যাওয়া লাইনের সংখ্যা, বা একটা error। ভেতরে `?` যেকোনো error ওপরে পাঠায়, ঠিক lesson 17-এর মতো।
+- **`.with_context(|| ...)`** কাঁচা error-কে (`No such file or directory`) মানুষের বোঝার মতো একটা বাক্যে মোড়ে (`could not read missing.txt`)। Closure চলে শুধু error হলে, তাই সফল হলে `format!`-এর কোনো খরচ নেই।
+- **`{e:#}`** পুরো শিকলটা এক লাইনে print করে, `context: cause`। `#` ছাড়া শুধু বাইরের বার্তাটা দেখতেন।
+- **`eprintln!`** লেখে **standard error**-এ, `println!` লেখে **standard output**-এ। কেউ output একটা file-এ পাঠালে (`seek rust *.txt > hits.txt`), error তবুও screen-এ দেখা যায়, file-এ লুকিয়ে যায় না।
+- **`ExitCode`**: একটা program একটা সংখ্যা দিয়ে shell-কে জানায় কেমন গেল। আমরা `grep`-এর প্রথা মানি: `0` = মিল পাওয়া গেছে, `1` = কিছু পাওয়া যায়নি, `2` = error। তাহলে script লিখতে পারে `if seek TODO notes.txt; then ...`।
+
+</Bn>
+
+<H2 id="run" en="Step 5: try it" bn="ধাপ ৫: চালিয়ে দেখুন" />
+
+<En>
+
+Make two small files and run it with `cargo run --`. Everything after `--` goes to **your** program instead of to Cargo.
+
+</En>
+<Bn>
+
+ছোট দুটো file বানিয়ে `cargo run --` দিয়ে চালান। `--`-এর পরের সব কিছু Cargo-র বদলে **আপনার** program-এ যায়।
+
+</Bn>
+
+```bash
+printf 'Rust is fast\nrust never sleeps\nTrust the compiler\n' > notes.txt
+printf 'Learn Rust step by step\nPractice every day\n' > plan.txt
+cargo run -q -- --help
+cargo run -q -- rust notes.txt plan.txt
+cargo run -q -- rust
+```
+
+```text
+Search for a word in files and print the matching lines
+
+Usage: seek [OPTIONS] <PATTERN> <FILES>...
+
+Arguments:
+  <PATTERN>   The text to look for
+  <FILES>...  One or more files to search
+
+Options:
+  -i, --ignore-case  Treat upper and lower case as the same
+  -h, --help         Print help
+  -V, --version      Print version
+```
+
+```text
+error: the following required arguments were not provided:
+  <FILES>...
+
+Usage: seek <PATTERN> <FILES>...
+
+For more information, try '--help'.
+```
+
+<En>
+
+The help page and the "missing argument" message were written entirely by clap from our struct. To use `seek` like any other command, build an optimized version with `cargo build --release` (the program is then at `target/release/seek`), or install it into Cargo's bin folder with `cargo install --path .`.
+
+</En>
+<Bn>
+
+Help পাতা আর "argument নেই" বার্তা পুরোটাই clap আমাদের struct থেকে লিখেছে। `seek`-কে অন্য যেকোনো command-এর মতো ব্যবহার করতে `cargo build --release` দিয়ে একটা optimized সংস্করণ বানান (program তখন `target/release/seek`-এ), বা `cargo install --path .` দিয়ে Cargo-র bin folder-এ install করুন।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting the `derive` feature.** Without `--features derive`, `#[derive(Parser)]` is not found. Add it with `cargo add clap --features derive`.
+- **`cargo run rust notes.txt`** without `--`: it works here, but a flag like `-i` would be read by Cargo, not by seek. Always use `cargo run -- ...`.
+- **Using `unwrap()` on file reads.** A typo in a file name then crashes with a panic and a confusing message. Return an error with context instead.
+- **Printing errors with `println!`.** They end up mixed into the results when output is redirected. Use `eprintln!`.
+- **Returning owned `String`s from `search` "to avoid lifetimes".** It works, but copies every matching line. The borrowed version is both faster and a good use of what you learned.
+
+</En>
+<Bn>
+
+- **`derive` feature ভুলে যাওয়া।** `--features derive` ছাড়া `#[derive(Parser)]` খুঁজে পাওয়া যায় না। `cargo add clap --features derive` দিয়ে যোগ করুন।
+- **`--` ছাড়া `cargo run rust notes.txt`**: এখানে চলে, কিন্তু `-i`-এর মতো flag পড়বে Cargo, seek নয়। সবসময় `cargo run -- ...` লিখুন।
+- **File পড়ায় `unwrap()`।** File-এর নামে একটা টাইপো হলে তখন panic আর বিভ্রান্তিকর বার্তা দিয়ে crash করে। বদলে context-সহ error ফেরত দিন।
+- **`println!` দিয়ে error print।** Output অন্য জায়গায় পাঠালে সেগুলো ফলের সাথে মিশে যায়। `eprintln!` নিন।
+- **"Lifetime এড়াতে" `search` থেকে নিজস্ব `String` ফেরত দেওয়া।** চলে, কিন্তু প্রতিটা মিলে যাওয়া লাইন copy করে। ধার করা সংস্করণ বেশি দ্রুত, আর যা শিখেছেন তার ভালো ব্যবহার।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice: grow the tool" bn="অনুশীলন: tool-টা বড় করুন" />
+
+<En>
+
+Each exercise builds on the previous one. Run `cargo test` after every change.
+
+</En>
+<Bn>
+
+প্রতিটা exercise আগেরটার ওপর দাঁড়ায়। প্রতিটা বদলের পরে `cargo test` চালান।
+
+</Bn>
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Add a `-c` / `--count` flag. With it, seek prints only how many lines matched in each file, like `notes.txt: 2` and `plan.txt: 0`.
+
+</En>
+<Bn>
+
+একটা `-c` / `--count` flag যোগ করুন। এটা দিলে seek প্রতিটা file-এ শুধু কতগুলো লাইন মিলেছে print করে, যেমন `notes.txt: 2` আর `plan.txt: 0`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+Add a field to `Args`:
+
+</En>
+<Bn>
+
+`Args`-এ একটা field যোগ করুন:
+
+</Bn>
+
+```text
+    /// Print only how many lines matched in each file
+    #[arg(short, long)]
+    count: bool,
+```
+
+<En>
+
+And in `run`, replace the printing loop:
+
+</En>
+<Bn>
+
+আর `run`-এ print করার loop-টা বদলান:
+
+</Bn>
+
+```text
+        if args.count {
+            println!("{path}: {}", found.len());
+        } else {
+            for m in found {
+                println!("{path}:{}: {}", m.line_no, m.text);
+            }
+        }
+```
+
+```text
+$ seek -c rust notes.txt plan.txt
+notes.txt: 2
+plan.txt: 0
+```
+
+<En>
+
+The library did not change at all: counting is about how results are shown, so it belongs in `main.rs`.
+
+</En>
+<Bn>
+
+Library একটুও বদলায়নি: গোনা হলো ফল কীভাবে দেখানো হবে তার ব্যাপার, তাই এর জায়গা `main.rs`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Add `-v` / `--invert`: show the lines that do **not** contain the pattern. This one changes the logic, so put it in `lib.rs`: add a parameter `invert: bool` to `search`, and add a test that `search("rust", TEXT, false, true)` returns only line 1.
+
+</En>
+<Bn>
+
+`-v` / `--invert` যোগ করুন: যে লাইনগুলোতে pattern **নেই** সেগুলো দেখান। এটা logic বদলায়, তাই `lib.rs`-এ রাখুন: `search`-এ একটা parameter `invert: bool` যোগ করুন, আর একটা test যোগ করুন যে `search("rust", TEXT, false, true)` শুধু লাইন 1 ফেরত দেয়।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+You want lines where `hit` is true when `invert` is false, and where `hit` is false when `invert` is true. That is exactly `hit != invert`.
+
+</En>
+<Bn>
+
+আপনি চান `invert` false হলে যেখানে `hit` true, আর `invert` true হলে যেখানে `hit` false। এটা ঠিক `hit != invert`।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+<En>
+
+In `lib.rs`, change the signature and the `if`:
+
+</En>
+<Bn>
+
+`lib.rs`-এ signature আর `if` বদলান:
+
+</Bn>
+
+```text
+pub fn search<'a>(pattern: &str, text: &'a str, ignore_case: bool, invert: bool) -> Vec<Match<'a>> {
+    // ...same as before...
+        if hit != invert {
+            found.push(Match { line_no: i + 1, text: line });
+        }
+    // ...
+}
+
+    #[test]
+    fn invert_keeps_the_other_lines() {
+        let found = search("rust", TEXT, false, true);
+        assert_eq!(found, vec![Match { line_no: 1, text: "Rust is fast" }]);
+    }
+```
+
+<En>
+
+The compiler now points at every old call of `search` with 3 arguments (in the tests and in `main.rs`); add `false` to the tests, and `args.invert` in `main.rs`. Add the flag to `Args` with `#[arg(short = 'v', long)] invert: bool`. We must write `short = 'v'` because the automatic short name would be `-i`, which is already taken by `--ignore-case`. Run `cargo test`: 5 tests pass.
+
+</En>
+<Bn>
+
+Compiler এখন 3টা argument-সহ `search`-এর প্রতিটা পুরোনো call দেখিয়ে দেয় (test-এ আর `main.rs`-এ); test-গুলোতে `false` যোগ করুন, আর `main.rs`-এ `args.invert`। `Args`-এ flag-টা যোগ করুন `#[arg(short = 'v', long)] invert: bool` দিয়ে। `short = 'v'` লিখতেই হবে, কারণ স্বয়ংক্রিয় ছোট নাম হতো `-i`, যা `--ignore-case` আগেই নিয়ে রেখেছে। `cargo test` চালান: 5টা test পাস।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Let seek read from **standard input** when a file name is `-`, so it can sit at the end of a pipe: `echo "I love rust" | seek rust -` should print `-:1: I love rust`. Write a helper `fn read_input(path: &str) -> Result<String>` and use it in `run`.
+
+</En>
+<Bn>
+
+File-এর নাম `-` হলে seek-কে **standard input** থেকে পড়তে দিন, যাতে এটা একটা pipe-এর শেষে বসতে পারে: `echo "I love rust" | seek rust -` print করা উচিত `-:1: I love rust`। একটা helper `fn read_input(path: &str) -> Result<String>` লিখে `run`-এ ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`std::io::read_to_string(std::io::stdin())` reads everything from standard input into a `String`. anyhow's `.context("...")` works on its `io::Result`, just like `.with_context`.
+
+</En>
+<Bn>
+
+`std::io::read_to_string(std::io::stdin())` standard input থেকে সব কিছু একটা `String`-এ পড়ে। anyhow-র `.context("...")` এর `io::Result`-এ কাজ করে, ঠিক `.with_context`-এর মতো।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```text
+use std::io;
+
+fn read_input(path: &str) -> Result<String> {
+    if path == "-" {
+        io::read_to_string(io::stdin()).context("could not read standard input")
+    } else {
+        fs::read_to_string(path).with_context(|| format!("could not read `{path}`"))
+    }
+}
+```
+
+<En>
+
+In `run`, the two lines that read the file become `let text = read_input(path)?;`. Then:
+
+</En>
+<Bn>
+
+`run`-এ file পড়ার দুটো লাইন হয়ে যায় `let text = read_input(path)?;`। তারপর:
+
+</Bn>
+
+```text
+$ echo "I love rust" | seek rust -
+-:1: I love rust
+```
+
+<En>
+
+`.context("...")` takes a fixed message; `.with_context(|| ...)` takes a closure, which is better when the message needs `format!`. Reading from stdin is what lets small tools combine: `cat *.txt | seek -i todo -`. You now have a small but real Unix tool: arguments, help, errors, exit codes, tests and pipes.
+
+</En>
+<Bn>
+
+`.context("...")` একটা স্থির বার্তা নেয়; `.with_context(|| ...)` নেয় একটা closure, যা ভালো যখন বার্তায় `format!` লাগে। Stdin থেকে পড়াই ছোট tool-গুলোকে জুড়তে দেয়: `cat *.txt | seek -i todo -`। এখন আপনার কাছে ছোট কিন্তু আসল একটা Unix tool: argument, help, error, exit code, test আর pipe।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does search return Vec<Match<\'a>> with &\'a str inside, instead of copies of the lines?', bn: 'search কেন লাইনের copy না দিয়ে ভেতরে &\'a str-সহ Vec<Match<\'a>> ফেরত দেয়?' }}
+  options={[
+    { en: 'Each Match borrows its line from the original text, so nothing is copied', bn: 'প্রতিটা Match তার লাইন মূল লেখা থেকে ধার করে, তাই কিছুই copy হয় না' },
+    { en: 'Because String cannot be stored in a Vec', bn: 'কারণ String একটা Vec-এ রাখা যায় না' },
+    { en: 'Lifetimes make the program run in parallel', bn: 'Lifetime program-কে সমান্তরালে চালায়' },
+  ]}
+  answer={0}
+  why={{ en: 'The lifetime \'a ties the results to the text they point into, so the compiler guarantees the text lives at least as long as the results.', bn: 'Lifetime \'a ফলগুলোকে তারা যে লেখায় আঙুল দেখায় তার সাথে বাঁধে, তাই compiler নিশ্চিত করে লেখাটা অন্তত ফলের সমান বাঁচবে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Where should seek print "could not read missing.txt"?', bn: 'seek "could not read missing.txt" কোথায় print করবে?' }}
+  options={[
+    { en: 'To standard error, with eprintln!', bn: 'Standard error-এ, eprintln! দিয়ে' },
+    { en: 'To standard output, with println!', bn: 'Standard output-এ, println! দিয়ে' },
+    { en: 'Nowhere: panic with unwrap()', bn: 'কোথাও না: unwrap() দিয়ে panic' },
+  ]}
+  answer={0}
+  why={{ en: 'Results go to stdout, problems to stderr. Then `seek rust *.txt > hits.txt` keeps errors visible on screen and out of the results file.', bn: 'ফল যায় stdout-এ, সমস্যা stderr-এ। তাহলে `seek rust *.txt > hits.txt` error-গুলো screen-এ দেখায় আর ফলের file-এর বাইরে রাখে।' }}
+/>
+
+<Quiz
+  q={{ en: 'With clap derive, what does the field `ignore_case: bool` with `#[arg(short, long)]` become?', bn: 'clap derive-এ `#[arg(short, long)]`-সহ `ignore_case: bool` field কী হয়?' }}
+  options={[
+    { en: 'The flags -i and --ignore-case', bn: '-i আর --ignore-case flag' },
+    { en: 'A required positional argument', bn: 'একটা আবশ্যিক positional argument' },
+    { en: 'An environment variable named IGNORE_CASE', bn: 'IGNORE_CASE নামের একটা environment variable' },
+  ]}
+  answer={0}
+  why={{ en: 'short takes the first letter, long turns the field name into --ignore-case. A bool flag is false unless given.', bn: 'short প্রথম অক্ষর নেয়, long field-এর নামকে --ignore-case বানায়। bool flag না দিলে false।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Put the logic in `lib.rs` (pure, tested) and the input and output in `main.rs` (thin). Test the logic first.
+- `clap` with `#[derive(Parser)]` turns a struct into argument parsing, `--help`, `--version` and error messages.
+- Return borrowed results (`&'a str`) when they point into input the caller already owns.
+- In applications, use `anyhow::Result` and `.with_context(...)` so errors explain themselves; print them with `eprintln!` and `{e:#}`.
+- Return an `ExitCode`: by tradition 0 means success, anything else means "something is different or wrong".
+
+</En>
+<Bn>
+
+- Logic রাখুন `lib.rs`-এ (খাঁটি, test করা) আর input ও output `main.rs`-এ (পাতলা)। আগে logic test করুন।
+- `#[derive(Parser)]`-সহ `clap` একটা struct-কে argument parsing, `--help`, `--version` আর error message-এ বদলে দেয়।
+- ফল যখন caller-এর আগে থেকেই মালিকানায় থাকা input-এ আঙুল দেখায়, তখন ধার করা ফল (`&'a str`) ফেরত দিন।
+- Application-এ `anyhow::Result` আর `.with_context(...)` নিন যাতে error নিজেই নিজেকে ব্যাখ্যা করে; `eprintln!` আর `{e:#}` দিয়ে print করুন।
+- একটা `ExitCode` ফেরত দিন: প্রথা অনুযায়ী 0 মানে সফল, অন্য যেকোনো কিছু মানে "কিছু আলাদা বা ভুল"।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** a text analyzer that counts words and letters correctly in Bangla as well as English, where "one letter" turns out to be a surprisingly deep question.
+
+</En>
+<Bn>
+
+**পরের lesson:** একটা text analyzer, যা ইংরেজির মতোই বাংলাতেও শব্দ আর অক্ষর ঠিকভাবে গোনে, যেখানে "একটা অক্ষর" প্রশ্নটা আশ্চর্যরকম গভীর।
+
+</Bn>

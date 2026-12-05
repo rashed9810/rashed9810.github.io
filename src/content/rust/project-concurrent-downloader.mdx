@@ -1,0 +1,639 @@
+---
+title: 'Project: a concurrent downloader'
+titleBn: 'Project: concurrent downloader'
+summary: 'Build fetchall, a tool that downloads many URLs at once with async tasks. Limit how many run together with a Semaphore, collect results as they finish with a JoinSet, show progress, keep going when one download fails, then add retries and stream big files to disk instead of holding them in memory. Includes a tiny local test server so you can try everything offline.'
+summaryBn: 'fetchall বানান, এমন একটা tool যা async task দিয়ে একসাথে অনেক URL download করে। Semaphore দিয়ে একসাথে কতগুলো চলবে তার সীমা দিন, JoinSet দিয়ে শেষ হওয়ার ক্রমে ফল জড়ো করুন, progress দেখান, একটা download ব্যর্থ হলেও চালিয়ে যান, তারপর retry যোগ করুন আর বড় file memory-তে না রেখে সরাসরি disk-এ stream করুন। সাথে আছে ছোট্ট একটা local test server, যাতে internet ছাড়াই সব চালিয়ে দেখতে পারেন।'
+description: 'A concurrent download project in Rust for beginners, in English and Bangla: reqwest with Tokio, spawning one task per URL, limiting concurrency with tokio::sync::Semaphore and acquire_owned, JoinSet for results in finishing order, progress lines, per-download errors with anyhow, retries with backoff, streaming with response.chunk(), and an Axum test server, with an animation, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const limitCode = `let limit = Arc::new(Semaphore::new(MAX_AT_ONCE));
+let mut tasks = JoinSet::new();
+for url in urls {
+    let client = client.clone();
+    let limit = Arc::clone(&limit);
+    tasks.spawn(async move {
+        let _permit = limit.acquire_owned().await.unwrap();
+        let result = download(&client, &url).await;
+        (url, result)
+    });
+}
+while let Some(joined) = tasks.join_next().await {
+    let (url, result) = joined?;
+    // print one progress line
+}`;
+
+<En>
+
+**What you will learn**
+
+- Downloading over HTTP with the **`reqwest`** crate
+- One **task per URL**, and why we still need a **limit**
+- **`Semaphore`**: a box of permits that caps how many downloads run at once
+- **`JoinSet`** for results in finishing order, with a **progress** line for each
+- Keeping one failure from stopping the rest: **errors per download**
+- **Retries** with a growing pause, and **streaming** big files straight to disk
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`reqwest`** crate দিয়ে HTTP-তে download করা
+- **প্রতি URL-এ একটা task**, আর তবুও কেন একটা **সীমা** লাগে
+- **`Semaphore`**: অনুমতির একটা বাক্স, যা একসাথে কতগুলো download চলবে তা বেঁধে দেয়
+- শেষ হওয়ার ক্রমে ফলের জন্য **`JoinSet`**, প্রতিটার জন্য একটা **progress** লাইনসহ
+- একটা ব্যর্থতা যেন বাকিদের না থামায়: **প্রতি download-এ আলাদা error**
+- ক্রমে বাড়তে থাকা বিরতিসহ **retry**, আর বড় file সরাসরি disk-এ **stream** করা
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+This is the final project of Part 12, and it uses the most from Part 11: `tokio::spawn` and the "never block" rule (lesson 40), `JoinSet` and channels-style thinking (lesson 41), plus `Arc` (lesson 33), `anyhow` with context (lessons 17 and 42), and the Axum skills from lesson 44 for the test server.
+
+</En>
+<Bn>
+
+এটা Part 12-এর শেষ project, আর এটা Part 11 থেকে সবচেয়ে বেশি নেয়: `tokio::spawn` আর "কখনো block নয়" নিয়ম (lesson 40), `JoinSet` আর channel-ধাঁচের চিন্তা (lesson 41), সাথে `Arc` (lesson 33), context-সহ `anyhow` (lesson 17 আর 42), আর test server-এর জন্য lesson 44-এর Axum দক্ষতা।
+
+</Bn>
+</Note>
+
+<H2 id="goal" en="What we are building" bn="আমরা কী বানাচ্ছি" />
+
+<En>
+
+`fetchall` takes a list of URLs, downloads them into a `downloads/` folder, at most 3 at a time, and prints a line as each one finishes. One broken URL does not stop the others. Here is one real run against the test server you will build below, where every file takes 1 second:
+
+</En>
+<Bn>
+
+`fetchall` URL-এর একটা তালিকা নিয়ে সেগুলো একটা `downloads/` folder-এ download করে, একসাথে সর্বোচ্চ 3টা, আর প্রতিটা শেষ হলে একটা লাইন print করে। একটা ভাঙা URL বাকিদের থামায় না। নিচে যে test server বানাবেন, যেখানে প্রতিটা file-এ 1 সেকেন্ড লাগে, তার বিরুদ্ধে একটা আসল run:
+
+</Bn>
+
+```text
+$ fetchall http://127.0.0.1:4000/files/photo.jpg http://127.0.0.1:4000/files/notes.txt \
+    http://127.0.0.1:4000/files/song.mp3 http://127.0.0.1:4000/files/lecture.mp4 \
+    http://127.0.0.1:4000/broken http://127.0.0.1:4000/files/slides.pdf
+[1/6] FAIL http://127.0.0.1:4000/broken: HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:4000/broken)
+[2/6] ok   http://127.0.0.1:4000/files/photo.jpg (9000 bytes)
+[3/6] ok   http://127.0.0.1:4000/files/song.mp3 (8000 bytes)
+[4/6] ok   http://127.0.0.1:4000/files/slides.pdf (10000 bytes)
+[5/6] ok   http://127.0.0.1:4000/files/notes.txt (9000 bytes)
+[6/6] ok   http://127.0.0.1:4000/files/lecture.mp4 (11000 bytes)
+5 ok, 1 failed, 47000 bytes in 2.0 s
+```
+
+<En>
+
+Six requests of 1 second each, but only 2 seconds in total: three at a time, in two rounds. The order of the lines changes from run to run, because they print in the order the downloads **finish**.
+
+</En>
+<Bn>
+
+1 সেকেন্ডের ছয়টা request, কিন্তু মোট মাত্র 2 সেকেন্ড: একসাথে তিনটে করে, দুই দফায়। লাইনগুলোর ক্রম প্রতিবার বদলায়, কারণ এগুলো print হয় download **শেষ হওয়ার** ক্রমে।
+
+</Bn>
+
+<H2 id="server" en="Step 1: a test server to download from" bn="ধাপ ১: download করার জন্য একটা test server" />
+
+<En>
+
+Testing against real websites is slow, unpredictable, and impolite. So first we build a tiny server with the Axum skills from lesson 44. `GET /files/{name}` waits 1 second and sends the name repeated 1000 times (so `photo.jpg`, 9 letters, gives 9000 bytes), and `GET /broken` always fails with 500.
+
+</En>
+<Bn>
+
+আসল website-এর বিরুদ্ধে পরীক্ষা ধীর, অনিশ্চিত, আর অভদ্রও। তাই প্রথমে lesson 44-এর Axum দক্ষতা দিয়ে ছোট্ট একটা server বানাই। `GET /files/{name}` 1 সেকেন্ড অপেক্ষা করে নামটা 1000 বার পাঠায় (তাই `photo.jpg`, 9 অক্ষর, দেয় 9000 byte), আর `GET /broken` সবসময় 500 দিয়ে ব্যর্থ হয়।
+
+</Bn>
+
+```bash
+cargo new test-server
+cd test-server
+cargo add axum
+cargo add tokio --features full
+```
+
+```rust
+// src/main.rs (test-server)
+use std::time::Duration;
+
+use axum::extract::Path;
+use axum::http::StatusCode;
+use axum::routing::get;
+use axum::Router;
+
+// GET /files/{name}: wait 1 second, then send the name repeated 1000 times.
+async fn file(Path(name): Path<String>) -> String {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    name.repeat(1000)
+}
+
+// GET /broken: always fails.
+async fn broken() -> StatusCode {
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new()
+        .route("/files/{name}", get(file))
+        .route("/broken", get(broken));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:4000").await.unwrap();
+    println!("test server on http://127.0.0.1:4000");
+    axum::serve(listener, app).await.unwrap();
+}
+```
+
+<En>
+
+Run it with `cargo run` and leave that terminal open.
+
+</En>
+<Bn>
+
+`cargo run` দিয়ে চালিয়ে ওই terminal খোলা রাখুন।
+
+</Bn>
+
+<H2 id="limit" en="Step 2: why a limit, and how" bn="ধাপ ২: সীমা কেন, আর কীভাবে" />
+
+<En>
+
+From lesson 40 you know the easy part: spawn one task per URL and they all run together. So why not download 500 files at once? Because every download opens a network connection, uses memory, and puts load on the server. Browsers, for example, open only a handful of connections to the same site at a time. A polite, reliable downloader caps it.
+
+</En>
+<Bn>
+
+Lesson 40 থেকে সহজ অংশটা জানেন: প্রতি URL-এ একটা task spawn করুন, সবগুলো একসাথে চলবে। তাহলে একসাথে 500টা file download কেন নয়? কারণ প্রতিটা download একটা network connection খোলে, memory নেয়, আর server-এর ওপর চাপ দেয়। যেমন, browser একই site-এ একসাথে হাতে-গোনা কয়েকটা connection-ই খোলে। একটা ভদ্র, নির্ভরযোগ্য downloader এটা বেঁধে রাখে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A **semaphore** is like the token box at a bank with three counters. There are exactly three tokens. A customer must take a token before going to a counter, and puts it back when done. If the box is empty, the next customer waits by the box. Nobody needs to know how many people are in the queue; the three tokens do all the work.
+
+</En>
+<Bn>
+
+একটা **semaphore** হলো তিনটে কাউন্টারওয়ালা একটা ব্যাংকের token বাক্সের মতো। ঠিক তিনটে token আছে। কাউন্টারে যাওয়ার আগে একজন গ্রাহককে একটা token নিতে হয়, আর কাজ শেষে ফেরত রাখতে হয়। বাক্স খালি হলে পরের গ্রাহক বাক্সের পাশে অপেক্ষা করে। লাইনে কতজন আছে তা কারও জানার দরকার নেই; তিনটে token-ই সব কাজ করে।
+
+</Bn>
+</Note>
+
+<En>
+
+`tokio::sync::Semaphore::new(3)` makes a box with 3 permits. `acquire_owned().await` waits (as `Pending`, without blocking a thread) until a permit is free, and returns an `OwnedSemaphorePermit`. When that permit value is **dropped**, the permit goes back into the box automatically. That is RAII from lesson 35 again: we never call "release" ourselves, so we can never forget to. Watch 4 downloads with a limit of 3:
+
+</En>
+<Bn>
+
+`tokio::sync::Semaphore::new(3)` 3টা অনুমতির একটা বাক্স বানায়। `acquire_owned().await` একটা অনুমতি খালি না হওয়া পর্যন্ত অপেক্ষা করে (`Pending` হিসেবে, thread না আটকে), আর একটা `OwnedSemaphorePermit` ফেরত দেয়। সেই permit value **drop** হলে অনুমতি নিজে থেকেই বাক্সে ফেরত যায়। এটা আবার lesson 35-এর RAII: আমরা নিজে কখনো "release" ডাকি না, তাই ভুলে যাওয়ারও উপায় নেই। সীমা 3 দিয়ে 4টা download দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'Four downloads, three permits: the fourth waits for a permit to come back.', bn: 'চারটে download, তিনটে অনুমতি: চতুর্থটা একটা অনুমতি ফেরার অপেক্ষা করে।' }} hint={{ en: 'The heap box is the semaphore. Each download takes 1 second.', bn: 'Heap-এর বাক্সটা semaphore। প্রতিটা download-এ 1 সেকেন্ড লাগে।' }}>
+<CodeTrace
+  code={limitCode}
+  steps={[
+    { line: [1, 2], title: { en: 'Three permits', bn: 'তিনটে অনুমতি' }, note: { en: 'The semaphore starts with MAX_AT_ONCE = 3 free permits, shared through an Arc.', bn: 'Semaphore শুরু হয় MAX_AT_ONCE = 3টা খালি অনুমতি দিয়ে, একটা Arc দিয়ে ভাগ করা।' }, stack: [{ fn: 'main', vars: [{ name: 'limit', type: 'Arc<Semaphore>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'tasks', type: 'JoinSet', value: '0 tasks', state: 'new' }] }], heap: [{ id: 'h1', label: 'Semaphore', cells: ['free', 'free', 'free'], state: 'new' }] },
+    { line: [3, 4, 5, 6, 10, 11], title: { en: 'Spawn four tasks', bn: 'চারটে task spawn' }, note: { en: 'The loop spawns a task for each of a, b, c, d and finishes at once: spawning never waits.', bn: 'Loop a, b, c, d প্রতিটার জন্য একটা task spawn করে আর সঙ্গে সঙ্গে শেষ হয়: spawn কখনো অপেক্ষা করে না।' }, stack: [{ fn: 'main', vars: [{ name: 'limit', type: 'Arc<Semaphore>', value: 'ptr', to: 'h1' }, { name: 'tasks', type: 'JoinSet', value: '4 tasks', state: 'changed' }] }] },
+    { line: 7, title: { en: 'a, b, c get permits; d waits', bn: 'a, b, c অনুমতি পায়; d অপেক্ষায়' }, tone: 'warn', note: { en: 'Three tasks take the three permits. Task d finds the box empty, so acquire_owned is Pending and d steps aside.', bn: 'তিনটে task তিনটে অনুমতি নেয়। Task d বাক্স খালি পায়, তাই acquire_owned Pending আর d সরে দাঁড়ায়।' }, stack: [{ fn: 'main', vars: [{ name: 'tasks', type: 'JoinSet', value: '4 tasks' }] }, { fn: 'task a', vars: [{ name: '_permit', type: 'Permit', value: 'held', to: 'h1', state: 'new' }] }, { fn: 'task b', vars: [{ name: '_permit', type: 'Permit', value: 'held', to: 'h1', state: 'new' }] }, { fn: 'task c', vars: [{ name: '_permit', type: 'Permit', value: 'held', to: 'h1', state: 'new' }] }, { fn: 'task d', vars: [{ name: '_permit', type: 'Permit', value: 'waiting', state: 'dead' }] }], heap: [{ id: 'h1', label: 'Semaphore', cells: ['a', 'b', 'c', 'queue: d'], state: 'changed' }] },
+    { line: [8, 12], title: { en: 'Downloading', bn: 'Download চলছে' }, note: { en: 'a, b and c download together. main waits in join_next for whichever finishes first.', bn: 'a, b আর c একসাথে download করে। যে আগে শেষ হয় তার জন্য main join_next-এ অপেক্ষা করে।' } },
+    { line: [9, 10, 12, 13, 14], title: { en: 't = 1 s: a, b, c finish', bn: 't = 1 s: a, b, c শেষ' }, tone: 'ok', note: { en: 'Each task ends, dropping its _permit: the permits return to the box. One goes straight to d. main prints a line per result.', bn: 'প্রতিটা task শেষ হয়, তার _permit drop হয়: অনুমতিগুলো বাক্সে ফেরে। একটা সরাসরি d পায়। main প্রতিটা ফলের জন্য একটা লাইন print করে।' }, stack: [{ fn: 'main', vars: [{ name: 'tasks', type: 'JoinSet', value: '1 task', state: 'changed' }] }, { fn: 'task d', vars: [{ name: '_permit', type: 'Permit', value: 'held', to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', label: 'Semaphore', cells: ['d', 'free', 'free'], state: 'changed' }], print: '[1/4] ok   a\n[2/4] ok   b\n[3/4] ok   c\n' },
+    { line: [9, 10, 12, 13, 14], title: { en: 't = 2 s: d finishes', bn: 't = 2 s: d শেষ' }, tone: 'ok', note: { en: 'd drops its permit, the JoinSet is empty, join_next returns None and the loop ends. Total: 2 seconds, not 4.', bn: 'd তার অনুমতি drop করে, JoinSet খালি, join_next None দেয় আর loop শেষ। মোট: 4 নয়, 2 সেকেন্ড।' }, stack: [{ fn: 'main', vars: [{ name: 'tasks', type: 'JoinSet', value: 'empty', state: 'changed' }] }], heap: [{ id: 'h1', label: 'Semaphore', cells: ['free', 'free', 'free'], state: 'changed' }], print: '[4/4] ok   d\n' },
+  ]}
+/>
+</Figure>
+
+<Figure caption={{ en: 'Two ways to give tasks a limit.', bn: 'Task-কে সীমা দেওয়ার দুটো উপায়।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Spawn all + Semaphore', bn: 'সব spawn + Semaphore' },
+      tag: { en: 'this lesson', bn: 'এই lesson' },
+      tone: 'good',
+      points: [
+        { en: 'Simple: each task takes a permit first', bn: 'সহজ: প্রতিটা task আগে একটা অনুমতি নেয়' },
+        { en: 'Waiting tasks cost only a little memory', bn: 'অপেক্ষারত task-এর খরচ সামান্য memory' },
+        { en: 'The same semaphore can limit other work too', bn: 'একই semaphore অন্য কাজেরও সীমা দিতে পারে' },
+      ],
+    },
+    {
+      title: { en: 'Fixed pool of workers', bn: 'নির্দিষ্ট worker-এর দল' },
+      tag: { en: 'lesson 38 style', bn: 'lesson 38 ধাঁচ' },
+      tone: 'good',
+      points: [
+        { en: 'Start exactly N tasks that pull URLs from a channel', bn: 'ঠিক N-টা task চালু, যারা একটা channel থেকে URL টানে' },
+        { en: 'Good for endless streams of jobs', bn: 'শেষ না হওয়া কাজের স্রোতের জন্য ভালো' },
+        { en: 'More code for the same result here', bn: 'এখানে একই ফলের জন্য বেশি code' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="code" en="Step 3: the downloader" bn="ধাপ ৩: downloader" />
+
+```bash
+cargo new fetchall
+cd fetchall
+cargo add reqwest
+cargo add tokio --features full
+cargo add anyhow
+```
+
+<En>
+
+(Tested with reqwest 0.13, Tokio 1.54 and anyhow 1.0.) `reqwest` is the most widely used HTTP client for Rust. It is async and runs on Tokio, and it handles HTTPS for you. Here is the whole `src/main.rs`:
+
+</En>
+<Bn>
+
+(reqwest 0.13, Tokio 1.54 আর anyhow 1.0 দিয়ে পরীক্ষা করা।) `reqwest` Rust-এর সবচেয়ে বেশি ব্যবহৃত HTTP client। এটা async, Tokio-র ওপর চলে, আর আপনার হয়ে HTTPS সামলায়। এই হলো পুরো `src/main.rs`:
+
+</Bn>
+
+```rust
+// src/main.rs (fetchall)
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+
+/// How many downloads may run at the same time.
+const MAX_AT_ONCE: usize = 3;
+
+/// The last part of the URL, used as the file name.
+fn file_name(url: &str) -> String {
+    let last = url.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    if last.is_empty() { "index.html".to_string() } else { last.to_string() }
+}
+
+async fn download(client: &reqwest::Client, url: &str) -> Result<usize> {
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("could not connect to {url}"))?
+        .error_for_status()?;
+    let bytes = response.bytes().await.context("the download broke off")?;
+    let path = format!("downloads/{}", file_name(url));
+    tokio::fs::write(&path, &bytes).await.with_context(|| format!("could not save {path}"))?;
+    Ok(bytes.len())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let urls: Vec<String> = std::env::args().skip(1).collect();
+    if urls.is_empty() {
+        anyhow::bail!("usage: fetchall URL [URL...]");
+    }
+    tokio::fs::create_dir_all("downloads").await?;
+
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let limit = Arc::new(Semaphore::new(MAX_AT_ONCE));
+    let start = Instant::now();
+
+    let mut tasks = JoinSet::new();
+    for url in urls {
+        let client = client.clone();
+        let limit = Arc::clone(&limit);
+        tasks.spawn(async move {
+            let _permit = limit.acquire_owned().await.unwrap();
+            let result = download(&client, &url).await;
+            (url, result)
+        });
+    }
+
+    let total = tasks.len();
+    let (mut done, mut failed, mut bytes) = (0, 0, 0);
+    while let Some(joined) = tasks.join_next().await {
+        let (url, result) = joined?;
+        done += 1;
+        match result {
+            Ok(n) => {
+                bytes += n;
+                println!("[{done}/{total}] ok   {url} ({n} bytes)");
+            }
+            Err(e) => {
+                failed += 1;
+                println!("[{done}/{total}] FAIL {url}: {e:#}");
+            }
+        }
+    }
+    let secs = start.elapsed().as_secs_f64();
+    println!("{} ok, {failed} failed, {bytes} bytes in {secs:.1} s", total - failed);
+    Ok(())
+}
+```
+
+<En>
+
+How it fits together:
+
+- **`file_name`** takes the last part of the URL (`photo.jpg`), or `index.html` if the URL ends with `/`.
+- **`download`** sends the request, and `.error_for_status()?` turns a 4xx or 5xx response into an `Err` (otherwise a 404 page would be saved as if it were the file!). Then it reads the body and writes it with **`tokio::fs`** (never `std::fs` inside async code, lesson 40).
+- **One `reqwest::Client`**, cloned into each task. A client keeps a pool of open connections and reuses them, so share it; cloning is cheap (it is an `Arc` inside).
+- **The timeout** of 30 seconds means a stuck server cannot freeze a task forever.
+- **Each task returns `(url, result)`** instead of using `?` on the download, so a failure is just a value that `main` reports; it does not end the program. `joined?` only fails if a task **panicked**.
+- **`_permit`** starts with `_` so Rust does not warn that we never use it. We must not write just `_`: `let _ = ...` drops the value **immediately**, which would hand the permit back before the download even starts.
+
+</En>
+<Bn>
+
+কীভাবে সব জোড়া লাগে:
+
+- **`file_name`** URL-এর শেষ অংশ নেয় (`photo.jpg`), বা URL `/` দিয়ে শেষ হলে `index.html`।
+- **`download`** request পাঠায়, আর `.error_for_status()?` একটা 4xx বা 5xx response-কে `Err` বানায় (নইলে একটা 404 পাতা file হিসেবে save হয়ে যেত!)। তারপর body পড়ে **`tokio::fs`** দিয়ে লেখে (async code-এ কখনো `std::fs` নয়, lesson 40)।
+- **একটাই `reqwest::Client`**, প্রতিটা task-এ clone করা। একটা client খোলা connection-এর একটা pool রাখে আর আবার ব্যবহার করে, তাই এটা ভাগ করুন; clone সস্তা (ভেতরে একটা `Arc`)।
+- 30 সেকেন্ডের **timeout** মানে আটকে যাওয়া server কোনো task-কে চিরকাল জমিয়ে রাখতে পারে না।
+- **প্রতিটা task ফেরত দেয় `(url, result)`**, download-এ `?` ব্যবহার না করে, তাই ব্যর্থতা স্রেফ একটা value যা `main` জানায়; program শেষ করে না। `joined?` ব্যর্থ হয় শুধু কোনো task **panic** করলে।
+- **`_permit`** শুরু হয় `_` দিয়ে, যাতে Rust সতর্ক না করে যে আমরা এটা ব্যবহার করি না। শুধু `_` লেখা চলবে না: `let _ = ...` value-টা **সঙ্গে সঙ্গে** drop করে, ফলে download শুরুর আগেই অনুমতি ফেরত চলে যেত।
+
+</Bn>
+
+<Note kind="mistake">
+<En>
+
+`let _ = limit.acquire_owned().await;` compiles fine and looks right, but the limit silently stops working: the permit is dropped on the same line. `let _permit = ...` keeps it alive until the end of the task. This is one of the sneakiest bugs in async Rust.
+
+</En>
+<Bn>
+
+`let _ = limit.acquire_owned().await;` ঠিকঠাক compile হয় আর দেখতেও ঠিক লাগে, কিন্তু সীমাটা নিঃশব্দে কাজ করা বন্ধ করে দেয়: permit একই লাইনেই drop হয়। `let _permit = ...` task শেষ না হওয়া পর্যন্ত একে বাঁচিয়ে রাখে। এটা async Rust-এর সবচেয়ে লুকোনো bug-গুলোর একটা।
+
+</Bn>
+</Note>
+
+<H2 id="run" en="Step 4: run it" bn="ধাপ ৪: চালান" />
+
+<En>
+
+With the test server running in another terminal, run `cargo run --` followed by URLs, like the example at the top. Check the `downloads/` folder: five files, with sizes 9000, 9000, 8000, 11000 and 10000 bytes. Then try it on a few real public URLs of your own choice; the code is the same, it also works with `https://`.
+
+Running it with no URLs shows the usage message from `anyhow::bail!`, and the program exits with code 1:
+
+</En>
+<Bn>
+
+অন্য একটা terminal-এ test server চলা অবস্থায় `cargo run --`-এর পরে URL দিয়ে চালান, ওপরের উদাহরণের মতো। `downloads/` folder দেখুন: পাঁচটা file, আকার 9000, 9000, 8000, 11000 আর 10000 byte। তারপর আপনার পছন্দের কয়েকটা আসল public URL-এ চালিয়ে দেখুন; code একই, `https://`-এও চলে।
+
+কোনো URL ছাড়া চালালে `anyhow::bail!` থেকে usage বার্তা দেখায়, আর program code 1 দিয়ে বেরিয়ে যায়:
+
+</Bn>
+
+```text
+$ fetchall
+Error: usage: fetchall URL [URL...]
+```
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **`let _ = ...acquire...`** instead of `let _permit = ...`: the limit stops working (see above).
+- **Forgetting `.error_for_status()`**: a 404 or 500 error page is saved as a "successful" download.
+- **Using `?` on each download inside the task and then in `main`**: the first broken URL stops the whole program. Report per-download errors instead.
+- **Creating a new `Client` for every request**: it throws away the connection pool. Make one and clone it.
+- **Using `std::fs::write`** inside a task: it blocks a runtime thread while the disk works.
+- **No timeout**: one server that never answers keeps a permit forever, and the whole download slowly stops.
+
+</En>
+<Bn>
+
+- `let _permit = ...`-এর বদলে **`let _ = ...acquire...`**: সীমা কাজ করা বন্ধ করে (ওপরে দেখুন)।
+- **`.error_for_status()` ভুলে যাওয়া**: একটা 404 বা 500 error পাতা "সফল" download হিসেবে save হয়।
+- **Task-এর ভেতরে প্রতিটা download-এ, তারপর `main`-এ `?` ব্যবহার**: প্রথম ভাঙা URL-ই পুরো program থামিয়ে দেয়। বদলে প্রতি download-এর error জানান।
+- **প্রতিটা request-এর জন্য নতুন `Client` বানানো**: এটা connection pool ফেলে দেয়। একটা বানিয়ে clone করুন।
+- Task-এর ভেতরে **`std::fs::write`**: disk কাজ করার সময় এটা একটা runtime thread আটকে রাখে।
+- **Timeout নেই**: কখনো উত্তর না দেওয়া একটা server চিরকাল একটা অনুমতি ধরে রাখে, আর পুরো download ধীরে ধীরে থেমে যায়।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+With the test server, you download 6 files that each take 1 second. Predict the total time when `MAX_AT_ONCE` is 1, 3 and 6. Then change the constant and check.
+
+</En>
+<Bn>
+
+Test server থেকে 6টা file download করছেন, প্রতিটায় 1 সেকেন্ড লাগে। `MAX_AT_ONCE` 1, 3 আর 6 হলে মোট সময় অনুমান করুন। তারপর constant বদলে যাচাই করুন।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+About **6.0 s**, **2.0 s** and **1.0 s**: the number of "rounds" is 6 divided by the limit, rounded up. With a limit of 1, the downloader behaves exactly like a simple loop with `.await`; the tasks still exist, but they take turns. Real servers do not get faster forever as you raise the limit: past some point, the network or the server becomes the bottleneck.
+
+</En>
+<Bn>
+
+মোটামুটি **6.0 s**, **2.0 s** আর **1.0 s**: "দফা"-র সংখ্যা হলো 6-কে সীমা দিয়ে ভাগ করে ওপরের দিকে গোল করা। সীমা 1 হলে downloader ঠিক `.await`-সহ একটা সাধারণ loop-এর মতো আচরণ করে; task থাকে, কিন্তু পালা করে চলে। সীমা বাড়ালে আসল server চিরকাল দ্রুত হয় না: একটা পর্যায়ের পরে network বা server-ই বাধা হয়ে দাঁড়ায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Networks fail now and then. Write `async fn download_with_retry(client: &reqwest::Client, url: &str) -> Result<usize>` that tries `download` up to 3 times, pausing 500 ms after the first failure and 1000 ms after the second. If all 3 fail, return the last error with the extra context `gave up after 3 attempts`. Use it in the task instead of `download`.
+
+</En>
+<Bn>
+
+Network মাঝে মাঝে ব্যর্থ হয়। লিখুন `async fn download_with_retry(client: &reqwest::Client, url: &str) -> Result<usize>`, যা `download` সর্বোচ্চ 3 বার চেষ্টা করে, প্রথম ব্যর্থতার পরে 500 ms আর দ্বিতীয়টার পরে 1000 ms বিরতি দিয়ে। তিনবারই ব্যর্থ হলে শেষ error-টা বাড়তি context `gave up after 3 attempts`-সহ ফেরত দিন। Task-এ `download`-এর বদলে এটা ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```text
+async fn download_with_retry(client: &reqwest::Client, url: &str) -> Result<usize> {
+    let mut attempt = 1;
+    loop {
+        match download(client, url).await {
+            Ok(n) => return Ok(n),
+            Err(e) if attempt == 3 => return Err(e.context("gave up after 3 attempts")),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
+                attempt += 1;
+            }
+        }
+    }
+}
+```
+
+```text
+$ fetchall http://127.0.0.1:4000/files/photo.jpg http://127.0.0.1:4000/broken http://127.0.0.1:4000/files/notes.txt
+[1/3] ok   http://127.0.0.1:4000/files/photo.jpg (9000 bytes)
+[2/3] ok   http://127.0.0.1:4000/files/notes.txt (9000 bytes)
+[3/3] FAIL http://127.0.0.1:4000/broken: gave up after 3 attempts: HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:4000/broken)
+2 ok, 1 failed, 18000 bytes in 1.5 s
+```
+
+<En>
+
+The match guard `Err(e) if attempt == 3` (lesson 15) handles the last attempt; any earlier `Err(_)` sleeps and loops. The pause grows each time ("backoff"), which gives a struggling server room to recover. The total is now 1.5 s because `/broken` spent 0.5 + 1.0 s pausing. A real tool would only retry errors that might go away (timeouts, 5xx), not a 404, which will never succeed.
+
+</En>
+<Bn>
+
+Match guard `Err(e) if attempt == 3` (lesson 15) শেষ চেষ্টা সামলায়; তার আগের যেকোনো `Err(_)` ঘুমিয়ে আবার loop করে। প্রতিবার বিরতি বাড়ে ("backoff"), যা হাঁপিয়ে পড়া server-কে সামলে ওঠার সুযোগ দেয়। মোট সময় এখন 1.5 s, কারণ `/broken` 0.5 + 1.0 s বিরতিতে কাটিয়েছে। আসল tool শুধু সেই error-গুলোতে আবার চেষ্টা করত যা কেটে যেতে পারে (timeout, 5xx), 404-এ নয়, যা কখনো সফল হবে না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+`response.bytes()` holds the **whole file in memory** before writing it. Downloading a 4 GB video that way needs 4 GB of RAM. Change `download` to **stream**: create the file first with `tokio::fs::File::create`, then loop over `response.chunk().await?`, which gives `Some(chunk)` (a piece of the body, as bytes) until it returns `None`. Write each chunk with `write_all`, and count the bytes.
+
+</En>
+<Bn>
+
+`response.bytes()` লেখার আগে **পুরো file memory-তে** রাখে। এভাবে 4 GB-র একটা video download করতে 4 GB RAM লাগে। `download` বদলে **stream** করুন: আগে `tokio::fs::File::create` দিয়ে file বানান, তারপর `response.chunk().await?`-এর ওপর loop চালান, যা `None` না দেওয়া পর্যন্ত `Some(chunk)` দেয় (body-র একটা টুকরো, byte হিসেবে)। প্রতিটা chunk `write_all` দিয়ে লিখুন, আর byte গুনুন।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`response` must be `mut`, because `chunk()` takes `&mut self`. `write_all` and `flush` come from the trait `tokio::io::AsyncWriteExt`, so add that `use`. `flush` at the end makes sure everything really reached the file.
+
+</En>
+<Bn>
+
+`response`-কে `mut` হতে হবে, কারণ `chunk()` নেয় `&mut self`। `write_all` আর `flush` আসে `tokio::io::AsyncWriteExt` trait থেকে, তাই সেই `use` যোগ করুন। শেষে `flush` নিশ্চিত করে সব কিছু সত্যিই file-এ পৌঁছেছে।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```text
+use tokio::io::AsyncWriteExt;
+
+async fn download(client: &reqwest::Client, url: &str) -> Result<usize> {
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .with_context(|| format!("could not connect to {url}"))?
+        .error_for_status()?;
+    let path = format!("downloads/{}", file_name(url));
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .with_context(|| format!("could not create {path}"))?;
+    let mut written = 0;
+    while let Some(chunk) = response.chunk().await.context("the download broke off")? {
+        file.write_all(&chunk).await?;
+        written += chunk.len();
+    }
+    file.flush().await?;
+    Ok(written)
+}
+```
+
+<En>
+
+Now memory use stays small and flat however big the file is: only one chunk (usually a few kilobytes) is in memory at a time. The output is exactly the same as before. This is also where a per-file progress bar would go: if `response.content_length()` is `Some(total)`, then `written * 100 / total` is the percentage after each chunk.
+
+</En>
+<Bn>
+
+এখন file যত বড়ই হোক, memory-র ব্যবহার ছোট আর স্থির থাকে: একবারে শুধু একটা chunk (সাধারণত কয়েক kilobyte) memory-তে থাকে। Output হুবহু আগের মতো। প্রতি-file progress bar-ও এখানেই বসত: `response.content_length()` যদি `Some(total)` হয়, তাহলে প্রতিটা chunk-এর পরে `written * 100 / total` হলো শতকরা হার।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'A task starts with `let _ = limit.acquire_owned().await.unwrap();`. What happens to the limit?', bn: 'একটা task শুরু হয় `let _ = limit.acquire_owned().await.unwrap();` দিয়ে। সীমার কী হয়?' }}
+  options={[
+    { en: 'It stops working: the permit is dropped on that same line', bn: 'কাজ করা বন্ধ করে: permit ওই লাইনেই drop হয়' },
+    { en: 'It works the same as let _permit', bn: 'let _permit-এর মতোই কাজ করে' },
+    { en: 'It does not compile', bn: 'Compile হয় না' },
+  ]}
+  answer={0}
+  why={{ en: 'The pattern _ never binds the value, so it is dropped at once and the permit goes back into the semaphore before the download starts. A named binding like _permit lives until the end of the block.', bn: '_ pattern value-টাকে কখনো বাঁধে না, তাই সেটা সঙ্গে সঙ্গে drop হয় আর download শুরুর আগেই অনুমতি semaphore-এ ফিরে যায়। _permit-এর মতো নামওয়ালা binding block শেষ পর্যন্ত বাঁচে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does each task return (url, result) instead of using ? on the download?', bn: 'প্রতিটা task download-এ ? ব্যবহার না করে কেন (url, result) ফেরত দেয়?' }}
+  options={[
+    { en: 'So one failed download is reported, and the others keep going', bn: 'যাতে একটা ব্যর্থ download জানানো হয়, আর বাকিরা চলতে থাকে' },
+    { en: 'Because ? does not work in async code', bn: 'কারণ async code-এ ? চলে না' },
+    { en: 'To make the downloads faster', bn: 'Download দ্রুত করতে' },
+  ]}
+  answer={0}
+  why={{ en: 'A failure becomes ordinary data that main can print. If main used ? on it, the first broken URL would end the whole program.', bn: 'ব্যর্থতা হয়ে যায় সাধারণ data, যা main print করতে পারে। main তাতে ? ব্যবহার করলে প্রথম ভাঙা URL-ই পুরো program শেষ করে দিত।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why call .error_for_status() after send()?', bn: 'send()-এর পরে কেন .error_for_status() ডাকা হয়?' }}
+  options={[
+    { en: 'A 404 or 500 response is still a successful HTTP exchange; this turns it into an Err', bn: 'একটা 404 বা 500 response-ও সফল HTTP আদান-প্রদান; এটা তাকে Err বানায়' },
+    { en: 'It retries failed requests', bn: 'এটা ব্যর্থ request আবার চেষ্টা করে' },
+    { en: 'It checks the file was saved', bn: 'এটা দেখে file save হয়েছে কিনা' },
+  ]}
+  answer={0}
+  why={{ en: 'send() only fails if there was no answer at all (no connection, timeout). Without error_for_status, the error page would be saved as the file.', bn: 'send() ব্যর্থ হয় শুধু কোনো উত্তরই না এলে (connection নেই, timeout)। error_for_status ছাড়া error পাতাটাই file হিসেবে save হতো।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- One task per job is cheap, but real resources (connections, servers) need a **limit**: `Arc<Semaphore>` and `let _permit = limit.acquire_owned().await`.
+- The permit returns when it is dropped (RAII), so never bind it to `_`.
+- `JoinSet::join_next` gives results in finishing order: perfect for progress lines.
+- Keep errors **per job**: return `(job, Result)` from each task and report it, so one failure does not stop the rest.
+- Use one shared `reqwest::Client`, a timeout, `.error_for_status()`, retries with backoff for temporary errors, and stream large bodies with `chunk()`.
+
+</En>
+<Bn>
+
+- প্রতি কাজে একটা task সস্তা, কিন্তু আসল সম্পদের (connection, server) দরকার একটা **সীমা**: `Arc<Semaphore>` আর `let _permit = limit.acquire_owned().await`।
+- Permit drop হলে ফেরত যায় (RAII), তাই কখনো একে `_`-এ বাঁধবেন না।
+- `JoinSet::join_next` শেষ হওয়ার ক্রমে ফল দেয়: progress লাইনের জন্য একদম ঠিক।
+- Error রাখুন **প্রতি কাজে**: প্রতিটা task থেকে `(job, Result)` ফেরত দিয়ে জানান, যাতে একটা ব্যর্থতা বাকিদের না থামায়।
+- একটাই ভাগ করা `reqwest::Client`, একটা timeout, `.error_for_status()`, সাময়িক error-এ backoff-সহ retry নিন, আর বড় body `chunk()` দিয়ে stream করুন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 13, advanced Rust. You can now build real programs; the last part opens the hood: advanced traits and types, macros, unsafe code, and performance.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 13, advanced Rust। এখন আপনি আসল program বানাতে পারেন; শেষ অংশ ঢাকনা খুলে ভেতরটা দেখায়: advanced trait আর type, macro, unsafe code, আর performance।
+
+</Bn>
