@@ -1,3 +1,5 @@
+import { setTx, bnDigits, type Text } from './i18n';
+
 // Shared step player for animated figures.
 //
 // A figure renders <FigControls /> inside its root element and calls
@@ -36,13 +38,8 @@ export function stepper({ root, count, render, interval = 1900, autoplay = true 
   const playBtn = root.querySelector<HTMLButtonElement>('[data-act="play"]');
   const progress = root.querySelector<HTMLElement>('[data-progress]');
   const playLabel = playBtn?.querySelector<HTMLElement>('[data-label]');
-  const labels = {
-    play: playBtn?.dataset.play ?? 'Play',
-    pause: playBtn?.dataset.pause ?? 'Pause',
-    again: playBtn?.dataset.again ?? 'Replay',
-  };
-  const digits = root.closest('[lang="bn"]') || document.documentElement.lang === 'bn' ? '০১২৩৪৫৬৭৮৯' : null;
-  const num = (n: number) => (digits ? String(n).replace(/\d/g, (d) => digits[+d]) : String(n));
+  const fallback: Record<'play' | 'pause' | 'again', Text> = { play: 'Play', pause: 'Pause', again: 'Replay' };
+  const labels: Record<'play' | 'pause' | 'again', Text> = playBtn?.dataset.labels ? JSON.parse(playBtn.dataset.labels) : fallback;
 
   let i = 0;
   let timer: number | undefined;
@@ -50,13 +47,13 @@ export function stepper({ root, count, render, interval = 1900, autoplay = true 
   const show = (next: number) => {
     i = Math.max(0, Math.min(count - 1, next));
     render(i);
-    if (progress) progress.textContent = `${num(i + 1)} / ${num(count)}`;
+    if (progress) setTx(progress, { en: `${i + 1} / ${count}`, bn: bnDigits(`${i + 1} / ${count}`) }, true);
     root.dataset.step = String(i);
   };
   const setPlaying = (on: boolean) => {
     root.toggleAttribute('data-playing', on);
     playBtn?.setAttribute('aria-pressed', String(on));
-    if (playLabel) playLabel.textContent = on ? labels.pause : i >= count - 1 ? labels.again : labels.play;
+    if (playLabel) setTx(playLabel, on ? labels.pause : i >= count - 1 ? labels.again : labels.play, true);
   };
   const stop = () => {
     window.clearTimeout(timer);

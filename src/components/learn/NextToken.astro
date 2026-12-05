@@ -1,53 +1,55 @@
 ---
 // How an LLM writes: score every possible next token, pick one, repeat.
-// Reusable for any LLM guide; pass your own rounds.
+// Reusable for any LLM guide; pass your own rounds. Text can be a string or { en, bn }.
 //
 //   <NextToken rounds={[
-//     { context: 'আকাশের রং', options: [{ t: 'নীল', p: 62 }, { t: 'ধূসর', p: 18 }] },
+//     { context: { en: 'The sky is', bn: 'আকাশের রং' }, options: [{ t: { en: 'blue', bn: 'নীল' }, p: 62 }] },
 //   ]} />
 import FigControls from './FigControls.astro';
+import Tx from './Tx.astro';
+import { bnDigits, type Text } from './i18n';
 
-type Round = { context: string; options: { t: string; p: number }[] };
-interface Props { rounds: Round[]; lang?: 'bn' | 'en'; finalNote?: string }
-const { rounds, lang = 'bn', finalNote } = Astro.props;
-const bn = '০১২৩৪৫৬৭৮৯';
-const num = (n: number) => (lang === 'bn' ? String(n).replace(/\d/g, (d) => bn[+d]) : String(n));
-const t = lang === 'bn'
-  ? { look: 'মডেল পরের token-এর সম্ভাবনা হিসাব করছে…', pick: 'সবচেয়ে সম্ভাব্যটা বেছে নিয়ে লেখায় জুড়ে দিল:', input: 'Input' }
-  : { look: 'The model scores every possible next token…', pick: 'It picks the most likely one and appends it:', input: 'Input' };
-const final = rounds.at(-1)!;
-const finalText = `${final.context} ${final.options[0].t}`;
+type Round = { context: Text; options: { t: Text; p: number }[] };
+interface Props { rounds: Round[]; finalNote?: Text }
+const { rounds, finalNote } = Astro.props;
+const t = {
+  look: { en: 'The model works out a probability for every possible next token…', bn: 'Model এখন সম্ভাব্য প্রতিটা next token-এর probability হিসাব করছে…' },
+  pick: { en: 'It picks the most likely one and adds it to the text:', bn: 'সবচেয়ে বেশি probability-র token-টা বেছে নিয়ে লেখার সাথে জুড়ে দিল:' },
+};
 ---
-<div class="nt" data-nt data-texts={JSON.stringify({ ctx: rounds.map((r) => r.context), pick: rounds.map((r) => r.options[0].t), finalText })} data-rounds={rounds.length} data-look={t.look} data-pick={t.pick} data-final={finalNote ?? ''}>
-  <p class="nt-label">{t.input}</p>
-  <p class="nt-text" aria-live="polite"><span data-ctx>{rounds[0].context}</span> <span class="nt-new" data-new></span><span class="nt-cursor" aria-hidden="true"></span></p>
+<div class="nt" data-nt data-texts={JSON.stringify({ ctx: rounds.map((r) => r.context), picks: rounds.map((r) => r.options[0].t), final: finalNote ?? null, look: t.look, pick: t.pick })}>
+  <p class="nt-label">Input</p>
+  <p class="nt-text" aria-live="polite"><span data-ctx><Tx t={rounds[0].context} short /></span> <span class="nt-new" data-new></span><span class="nt-cursor" aria-hidden="true"></span></p>
   {rounds.map((r, ri) => (
-    <ul class="nt-bars" data-round={ri} hidden={ri > 0} aria-label={r.context}>
+    <ul class="nt-bars" data-round={ri} hidden={ri > 0}>
       {r.options.map((o, oi) => (
         <li class:list={{ 'is-top': oi === 0 }} style={`--p:${o.p}`}>
-          <span class="nt-tok">{o.t}</span>
+          <span class="nt-tok"><Tx t={o.t} short /></span>
           <span class="nt-track"><span class="nt-fill"></span></span>
-          <span class="nt-pct">{num(o.p)}%</span>
+          <span class="nt-pct"><Tx t={{ en: `${o.p}%`, bn: `${bnDigits(o.p)}%` }} short /></span>
         </li>
       ))}
     </ul>
   ))}
-  <p class="fig-note" data-note>{t.look}</p>
-  <FigControls lang={lang} />
+  <p class="fig-note" data-note><Tx t={t.look} /></p>
+  <FigControls />
 </div>
 
 <script>
   import { stepper } from './player';
+  import { setTx, join, type Text } from './i18n';
 
   document.querySelectorAll<HTMLElement>('[data-nt]').forEach((root) => {
-    const data = JSON.parse(root.dataset.texts!) as { ctx: string[]; pick: string[] };
+    const d = JSON.parse(root.dataset.texts!) as { ctx: Text[]; picks: Text[]; final: Text | null; look: Text; pick: Text };
+    const picks = d.picks;
     const bars = [...root.querySelectorAll<HTMLElement>('.nt-bars')];
     const ctx = root.querySelector<HTMLElement>('[data-ctx]')!;
     const neu = root.querySelector<HTMLElement>('[data-new]')!;
     const note = root.querySelector<HTMLElement>('[data-note]')!;
+    const texts = d;
     const rounds = bars.length;
     // Steps: for each round "scores" then "pick"; plus one closing step.
-    const count = rounds * 2 + (root.dataset.final ? 1 : 0);
+    const count = rounds * 2 + (d.final ? 1 : 0);
     stepper({
       root,
       count,
@@ -62,11 +64,11 @@ const finalText = `${final.context} ${final.options[0].t}`;
         });
         // Wait two frames so the bars animate from zero after being shown.
         requestAnimationFrame(() => requestAnimationFrame(() => bars[r].classList.add('is-grown')));
-        ctx.textContent = data.ctx[r];
-        neu.textContent = picked ? data.pick[r] : '';
+        setTx(ctx, d.ctx[r], true);
+        if (picked) setTx(neu, picks[r], true); else neu.replaceChildren();
         neu.classList.toggle('is-on', picked);
-        if (i >= rounds * 2) note.textContent = root.dataset.final!;
-        else note.textContent = picked ? `${root.dataset.pick} “${data.pick[r]}”` : root.dataset.look!;
+        if (i >= rounds * 2 && d.final) setTx(note, d.final);
+        else setTx(note, picked ? join(texts.pick, ' “', picks[r], '”') : texts.look);
       },
     });
   });
@@ -77,20 +79,20 @@ const finalText = `${final.context} ${final.options[0].t}`;
   .nt-label { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-faint); }
   .nt-text { margin-top: -0.5rem; font-size: 1.35rem; color: var(--color-ink); }
   .nt-new { color: var(--color-signal); font-weight: 600; }
-  .nt-new.is-on { animation: nt-type 0.5s var(--ease-out-soft); }
+  .nt-new:global(.is-on) { animation: nt-type 0.5s var(--ease-out-soft); }
   .nt-cursor { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: -0.15em; background: var(--color-signal); animation: nt-blink 1s steps(1) infinite; }
   @keyframes nt-blink { 50% { opacity: 0; } }
   @keyframes nt-type { from { opacity: 0; filter: blur(4px); } to { opacity: 1; filter: none; } }
 
   .nt-bars { display: grid; gap: 0.45rem; }
-  .nt-bars li { display: grid; grid-template-columns: 4.5rem 1fr 3rem; align-items: center; gap: 0.7rem; font-size: 0.95rem; }
+  .nt-bars li { display: grid; grid-template-columns: 5.5rem 1fr 3rem; align-items: center; gap: 0.7rem; font-size: 0.95rem; }
   .nt-tok { color: var(--color-ink); text-align: right; }
   .nt-track { height: 0.7rem; border-radius: 999px; background: rgb(255 255 255 / 0.05); overflow: hidden; }
   .nt-fill { display: block; height: 100%; width: calc(var(--p) * 1%); border-radius: inherit; background: var(--color-rule-strong); transition: width 0.9s var(--ease-out-soft), background-color 0.4s; }
   .nt-pct { font-size: 0.85rem; color: var(--color-faint); font-variant-numeric: tabular-nums; }
-  [data-step] .nt-bars:not(.is-grown) .nt-fill { width: 0; }
-  .nt-bars.is-picked li.is-top .nt-fill { background: var(--color-signal); }
-  .nt-bars.is-picked li.is-top .nt-tok,
-  .nt-bars.is-picked li.is-top .nt-pct { color: var(--color-signal); font-weight: 600; }
-  .nt-bars.is-picked li:not(.is-top) { opacity: 0.5; transition: opacity 0.4s; }
+  [data-step] .nt-bars:not(:global(.is-grown)) .nt-fill { width: 0; }
+  .nt-bars:global(.is-picked) li.is-top .nt-fill { background: var(--color-signal); }
+  .nt-bars:global(.is-picked) li.is-top .nt-tok,
+  .nt-bars:global(.is-picked) li.is-top .nt-pct { color: var(--color-signal); font-weight: 600; }
+  .nt-bars:global(.is-picked) li:not(.is-top) { opacity: 0.5; transition: opacity 0.4s; }
 </style>

@@ -122,6 +122,40 @@ Topic-specific figures for the RAG guide live in `src/components/learn/rag/` (ch
 
 **An interactive app** (like `public/go/`): put its folder in `public/`, then add an entry to `appGuides` in `src/data/learn.ts`.
 
+### Writing a guide in English and Bangla
+
+A guide can offer a language switch (English / বাংলা / Both) at the top. Readers' choice is remembered; first-time visitors see `defaultLang`.
+
+1. In the frontmatter add:
+   ```yaml
+   bilingual: true
+   defaultLang: en          # en, bn or both
+   subtitleBn: 'বাংলা subtitle'
+   ```
+2. Import the helpers at the top of the `.mdx` file:
+   ```mdx
+   import En from '../../components/learn/En.astro';
+   import Bn from '../../components/learn/Bn.astro';
+   import T from '../../components/learn/T.astro';
+   ```
+3. Write each passage twice. Leave a blank line after each opening tag so Markdown still works inside:
+   ```mdx
+   <En>
+
+   An **embedding** turns text into a list of numbers.
+
+   </En>
+   <Bn>
+
+   **Embedding** মানে লেখাকে সংখ্যার একটা list-এ বদলে ফেলা।
+
+   </Bn>
+   ```
+   Headings, code blocks and figures go outside these blocks so they appear once. For a short inline phrase (such as a quiz question in `<summary>`) use `<T en="…" bn="…" />`.
+4. Every figure prop that shows text accepts either a plain string or `{ en: '…', bn: '…' }`, for example `caption={{ en: 'The pipeline', bn: 'Pipeline-টা' }}`.
+
+Style tip: keep technical terms (embedding, vector, chunk, prompt…) in English inside the Bangla text and explain them in plain words, rather than translating them.
+
 ### Adding Google Scholar or ORCID
 
 Add them to `academicProfiles` in `src/data/site.ts`. They appear in the Contact section and in the structured data search engines read.

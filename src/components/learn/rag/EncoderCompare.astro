@@ -1,42 +1,53 @@
 ---
 // Bi-encoder (retrieval) vs cross-encoder (reranking), animated when it
 // scrolls into view: data pulses along each path in order.
+import Tx from '../Tx.astro';
+const L = {
+  sep: { en: 'reads the two separately', bn: 'দুটো আলাদা আলাদা পড়ে' },
+  tog: { en: 'reads the two together', bn: 'দুটো একসাথে পড়ে' },
+  q: { en: 'Question', bn: 'প্রশ্ন' },
+  d: { en: 'Document', bn: 'Document' },
+  pre: { en: 'Document vectors can be computed ahead of time and stored in the index', bn: 'Document-এর vector আগেই বানিয়ে index-এ রাখা যায়' },
+  cross: { en: 'Cross-encoder: compares every word of one with every word of the other', bn: 'Cross-encoder: একটার প্রতিটা শব্দ অন্যটার সাথে মিলিয়ে দেখে' },
+  speed: { en: 'Speed', bn: 'Speed' },
+  acc: { en: 'Accuracy', bn: 'Accuracy' },
+  takeB: { en: 'So we use two stages:', bn: 'তাই দুই ধাপে কাজ হয়:' },
+  take: { en: 'the fast bi-encoder shortlists 20–50 documents out of millions, then the slower but more accurate cross-encoder re-orders just those few.', bn: 'fast bi-encoder লাখো document থেকে ২০–৫০টা shortlist করে, তারপর ধীর কিন্তু বেশি accurate cross-encoder শুধু ওই কয়টাকে আবার সাজায়।' },
+};
 ---
 <div class="ec" data-ec>
   <div class="ec-side">
-    <p class="ec-head"><span class="ec-badge">Retrieval</span> Bi-encoder <small>দুটো আলাদা পড়ে</small></p>
+    <p class="ec-head"><span class="ec-badge">Retrieval</span> Bi-encoder <small><Tx t={L.sep} short /></small></p>
     <div class="ec-row" style="--d:0">
-      <span class="ec-box">প্রশ্ন</span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.21 .80 …]</span>
+      <span class="ec-box"><Tx t={L.q} short /></span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.21 .80 …]</span>
     </div>
     <div class="ec-row" style="--d:1">
-      <span class="ec-box">ডকুমেন্ট</span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.30 .72 …]</span>
+      <span class="ec-box"><Tx t={L.d} short /></span><span class="ec-arrow"></span><span class="ec-model">Encoder</span><span class="ec-arrow"></span><span class="ec-vec">[.30 .72 …]</span>
     </div>
-    <p class="ec-pre" style="--d:1">ডকুমেন্টের vector আগেই বানিয়ে index-এ রাখা যায়</p>
-    <div class="ec-join" style="--d:2"><span class="ec-op">cosine</span><span class="ec-arrow"></span><span class="ec-score">০.৮১</span></div>
+    <p class="ec-pre" style="--d:1"><Tx t={L.pre} short /></p>
+    <div class="ec-join" style="--d:2"><span class="ec-op">cosine</span><span class="ec-arrow"></span><span class="ec-score">0.81</span></div>
     <dl class="ec-meter">
-      <div><dt>গতি</dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
-      <div><dt>নির্ভুলতা</dt><dd><i class="on"></i><i class="on"></i><i></i></dd></div>
+      <div><dt><Tx t={L.speed} short /></dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
+      <div><dt><Tx t={L.acc} short /></dt><dd><i class="on"></i><i class="on"></i><i></i></dd></div>
     </dl>
   </div>
 
   <div class="ec-side ec-cross">
-    <p class="ec-head"><span class="ec-badge">Reranking</span> Cross-encoder <small>দুটো একসাথে পড়ে</small></p>
+    <p class="ec-head"><span class="ec-badge">Reranking</span> Cross-encoder <small><Tx t={L.tog} short /></small></p>
     <div class="ec-row ec-pair" style="--d:0">
-      <span class="ec-box ec-both"><span>প্রশ্ন</span><b>+</b><span>ডকুমেন্ট</span></span>
+      <span class="ec-box ec-both"><span><Tx t={L.q} short /></span><b>+</b><span><Tx t={L.d} short /></span></span>
     </div>
     <div class="ec-down" style="--d:1"><span class="ec-arrow ec-arrow-v"></span></div>
-    <div class="ec-row" style="--d:1"><span class="ec-model ec-model-wide">Cross-encoder: প্রতিটা শব্দ অন্যটার সাথে মিলিয়ে দেখে</span></div>
+    <div class="ec-row" style="--d:1"><span class="ec-model ec-model-wide"><Tx t={L.cross} short /></span></div>
     <div class="ec-down" style="--d:2"><span class="ec-arrow ec-arrow-v"></span></div>
-    <div class="ec-join" style="--d:2"><span class="ec-op">relevance</span><span class="ec-arrow"></span><span class="ec-score">০.৯৭</span></div>
+    <div class="ec-join" style="--d:2"><span class="ec-op">relevance</span><span class="ec-arrow"></span><span class="ec-score">0.97</span></div>
     <dl class="ec-meter">
-      <div><dt>গতি</dt><dd><i class="on"></i><i></i><i></i></dd></div>
-      <div><dt>নির্ভুলতা</dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
+      <div><dt><Tx t={L.speed} short /></dt><dd><i class="on"></i><i></i><i></i></dd></div>
+      <div><dt><Tx t={L.acc} short /></dt><dd><i class="on"></i><i class="on"></i><i class="on"></i></dd></div>
     </dl>
   </div>
 
-  <p class="ec-take">
-    <strong>তাই দুই ধাপ:</strong> দ্রুত bi-encoder দিয়ে লাখো ডকুমেন্ট থেকে ২০–৫০টা shortlist, তারপর ধীর-কিন্তু-নির্ভুল cross-encoder দিয়ে শুধু ওই কয়টাকে আবার সাজানো।
-  </p>
+  <p class="ec-take"><strong><Tx t={L.takeB} short /></strong> <Tx t={L.take} /></p>
 </div>
 
 <script>

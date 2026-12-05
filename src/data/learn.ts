@@ -13,9 +13,14 @@ import type { MarkdownInstance } from 'astro';
 export type GuideFrontmatter = {
   title: string;
   subtitle?: string;
+  subtitleBn?: string; // Bangla subtitle for bilingual guides
   summary: string; // one or two sentences for the card
   description?: string; // meta description for search engines
   lang?: 'en' | 'bn';
+  /** Written in both English and Bangla with a language switch. */
+  bilingual?: boolean;
+  /** Language a first-time reader sees (bilingual guides). Default 'en'. */
+  defaultLang?: 'en' | 'bn' | 'both';
   order?: number; // lower comes first
   tags?: string[];
   updated?: string; // YYYY-MM-DD

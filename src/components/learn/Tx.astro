@@ -1,0 +1,13 @@
+---
+// Renders a Text ({ en, bn } or a plain string) as two spans; the page's
+// language switch shows the right one. `short` = English only in "Both" mode
+// (use for buttons and tiny labels). `svg` renders <tspan>s for SVG <text>.
+import type { Text } from './i18n';
+interface Props { t: Text; short?: boolean; svg?: boolean }
+const { t, short = false, svg = false } = Astro.props;
+---
+{typeof t === 'string'
+  ? t
+  : svg
+    ? <><tspan class="l-en" lang="en">{t.en}</tspan><tspan class="l-bn" lang="bn">{t.bn}</tspan></>
+    : <span class:list={['tx', { 'tx-short': short }]}><span class="l-en" lang="en">{t.en}</span><span class="l-bn" lang="bn">{t.bn}</span></span>}

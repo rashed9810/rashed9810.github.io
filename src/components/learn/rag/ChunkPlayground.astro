@@ -1,42 +1,56 @@
 ---
 // Chunking playground: drag chunk size and overlap, switch between
 // fixed-size and recursive (sentence-aware) splitting, and watch where the
-// text gets cut. Red marks show a word cut in half.
-interface Props { text?: string }
+// text gets cut. Red marks show a word cut in half. The sample text follows
+// the page language (English text in English and "Both", Bangla in Bangla).
+import Tx from '../Tx.astro';
+import type { Text } from '../i18n';
+interface Props { text?: { en: string; bn: string } }
 const {
-  text = 'কর্মীরা বছরে ১৪ দিন sick leave পাবেন। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট জমা দিতে হবে। Casual leave বছরে ১০ দিন, তবে একবারে ৩ দিনের বেশি নেওয়া যাবে না। বছরের শেষে অব্যবহৃত casual leave বাতিল হয়ে যায়। মাতৃত্বকালীন ছুটি ১৬ সপ্তাহ, পূর্ণ বেতনসহ।',
+  text = {
+    en: 'Employees get 14 days of sick leave per year. If you are sick for more than 3 days in a row, you must submit a doctor\'s certificate. Casual leave is 10 days per year, but you cannot take more than 3 days at once. Unused casual leave expires at the end of the year. Maternity leave is 16 weeks with full pay.',
+    bn: 'কর্মীরা বছরে ১৪ দিন sick leave পাবেন। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের certificate জমা দিতে হবে। Casual leave বছরে ১০ দিন, তবে একবারে ৩ দিনের বেশি নেওয়া যাবে না। বছর শেষে না-নেওয়া casual leave বাতিল হয়ে যায়। Maternity leave ১৬ সপ্তাহ, পুরো বেতনসহ।',
+  },
 } = Astro.props;
+const L: Record<string, Text> = {
+  recursive: { en: 'Recursive (respects sentences)', bn: 'Recursive (বাক্য মেনে কাটে)' },
+  size: { en: 'Chunk size', bn: 'Chunk size' },
+  overlap: { en: 'Overlap', bn: 'Overlap' },
+  chars: { en: 'characters', bn: 'character' },
+  sep: { en: 'separate chunks', bn: 'আলাদা chunk' },
+  ov: { en: 'overlap (in both chunks)', bn: 'overlap (দুই chunk-এই আছে)' },
+  bad: { en: 'word cut in half', bn: 'শব্দের মাঝখানে কাটা' },
+};
 ---
-<div class="cp" data-cp data-text={text}>
+<div class="cp" data-cp data-text={JSON.stringify(text)}>
   <div class="cp-controls">
     <div class="cp-modes" role="radiogroup" aria-label="Splitting method">
       <button type="button" class="fig-btn" role="radio" aria-checked="true" data-mode="fixed">Fixed-size</button>
-      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="recursive">Recursive (বাক্য মেনে)</button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="recursive"><Tx t={L.recursive} short /></button>
     </div>
     <label class="fig-range">
-      <span>Chunk size: <output data-out="size">৯০</output> অক্ষর</span>
+      <span><Tx t={L.size} short />: <output data-out="size">90</output> <Tx t={L.chars} short /></span>
       <input type="range" min="40" max="170" step="5" value="90" data-in="size" />
     </label>
     <label class="fig-range">
-      <span>Overlap: <output data-out="overlap">২০</output> অক্ষর</span>
+      <span><Tx t={L.overlap} short />: <output data-out="overlap">20</output> <Tx t={L.chars} short /></span>
       <input type="range" min="0" max="45" step="5" value="20" data-in="overlap" />
     </label>
   </div>
 
-  <p class="cp-text" data-view aria-label="Text split into chunks">{text}</p>
+  <p class="cp-text" data-view aria-label="Text split into chunks">{text.en}</p>
   <p class="cp-stats" data-stats aria-live="polite"></p>
   <ol class="cp-list" data-list></ol>
   <p class="cp-legend">
-    <span><i class="sw sw-0"></i><i class="sw sw-1"></i><i class="sw sw-2"></i> আলাদা chunk</span>
-    <span><i class="sw sw-ov"></i> overlap (দুই chunk-এই আছে)</span>
-    <span><i class="sw sw-bad"></i> শব্দের মাঝখানে কাটা</span>
+    <span><i class="sw sw-0"></i><i class="sw sw-1"></i><i class="sw sw-2"></i> <Tx t={L.sep} short /></span>
+    <span><i class="sw sw-ov"></i> <Tx t={L.ov} short /></span>
+    <span><i class="sw sw-bad"></i> <Tx t={L.bad} short /></span>
   </p>
 </div>
 
 <script>
+  import { setTx, num, dataLang, onLangChange, bnDigits } from '../i18n';
   type Chunk = { start: number; end: number };
-
-  const toBn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
 
   // Split into user-perceived characters so Bangla vowel signs stay attached.
   const graphemes = (s: string): string[] => {
@@ -91,7 +105,8 @@ const {
   }
 
   document.querySelectorAll<HTMLElement>('[data-cp]').forEach((root) => {
-    const chars = graphemes(root.dataset.text!);
+    const texts = JSON.parse(root.dataset.text!) as { en: string; bn: string };
+    let chars = graphemes(texts[dataLang()]);
     const view = root.querySelector<HTMLElement>('[data-view]')!;
     const list = root.querySelector<HTMLElement>('[data-list]')!;
     const stats = root.querySelector<HTMLElement>('[data-stats]')!;
@@ -105,8 +120,9 @@ const {
     const draw = () => {
       const size = Number(sizeIn.value);
       const overlap = Math.min(Number(ovIn.value), size - 10);
-      root.querySelector('[data-out="size"]')!.textContent = toBn(size);
-      root.querySelector('[data-out="overlap"]')!.textContent = toBn(overlap);
+      setTx(root.querySelector('[data-out="size"]')!, num(size), true);
+      setTx(root.querySelector('[data-out="overlap"]')!, num(overlap), true);
+      view.lang = list.lang = dataLang();
       const chunks = mode === 'fixed' ? fixedChunks(chars.length, size, overlap) : recursiveChunks(chars, size, overlap);
 
       // Which chunks cover each character?
@@ -155,8 +171,14 @@ const {
           const brokenEnd = c.end < chars.length && isLetter(chars[c.end - 1]) && isLetter(chars[c.end]);
           const brokenStart = c.start > 0 && isLetter(chars[c.start - 1]) && isLetter(chars[c.start]);
           const broken = brokenEnd || brokenStart;
-          const where = brokenStart && brokenEnd ? 'শুরু আর শেষ কাটা' : brokenStart ? 'শুরুটা কাটা' : 'শেষটা কাটা';
-          head.textContent = `chunk ${toBn(k + 1)} · ${toBn(c.end - c.start)} অক্ষর${broken ? ` · ${where} ✂` : ''}`;
+          const where = brokenStart && brokenEnd
+            ? { en: 'start and end cut', bn: 'শুরু আর শেষ কাটা' }
+            : brokenStart ? { en: 'start cut', bn: 'শুরুটা কাটা' } : { en: 'end cut', bn: 'শেষটা কাটা' };
+          const len = c.end - c.start;
+          setTx(head, {
+            en: `chunk ${k + 1} · ${len} characters${broken ? ` · ${where.en} ✂` : ''}`,
+            bn: `chunk ${bnDigits(k + 1)} · ${bnDigits(len)} character${broken ? ` · ${where.bn} ✂` : ''}`,
+          }, true);
           if (broken) head.classList.add('is-bad');
           const body = document.createElement('span');
           body.textContent = chars.slice(c.start, c.end).join('');
@@ -164,7 +186,10 @@ const {
           return li;
         }),
       );
-      stats.textContent = `মোট ${toBn(chunks.length)}টা chunk · শব্দের মাঝখানে কাটা: ${toBn(badCuts)} জায়গায়`;
+      setTx(stats, {
+        en: `${chunks.length} chunks · words cut in half: ${badCuts}`,
+        bn: `মোট ${bnDigits(chunks.length)}টা chunk · শব্দের মাঝখানে কাটা: ${bnDigits(badCuts)} জায়গায়`,
+      }, true);
       stats.classList.toggle('is-bad', badCuts > 0);
     };
 
@@ -178,6 +203,7 @@ const {
     modes[0].classList.add('is-on');
     sizeIn.addEventListener('input', draw);
     ovIn.addEventListener('input', draw);
+    onLangChange(() => { chars = graphemes(texts[dataLang()]); draw(); });
     draw();
   });
 </script>

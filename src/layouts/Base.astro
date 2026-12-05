@@ -5,8 +5,19 @@ import { experience } from '../data/experience';
 import serifFont from '@fontsource-variable/newsreader/files/newsreader-latin-opsz-normal.woff2?url';
 import sansFont from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url';
 
-interface Props { title?: string; description?: string; noindex?: boolean; lang?: string; preloadAvatar?: boolean }
-const { title = site.title, description = site.description, noindex = false, lang = 'en', preloadAvatar = true } = Astro.props;
+interface Props {
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+  lang?: string;
+  preloadAvatar?: boolean;
+  /** Bilingual guide: set <html data-lang> from the reader's saved choice before paint. */
+  langDefault?: 'en' | 'bn' | 'both';
+}
+const { title = site.title, description = site.description, noindex = false, lang = 'en', preloadAvatar = true, langDefault } = Astro.props;
+const langScript = langDefault
+  ? `try{var l=localStorage.getItem('guide-lang');}catch(e){}document.documentElement.dataset.lang=(l==='en'||l==='bn'||l==='both')?l:${JSON.stringify(langDefault)};`
+  : '';
 
 const canonical = new URL(Astro.url.pathname, site.url).href;
 const ogImage = new URL('/og.png', site.url).href;
@@ -73,6 +84,7 @@ const jsonLd = {
     {preloadAvatar && <link rel="preload" href={site.avatar.src} imagesrcset={`${site.avatar.src} 1x, ${site.avatar.src2x} 2x`} as="image" type="image/webp" />}
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline>document.documentElement.classList.add('js');</script>
+    {langScript && <script is:inline set:html={langScript} />}
   </head>
   <body class="min-h-dvh">
     <a

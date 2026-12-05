@@ -1,25 +1,28 @@
 ---
 // Numbered figure frame with a caption. Numbers count up automatically
 // within a guide (CSS counter), so you never renumber by hand.
+// caption and hint take a string or { en, bn } for bilingual guides.
 //
-//   <Figure caption="RAG pipeline-এর দুই phase" hint="চালাও চাপুন">
+//   <Figure caption={{ en: 'The RAG pipeline', bn: 'RAG pipeline' }} hint="Press Play">
 //     ...any figure component...
 //   </Figure>
+import Tx from './Tx.astro';
+import type { Text } from './i18n';
 interface Props {
-  caption: string;
-  /** Short how-to-use line shown under the caption, e.g. "slider টানুন". */
-  hint?: string;
-  /** Word before the number: "চিত্র" for Bangla guides, "Figure" for English. */
-  label?: string;
+  caption: Text;
+  /** Short how-to-use line shown under the caption. */
+  hint?: Text;
+  /** Word before the number. */
+  label?: Text;
   wide?: boolean;
 }
-const { caption, hint, label = 'চিত্র', wide = false } = Astro.props;
+const { caption, hint, label = { en: 'Figure', bn: 'চিত্র' }, wide = false } = Astro.props;
 ---
 <figure class:list={['fig', { 'fig-wide': wide }]}>
   <div class="fig-body"><slot /></div>
   <figcaption>
-    <span class="fig-num">{label}&nbsp;<span class="fig-count"></span></span>
-    <span class="text-ink">{caption}</span>
-    {hint && <span class="fig-hint">{hint}</span>}
+    <span class="fig-num"><Tx t={label} short />&nbsp;<span class="fig-count"></span></span>
+    <span class="fig-cap text-ink"><Tx t={caption} /></span>
+    {hint && <span class="fig-hint"><Tx t={hint} /></span>}
   </figcaption>
 </figure>

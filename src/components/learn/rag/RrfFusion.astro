@@ -1,24 +1,32 @@
 ---
 // Hybrid search with Reciprocal Rank Fusion. Switch between BM25 only,
 // vector only and hybrid, and change k to see how the final order forms.
+import Tx from '../Tx.astro';
 const docs = [
-  { id: 'D1', text: 'ERR-4012: VPN token-এর মেয়াদ শেষ — সমাধান', bm25: 1, vec: 3, answer: true },
-  { id: 'D2', text: 'Connection ব্যর্থ হলে করণীয়', bm25: null, vec: 1 },
-  { id: 'D3', text: 'সব VPN error code-এর তালিকা', bm25: 2, vec: 4 },
-  { id: 'D4', text: 'Network setup-এর প্রাথমিক ধাপ', bm25: null, vec: 2 },
-  { id: 'D5', text: 'Login সংক্রান্ত FAQ', bm25: 3, vec: null },
+  { id: 'D1', text: { en: 'ERR-4012: the VPN token has expired — how to fix it', bn: 'ERR-4012: VPN token-এর মেয়াদ শেষ — সমাধান' }, bm25: 1, vec: 3, answer: true },
+  { id: 'D2', text: { en: 'What to do when a connection fails', bn: 'Connection fail হলে কী করবেন' }, bm25: null, vec: 1 },
+  { id: 'D3', text: { en: 'List of all VPN error codes', bn: 'সব VPN error code-এর list' }, bm25: 2, vec: 4 },
+  { id: 'D4', text: { en: 'Network setup basics', bn: 'Network setup-এর basic ধাপ' }, bm25: null, vec: 2 },
+  { id: 'D5', text: { en: 'Login FAQ', bn: 'Login নিয়ে FAQ' }, bm25: 3, vec: null },
 ];
+const L = {
+  q: { en: 'Question:', bn: 'প্রশ্ন:' },
+  qText: { en: '“I’m getting ERR-4012. What should I do?”', bn: '“ERR-4012 আসছে, কী করব?”' },
+  ans: { en: '(the right answer is in D1)', bn: '(সঠিক উত্তর আছে D1-এ)' },
+  bm25: { en: 'BM25 only', bn: 'শুধু BM25' },
+  vec: { en: 'Vector only', bn: 'শুধু Vector' },
+};
 ---
 <div class="rr" data-rr data-docs={JSON.stringify(docs)}>
-  <p class="rr-q">প্রশ্ন: <strong>“ERR-4012 এলে কী করব?”</strong> <span>(সঠিক উত্তর আছে D1-এ)</span></p>
+  <p class="rr-q"><Tx t={L.q} short /> <strong><Tx t={L.qText} short /></strong> <span><Tx t={L.ans} short /></span></p>
   <div class="rr-controls">
     <div class="rr-modes" role="radiogroup" aria-label="Search method">
-      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="bm25">শুধু BM25</button>
-      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="vec">শুধু Vector</button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="bm25"><Tx t={L.bm25} short /></button>
+      <button type="button" class="fig-btn" role="radio" aria-checked="false" data-mode="vec"><Tx t={L.vec} short /></button>
       <button type="button" class="fig-btn" role="radio" aria-checked="true" data-mode="hybrid">Hybrid (RRF)</button>
     </div>
     <label class="fig-range rr-k">
-      <span>RRF k = <output data-kout>৬০</output></span>
+      <span>RRF k = <output data-kout>60</output></span>
       <input type="range" min="1" max="100" value="60" data-k />
     </label>
   </div>
@@ -27,8 +35,8 @@ const docs = [
 </div>
 
 <script>
-  type Doc = { id: string; text: string; bm25: number | null; vec: number | null; answer?: boolean };
-  const bn = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+  import { txNode, setTx, num, bnDigits, type Text } from '../i18n';
+  type Doc = { id: string; text: Text; bm25: number | null; vec: number | null; answer?: boolean };
 
   document.querySelectorAll<HTMLElement>('[data-rr]').forEach((root) => {
     const docs: Doc[] = JSON.parse(root.dataset.docs!);
@@ -45,14 +53,22 @@ const docs = [
       li.className = 'rr-row' + (d.answer ? ' is-answer' : '');
       li.innerHTML = `<span class="rr-pos"></span><span class="rr-doc"><b></b><span></span></span><span class="rr-ranks"></span><span class="rr-bar"><i></i></span><span class="rr-score"></span>`;
       li.querySelector('.rr-doc b')!.textContent = d.id;
-      li.querySelector('.rr-doc span')!.textContent = d.text;
+      setTx(li.querySelector('.rr-doc span')!, d.text, true);
       rows.set(d.id, li);
       list.append(li);
     });
 
+    const para = (strong: Text, rest: Text) => {
+      const b = document.createElement('strong');
+      b.append(txNode(strong));
+      const s = document.createElement('span');
+      s.append(txNode(rest));
+      formula.replaceChildren(b, s);
+    };
+
     const draw = () => {
       const k = Number(kIn.value);
-      root.querySelector('[data-kout]')!.textContent = bn(k);
+      setTx(root.querySelector('[data-kout]')!, num(k), true);
       root.querySelector<HTMLElement>('.rr-k')!.style.opacity = mode === 'hybrid' ? '1' : '0.4';
       const score = (d: Doc) => {
         if (mode === 'bm25') return d.bm25 ? 1 / d.bm25 : 0;
@@ -65,11 +81,14 @@ const docs = [
       const before = new Map([...rows].map(([id, el]) => [id, el.getBoundingClientRect().top]));
       ranked.forEach(({ d, s }, i) => {
         const li = rows.get(d.id)!;
-        li.querySelector('.rr-pos')!.textContent = s ? `#${bn(i + 1)}` : '—';
-        li.querySelector('.rr-ranks')!.textContent =
-          `BM25: ${d.bm25 ? '#' + bn(d.bm25) : 'নেই'} · Vector: ${d.vec ? '#' + bn(d.vec) : 'নেই'}`;
+        setTx(li.querySelector('.rr-pos')!, s ? { en: `#${i + 1}`, bn: `#${bnDigits(i + 1)}` } : '—', true);
+        const r = (x: number | null, none: string) => (x ? `#${x}` : none);
+        setTx(li.querySelector('.rr-ranks')!, {
+          en: `BM25: ${r(d.bm25, 'not found')} · Vector: ${r(d.vec, 'not found')}`,
+          bn: bnDigits(`BM25: ${r(d.bm25, 'পায়নি')} · Vector: ${r(d.vec, 'পায়নি')}`),
+        }, true);
         li.querySelector<HTMLElement>('.rr-bar i')!.style.width = `${(s / max) * 100}%`;
-        li.querySelector('.rr-score')!.textContent = s ? bn(s.toFixed(mode === 'hybrid' ? 4 : 2)) : '০';
+        setTx(li.querySelector('.rr-score')!, num(s ? s.toFixed(mode === 'hybrid' ? 4 : 2) : '0'), true);
         li.classList.toggle('is-out', !s);
         list.append(li);
       });
@@ -80,21 +99,25 @@ const docs = [
       });
 
       const top = ranked[0].d;
-      const d1Pos = ranked.findIndex((r) => r.d.answer) + 1;
+      const d1 = ranked.findIndex((x) => x.d.answer) + 1;
       if (mode === 'hybrid') {
-        formula.innerHTML = '';
-        const b = document.createElement('strong');
-        b.textContent = bn(`D1-এর স্কোর = 1/(${k}+1) + 1/(${k}+3) = ${score(docs[0]).toFixed(4)}`);
-        const s = document.createElement('span');
-        s.textContent = `দুই তালিকাতেই ভালো অবস্থানে থাকায় D1 এখন #${bn(d1Pos)}। RRF স্কোর দেখে না, শুধু rank দেখে — তাই BM25 আর vector-এর আলাদা স্কেল মেলাতে হয় না।`;
-        formula.append(b, s);
+        const f = `1/(${k}+1) + 1/(${k}+3) = ${score(docs[0]).toFixed(4)}`;
+        para(
+          { en: `D1’s score = ${f}`, bn: `D1-এর score = ${bnDigits(f)}` },
+          { en: `D1 ranks well in both lists, so it is now #${d1}. RRF ignores the raw scores and only uses rank, so BM25 and vector scores never need to be put on the same scale.`, bn: `দুই list-এই ভালো rank থাকায় D1 এখন #${bnDigits(d1)}। RRF আসল score দেখে না, শুধু rank দেখে — তাই BM25 আর vector-এর আলাদা scale মেলানোর ঝামেলা নেই।` },
+        );
+      } else if (mode === 'bm25') {
+        para(
+          { en: 'BM25 matches the exact word “ERR-4012”.', bn: 'BM25 হুবহু শব্দ “ERR-4012” ধরে ফেলে।' },
+          d1 === 1
+            ? { en: 'The right document, D1, comes first. But BM25 finds nothing for questions worded differently from the documents.', bn: 'সঠিক document D1 প্রথমে আছে। কিন্তু document-এর শব্দের সাথে না মিললে BM25 কিছুই পায় না।' }
+            : { en: `The right document, D1, is #${d1} here; first place goes to ${top.id}.`, bn: `সঠিক document D1 এখানে #${bnDigits(d1)}; প্রথমে আছে ${top.id}।` },
+        );
       } else {
-        formula.innerHTML = '';
-        const b = document.createElement('strong');
-        b.textContent = mode === 'bm25' ? 'BM25 হুবহু শব্দ “ERR-4012” ধরে ফেলে।' : 'Vector search অর্থ বোঝে, কিন্তু কোডটা হুবহু ধরতে পারে না।';
-        const s = document.createElement('span');
-        s.textContent = `সঠিক ডকুমেন্ট D1 এখানে #${bn(d1Pos)}; প্রথমে আছে ${top.id}।`;
-        formula.append(b, s);
+        para(
+          { en: 'Vector search understands meaning, but it can miss an exact code.', bn: 'Vector search অর্থ বোঝে, কিন্তু হুবহু code ধরতে পারে না।' },
+          { en: `The right document, D1, is only #${d1} here; first place goes to ${top.id}.`, bn: `সঠিক document D1 এখানে মাত্র #${bnDigits(d1)}; প্রথমে আছে ${top.id}।` },
+        );
       }
     };
 

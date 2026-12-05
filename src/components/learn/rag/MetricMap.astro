@@ -2,46 +2,64 @@
 // Which evaluation metric checks which link in the RAG chain. Each metric
 // lights up the parts it compares; a low score tells you where to look.
 import FigControls from '../FigControls.astro';
+import Tx from '../Tx.astro';
 
 const parts = [
-  { id: 'q', label: 'প্রশ্ন' },
+  { id: 'q', label: { en: 'Question', bn: 'প্রশ্ন' } },
   { id: 'r', label: 'Retriever' },
-  { id: 'c', label: 'Context (chunk)' },
+  { id: 'c', label: 'Context (chunks)' },
   { id: 'g', label: 'LLM' },
-  { id: 'a', label: 'উত্তর' },
+  { id: 'a', label: { en: 'Answer', bn: 'উত্তর' } },
 ];
 const metrics = [
-  { name: 'Recall@k', side: 'Retrieval', on: ['r', 'c', 'ref'], q: 'দরকারি chunk-গুলোর কত ভাগ top-k-তে এল?', low: 'কম হলে: k বাড়ান, hybrid search, chunking বা embedding model বদলান।' },
-  { name: 'MRR', side: 'Retrieval', on: ['r', 'c'], q: 'প্রথম সঠিক chunk কত উপরে এল? (১ম হলে ১, ৩য় হলে ০.৩৩)', low: 'কম হলে: reranker যোগ করুন।' },
-  { name: 'Context precision', side: 'Retrieval', on: ['q', 'c'], q: 'আনা chunk-গুলোর মধ্যে দরকারিগুলো কি উপরের দিকে?', low: 'কম হলে: reranking, metadata filter।' },
-  { name: 'Context recall', side: 'Retrieval', on: ['c', 'ref'], q: 'সঠিক উত্তরের (reference) সব তথ্য কি context-এ আছে?', low: 'কম হলে: retrieval আরও ভালো করতে হবে — উত্তর দেওয়ার মতো তথ্যই আসছে না।' },
-  { name: 'Faithfulness', side: 'Generation', on: ['c', 'g', 'a'], q: 'উত্তরের প্রতিটা দাবি কি context দিয়ে সমর্থিত? (hallucination মাপে)', low: 'কম হলে: prompt কড়া করুন ("শুধু context থেকে"), temperature 0, ভালো মডেল।' },
-  { name: 'Answer relevance', side: 'Generation', on: ['q', 'a'], q: 'উত্তরটা কি আসলে প্রশ্নের জবাব দিচ্ছে?', low: 'কম হলে: prompt-এ প্রশ্ন স্পষ্ট করুন, অপ্রাসঙ্গিক context কমান।' },
+  { name: 'Recall@k', side: 'Retrieval', on: ['r', 'c', 'ref'],
+    q: { en: 'What share of the chunks you needed made it into the top k?', bn: 'যে chunk-গুলো দরকার ছিল, তার কত ভাগ top-k-তে এসেছে?' },
+    low: { en: 'If low: raise k, add hybrid search, change chunking or the embedding model.', bn: 'কম হলে: k বাড়ান, hybrid search যোগ করুন, chunking বা embedding model বদলান।' } },
+  { name: 'MRR', side: 'Retrieval', on: ['r', 'c'],
+    q: { en: 'How high did the first correct chunk land? (1st place = 1, 3rd place = 0.33)', bn: 'প্রথম সঠিক chunk কত উপরে এসেছে? (১ নম্বরে হলে 1, ৩ নম্বরে হলে 0.33)' },
+    low: { en: 'If low: add a reranker.', bn: 'কম হলে: reranker যোগ করুন।' } },
+  { name: 'Context precision', side: 'Retrieval', on: ['q', 'c'],
+    q: { en: 'Among the retrieved chunks, are the useful ones near the top?', bn: 'আনা chunk-গুলোর মধ্যে কাজের chunk-গুলো কি উপরের দিকে আছে?' },
+    low: { en: 'If low: reranking, metadata filters.', bn: 'কম হলে: reranking, metadata filter।' } },
+  { name: 'Context recall', side: 'Retrieval', on: ['c', 'ref'],
+    q: { en: 'Does the context contain everything the reference answer needs?', bn: 'Reference answer-এর জন্য দরকারি সব তথ্য কি context-এ আছে?' },
+    low: { en: 'If low: improve retrieval — the information needed for the answer is not coming back.', bn: 'কম হলে: retrieval ভালো করতে হবে — উত্তরের জন্য দরকারি তথ্যই আসছে না।' } },
+  { name: 'Faithfulness', side: 'Generation', on: ['c', 'g', 'a'],
+    q: { en: 'Is every claim in the answer backed by the context? (This measures hallucination.)', bn: 'উত্তরের প্রতিটা claim কি context দিয়ে support করা? (এটা hallucination মাপে।)' },
+    low: { en: 'If low: tighten the prompt (“answer only from the context”), use temperature 0, try a stronger model.', bn: 'কম হলে: prompt কড়া করুন (“শুধু context থেকে উত্তর দাও”), temperature 0 দিন, ভালো model চেষ্টা করুন।' } },
+  { name: 'Answer relevance', side: 'Generation', on: ['q', 'a'],
+    q: { en: 'Does the answer actually respond to the question?', bn: 'উত্তরটা কি আসলেই প্রশ্নের জবাব দিচ্ছে?' },
+    low: { en: 'If low: make the question clear in the prompt and cut irrelevant context.', bn: 'কম হলে: prompt-এ প্রশ্নটা পরিষ্কার করুন, অপ্রাসঙ্গিক context কমান।' } },
 ];
+const L = {
+  ref: { en: 'Reference (the correct answer, from your test set)', bn: 'Reference (সঠিক উত্তর, test set থেকে)' },
+  part: { en: 'measures this part', bn: 'অংশ মাপে' },
+};
 ---
 <div class="mm" data-mm data-metrics={JSON.stringify(metrics)}>
   <ol class="mm-chain">
-    {parts.map((p) => <li data-part={p.id}>{p.label}</li>)}
+    {parts.map((p) => <li data-part={p.id}><Tx t={p.label} short /></li>)}
   </ol>
-  <p class="mm-ref" data-part="ref">Reference (সঠিক উত্তর, test set থেকে)</p>
+  <p class="mm-ref" data-part="ref"><Tx t={L.ref} short /></p>
 
   <div class="mm-chips">
     {['Retrieval', 'Generation'].map((side) => (
       <div>
-        <p class="mm-side">{side} অংশ মাপে</p>
+        <p class="mm-side">{side}</p>
         <div class="mm-row">
           {metrics.map((m, i) => m.side === side && <button type="button" class="fig-btn" data-m={i}>{m.name}</button>)}
         </div>
       </div>
     ))}
   </div>
-  <div class="fig-note" aria-live="polite"><strong data-name>{metrics[0].name}</strong><span data-q>{metrics[0].q}</span><span class="mm-low" data-low>{metrics[0].low}</span></div>
+  <div class="fig-note" aria-live="polite"><strong data-name>{metrics[0].name}</strong><span data-q><Tx t={metrics[0].q} /></span><span class="mm-low" data-low><Tx t={metrics[0].low} /></span></div>
   <FigControls />
 </div>
 
 <script>
   import { stepper } from '../player';
-  type M = { name: string; on: string[]; q: string; low: string };
+  import { setTx, type Text } from '../i18n';
+  type M = { name: string; on: string[]; q: Text; low: Text };
   document.querySelectorAll<HTMLElement>('[data-mm]').forEach((root) => {
     const ms: M[] = JSON.parse(root.dataset.metrics!);
     const btns = [...root.querySelectorAll<HTMLButtonElement>('[data-m]')];
@@ -54,8 +72,8 @@ const metrics = [
         root.querySelectorAll<HTMLElement>('[data-part]').forEach((el) => el.classList.toggle('is-on', m.on.includes(el.dataset.part!)));
         btns.forEach((b) => b.classList.toggle('is-on', Number(b.dataset.m) === i));
         root.querySelector('[data-name]')!.textContent = m.name;
-        root.querySelector('[data-q]')!.textContent = m.q;
-        root.querySelector('[data-low]')!.textContent = m.low;
+        setTx(root.querySelector('[data-q]')!, m.q);
+        setTx(root.querySelector('[data-low]')!, m.low);
       },
     });
     btns.forEach((b) => b.addEventListener('click', () => { p.stop(); p.show(Number(b.dataset.m)); }));

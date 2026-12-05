@@ -1,18 +1,24 @@
 ---
 // Drag the arrow tips (or focus one and use the arrow keys) and watch
 // cosine similarity, dot product and Euclidean distance change live.
+import Tx from '../Tx.astro';
 const presets = [
-  { label: 'পর্বের উদাহরণ', q: [1, 2], a: [2, 4], b: [4, -1] },
-  { label: 'মাপগুলো একমত না', q: [1, 1], a: [4, 4], b: [1.5, 0.5] },
-  { label: 'বিপরীত দিক', q: [2, 1], a: [-1, -0.5], b: [1, 2] },
+  { label: { en: 'Worked example', bn: 'উপরের উদাহরণ' }, q: [1, 2], a: [2, 4], b: [4, -1] },
+  { label: { en: 'Metrics disagree', bn: 'Metric-গুলো একমত না' }, q: [1, 1], a: [4, 4], b: [1.5, 0.5] },
+  { label: { en: 'Opposite direction', bn: 'উল্টো দিক' }, q: [2, 1], a: [-1, -0.5], b: [1, 2] },
 ];
+const L = {
+  metric: { en: 'Metric', bn: 'Metric' },
+  more: { en: 'higher = closer', bn: 'বেশি = কাছে' },
+  less: { en: 'lower = closer', bn: 'কম = কাছে' },
+};
 ---
 <div class="vp" data-vp data-presets={JSON.stringify(presets)}>
   <div class="vp-presets">
-    {presets.map((p, i) => <button type="button" class="fig-btn" data-preset={i}>{p.label}</button>)}
+    {presets.map((p, i) => <button type="button" class="fig-btn" data-preset={i}><Tx t={p.label} short /></button>)}
   </div>
   <div class="vp-grid">
-    <svg class="vp-svg" viewBox="0 0 340 360" role="img" aria-label="তিনটা vector: প্রশ্ন q, ডকুমেন্ট A আর B">
+    <svg class="vp-svg" viewBox="0 0 340 360" role="img" aria-label="Three vectors: the question q and documents A and B">
       <defs>
         <marker id="vp-head-q" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#e7edf6" /></marker>
         <marker id="vp-head-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#7ee2b8" /></marker>
@@ -30,7 +36,7 @@ const presets = [
       <text class="vp-lab vp-lab-a" data-lab="a">A</text>
       <text class="vp-lab vp-lab-b" data-lab="b">B</text>
       {['q', 'a', 'b'].map((k) => (
-        <g class={`vp-handle vp-h-${k}`} data-handle={k} tabindex="0" role="slider" aria-label={`${k === 'q' ? 'প্রশ্ন q' : k.toUpperCase()} vector-এর মাথা`}>
+        <g class={`vp-handle vp-h-${k}`} data-handle={k} tabindex="0" role="slider" aria-label={`Tip of vector ${k === 'q' ? 'q (question)' : k.toUpperCase()}`}>
           <circle r="16" class="vp-hit" />
           <circle r="6.5" class="vp-dot" />
         </g>
@@ -40,11 +46,11 @@ const presets = [
     <div class="vp-read" aria-live="polite">
       <p class="vp-coords" data-coords></p>
       <table class="vp-table">
-        <thead><tr><th scope="col">মাপ</th><th scope="col" class="ca">A</th><th scope="col" class="cb">B</th></tr></thead>
+        <thead><tr><th scope="col"><Tx t={L.metric} short /></th><th scope="col" class="ca">A</th><th scope="col" class="cb">B</th></tr></thead>
         <tbody>
-          <tr data-row="cos"><th scope="row">Cosine <small>বেশি = কাছে</small></th><td data-a></td><td data-b></td></tr>
-          <tr data-row="dot"><th scope="row">Dot product <small>বেশি = কাছে</small></th><td data-a></td><td data-b></td></tr>
-          <tr data-row="euc"><th scope="row">Euclidean <small>কম = কাছে</small></th><td data-a></td><td data-b></td></tr>
+          <tr data-row="cos"><th scope="row">Cosine <small><Tx t={L.more} short /></small></th><td data-a></td><td data-b></td></tr>
+          <tr data-row="dot"><th scope="row">Dot product <small><Tx t={L.more} short /></small></th><td data-a></td><td data-b></td></tr>
+          <tr data-row="euc"><th scope="row">Euclidean <small><Tx t={L.less} short /></small></th><td data-a></td><td data-b></td></tr>
         </tbody>
       </table>
       <p class="vp-verdict" data-verdict></p>
@@ -53,11 +59,13 @@ const presets = [
 </div>
 
 <script>
+  import { setTx, bnDigits, type Text } from '../i18n';
   type V = [number, number];
   const U = 50, OX = 60, OY = 280;
   const px = ([x, y]: V) => [OX + x * U, OY - y * U] as const;
-  const bn = (s: string) => s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]).replace('-', '−');
-  const f = (n: number, d = 2) => bn(n.toFixed(d));
+  const minus = (s: string) => s.replace(/-/g, '−');
+  const nm = (n: number, d = 2): Text => ({ en: minus(n.toFixed(d)), bn: minus(bnDigits(n.toFixed(d))) });
+  const v2 = (a: V): Text => ({ en: minus(`[${a[0]}, ${a[1]}]`), bn: minus(bnDigits(`[${a[0]}, ${a[1]}]`)) });
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
   document.querySelectorAll<HTMLElement>('[data-vp]').forEach((root) => {
@@ -68,8 +76,8 @@ const presets = [
     // Axes and grid
     const axes = root.querySelector<SVGGElement>('[data-axes]')!;
     let grid = '';
-    for (let x = -1; x <= 5; x++) grid += `<line x1="${OX + x * U}" y1="10" x2="${OX + x * U}" y2="350" class="${x === 0 ? 'ax' : 'gl'}"/>` + (x ? `<text x="${OX + x * U}" y="${OY + 16}" text-anchor="middle" class="tick">${bn(String(x))}</text>` : '');
-    for (let y = -1; y <= 5; y++) grid += `<line x1="10" y1="${OY - y * U}" x2="330" y2="${OY - y * U}" class="${y === 0 ? 'ax' : 'gl'}"/>` + (y ? `<text x="${OX - 8}" y="${OY - y * U + 4}" text-anchor="end" class="tick">${bn(String(y))}</text>` : '');
+    for (let x = -1; x <= 5; x++) grid += `<line x1="${OX + x * U}" y1="10" x2="${OX + x * U}" y2="350" class="${x === 0 ? 'ax' : 'gl'}"/>` + (x ? `<text x="${OX + x * U}" y="${OY + 16}" text-anchor="middle" class="tick">${minus(String(x))}</text>` : '');
+    for (let y = -1; y <= 5; y++) grid += `<line x1="10" y1="${OY - y * U}" x2="330" y2="${OY - y * U}" class="${y === 0 ? 'ax' : 'gl'}"/>` + (y ? `<text x="${OX - 8}" y="${OY - y * U + 4}" text-anchor="end" class="tick">${minus(String(y))}</text>` : '');
     axes.innerHTML = grid;
 
     const len = (a: V) => Math.hypot(a[0], a[1]);
@@ -97,7 +105,7 @@ const presets = [
         root.querySelector(`[data-handle="${k}"]`)!.setAttribute('transform', `translate(${x} ${y})`);
         const lab = root.querySelector(`[data-lab="${k}"]`)!;
         lab.setAttribute('x', String(x + 10)); lab.setAttribute('y', String(y - 10));
-        root.querySelector(`[data-handle="${k}"]`)!.setAttribute('aria-valuetext', `${bn(String(v[k][0]))}, ${bn(String(v[k][1]))}`);
+        root.querySelector(`[data-handle="${k}"]`)!.setAttribute('aria-valuetext', `${v[k][0]}, ${v[k][1]}`);
       });
       (['a', 'b'] as const).forEach((k, i) => {
         root.querySelector(`[data-arc="${k}"]`)!.setAttribute('d', arc(v.q, v[k], 34 + i * 14));
@@ -115,21 +123,31 @@ const presets = [
       (Object.keys(m) as (keyof typeof m)[]).forEach((row) => {
         const [a, b] = m[row];
         const tr = root.querySelector(`[data-row="${row}"]`)!;
-        tr.querySelector('[data-a]')!.textContent = f(a);
-        tr.querySelector('[data-b]')!.textContent = f(b);
+        setTx(tr.querySelector('[data-a]')!, nm(a), true);
+        setTx(tr.querySelector('[data-b]')!, nm(b), true);
         const aWins = row === 'euc' ? a < b : a > b;
         const tie = Math.abs(a - b) < 1e-9;
         tr.querySelector('[data-a]')!.classList.toggle('win', !tie && aWins);
         tr.querySelector('[data-b]')!.classList.toggle('win', !tie && !aWins);
         winners[row] = tie ? '=' : aWins ? 'A' : 'B';
       });
-      root.querySelector('[data-coords]')!.textContent =
-        `q = [${bn(String(v.q[0]))}, ${bn(String(v.q[1]))}]   A = [${bn(String(v.a[0]))}, ${bn(String(v.a[1]))}]   B = [${bn(String(v.b[0]))}, ${bn(String(v.b[1]))}]`;
+      const coords = (['q', 'a', 'b'] as const).map((k) => ({ k: k === 'q' ? 'q' : k.toUpperCase(), t: v2(v[k]) }));
+      setTx(root.querySelector('[data-coords]')!, {
+        en: coords.map((c) => `${c.k} = ${(c.t as { en: string }).en}`).join('   '),
+        bn: coords.map((c) => `${c.k} = ${(c.t as { bn: string }).bn}`).join('   '),
+      }, true);
       const agree = winners.cos === winners.euc;
       const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
-      verdict.textContent = agree
-        ? `সব মাপে ${winners.cos === '=' ? 'সমান' : winners.cos + ' বেশি কাছে'}। Cosine শুধু দিক দেখে: q আর A-এর মাঝের কোণ যত ছোট, cosine তত ১-এর কাছে।`
-        : `Cosine বলছে ${winners.cos}, কিন্তু Euclidean বলছে ${winners.euc}! Cosine দিক দেখে, Euclidean দূরত্ব দেখে। Text-এ সাধারণত দিকই (অর্থ) গুরুত্বপূর্ণ, তাই cosine জনপ্রিয়।`;
+      const w = winners.cos;
+      setTx(verdict, agree
+        ? {
+            en: `${w === '=' ? 'A and B tie on every metric.' : `${w} is closer on every metric.`} Cosine only looks at direction: the smaller the angle between q and a vector, the closer cosine gets to 1.`,
+            bn: `${w === '=' ? 'সব metric-এ A আর B সমান।' : `সব metric-এ ${w} বেশি কাছে।`} Cosine শুধু direction দেখে: q আর কোনো vector-এর মাঝের angle যত ছোট, cosine তত 1-এর কাছে।`,
+          }
+        : {
+            en: `Cosine picks ${winners.cos}, but Euclidean picks ${winners.euc}! Cosine compares direction; Euclidean compares distance. For text, direction (meaning) usually matters more, which is why cosine is the common choice.`,
+            bn: `Cosine বলছে ${winners.cos}, কিন্তু Euclidean বলছে ${winners.euc}! Cosine দেখে direction, Euclidean দেখে distance। Text-এর ক্ষেত্রে direction (মানে অর্থ) সাধারণত বেশি গুরুত্বপূর্ণ, তাই cosine বেশি ব্যবহার হয়।`,
+          });
       verdict.classList.toggle('is-warn', !agree);
     };
 

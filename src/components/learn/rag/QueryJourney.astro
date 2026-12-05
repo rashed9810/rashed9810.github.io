@@ -2,27 +2,39 @@
 // One question's full trip through a RAG system, step by step:
 // question → embedding → retrieve → rerank → prompt → answer with citations.
 import FigControls from '../FigControls.astro';
+import Tx from '../Tx.astro';
+import { bnDigits } from '../i18n';
 
 const chunks = [
-  { id: 'c1', src: 'p.12', text: 'Sick leave: কর্মীরা বছরে ১৪ দিন পাবেন।', retr: 0.82, rr: 0.94 },
-  { id: 'c2', src: 'p.13', text: 'টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট লাগবে।', retr: 0.74, rr: 0.88 },
-  { id: 'c3', src: 'p.12', text: 'Casual leave: বছরে ১০ দিন।', retr: 0.79, rr: 0.31 },
-  { id: 'c4', src: 'p.5', text: 'অফিস সময় সকাল ৯টা থেকে বিকেল ৫টা।', retr: 0.41, rr: 0.08 },
-  { id: 'c5', src: 'p.30', text: 'Password প্রতি ৯০ দিনে বদলাতে হবে।', retr: 0.12, rr: null },
+  { id: 'c1', src: 'p.12', text: { en: 'Sick leave: employees get 14 days a year.', bn: 'Sick leave: কর্মীরা বছরে ১৪ দিন পাবেন।' }, retr: 0.82, rr: 0.94 },
+  { id: 'c2', src: 'p.13', text: { en: 'Sick for more than 3 days in a row? A doctor’s certificate is required.', bn: 'টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের certificate লাগবে।' }, retr: 0.74, rr: 0.88 },
+  { id: 'c3', src: 'p.12', text: { en: 'Casual leave: 10 days a year.', bn: 'Casual leave: বছরে ১০ দিন।' }, retr: 0.79, rr: 0.31 },
+  { id: 'c4', src: 'p.5', text: { en: 'Office hours are 9 am to 5 pm.', bn: 'অফিস সময় সকাল ৯টা থেকে বিকেল ৫টা।' }, retr: 0.41, rr: 0.08 },
+  { id: 'c5', src: 'p.30', text: { en: 'Passwords must be changed every 90 days.', bn: 'Password প্রতি ৯০ দিনে বদলাতে হবে।' }, retr: 0.12, rr: null },
 ];
 const steps = [
-  { title: 'প্রশ্ন আসে', note: 'User প্রশ্ন করল। Knowledge base-এ (বামে) আগেই chunk করে, embed করে রাখা আছে — এটা offline phase-এ হয়ে গেছে।' },
-  { title: 'Query embedding', note: 'প্রশ্নটাকে একই embedding model দিয়ে vector বানানো হলো, যাতে chunk-এর vector-এর সাথে তুলনা করা যায়।' },
-  { title: 'Retrieve (top-৪)', note: 'Hybrid search প্রতিটা chunk-এর মিল মাপল। সবচেয়ে মিলের ৪টা এল — খেয়াল করুন, "Casual leave"-ও এসেছে কারণ শব্দে মিল আছে।' },
-  { title: 'Rerank', note: 'Cross-encoder প্রশ্ন আর প্রতিটা chunk একসাথে পড়ে নতুন স্কোর দিল। Casual leave (০.৩১) আর অফিস সময় বাদ পড়ল।' },
-  { title: 'Prompt তৈরি', note: 'সেরা ২টা chunk নম্বরসহ ([1], [2]) prompt-এ বসল — নিয়ম + context + প্রশ্ন। এটাই Augmentation।' },
-  { title: 'উত্তর + citation', note: 'LLM শুধু দেওয়া context থেকে উত্তর লিখল, আর প্রতিটা তথ্যের পাশে source দিল। RAG ছাড়া সে হয়তো "সাধারণত ১০ দিন" বানিয়ে বলত।' },
+  { title: { en: 'Question arrives', bn: 'প্রশ্ন আসে' }, note: { en: 'A user asks a question. The knowledge base (the chunks) was already split and embedded earlier, in the offline phase.', bn: 'User একটা প্রশ্ন করল। Knowledge base-এর chunk-গুলো আগেই, offline phase-এ, ভাগ করে embed করে রাখা আছে।' } },
+  { title: 'Query embedding', note: { en: 'The question is turned into a vector with the same embedding model, so it can be compared with the chunk vectors.', bn: 'প্রশ্নটাকে একই embedding model দিয়ে vector বানানো হলো, যাতে chunk-এর vector-এর সাথে compare করা যায়।' } },
+  { title: 'Retrieve (top-4)', note: { en: 'Hybrid search scores every chunk. The four closest come back. Notice that “Casual leave” sneaks in because its words look similar.', bn: 'Hybrid search প্রতিটা chunk-কে score দিল। সবচেয়ে কাছের ৪টা এল। খেয়াল করুন, “Casual leave”-ও চলে এসেছে, কারণ শব্দে মিল আছে।' } },
+  { title: 'Rerank', note: { en: 'A cross-encoder reads the question with each chunk and scores them again. Casual leave (0.31) and office hours drop out.', bn: 'Cross-encoder প্রশ্ন আর প্রতিটা chunk একসাথে পড়ে নতুন score দিল। Casual leave (০.৩১) আর office hours বাদ পড়ল।' } },
+  { title: { en: 'Build the prompt', bn: 'Prompt তৈরি' }, note: { en: 'The best two chunks go into the prompt with numbers [1] and [2], together with the rules and the question. This is augmentation.', bn: 'সেরা ২টা chunk নম্বরসহ ([1], [2]) prompt-এ বসল — rules, context আর প্রশ্ন একসাথে। এটাই augmentation।' } },
+  { title: { en: 'Answer + citations', bn: 'উত্তর + citation' }, note: { en: 'The LLM answers only from the given context and cites a source for each fact. Without RAG it might have guessed “usually 10 days”.', bn: 'LLM শুধু দেওয়া context থেকে উত্তর লিখল, আর প্রতিটা তথ্যের পাশে source দিল। RAG ছাড়া হয়তো “সাধারণত ১০ দিন” বানিয়ে বলত।' } },
 ];
-const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+const answer = {
+  en: 'You get 14 days of sick leave a year [1]. If you are sick for more than 3 days in a row, you need a doctor’s certificate [2].',
+  bn: 'বছরে ১৪ দিন sick leave পাবেন [1]। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের certificate লাগবে [2]।',
+};
+const L = {
+  q: { en: 'Question', bn: 'প্রশ্ন' },
+  qText: { en: 'How many sick days do I get a year, and do I need a doctor’s note?', bn: 'বছরে কয় দিন sick leave পাব, ডাক্তারের certificate লাগবে?' },
+  vec: { en: '→ vector [0.12, −0.40, 0.88, … 384 numbers]', bn: '→ vector [০.১২, −০.৪০, ০.৮৮, … ৩৮৪টা সংখ্যা]' },
+  prompt: { en: 'Prompt (what the LLM reads)', bn: 'Prompt (LLM যা পড়বে)' },
+  ans: { en: 'Answer', bn: 'উত্তর' },
+};
 ---
-<div class="qj" data-qj data-chunks={JSON.stringify(chunks)} data-steps={JSON.stringify(steps)}>
+<div class="qj" data-qj data-chunks={JSON.stringify(chunks)} data-steps={JSON.stringify(steps)} data-answer={JSON.stringify(answer)}>
   <ol class="qj-steps" aria-hidden="true">
-    {steps.map((s, i) => <li data-i={i}><span>{bn(i + 1)}</span>{s.title}</li>)}
+    {steps.map((s, i) => <li data-i={i}><span><Tx t={{ en: String(i + 1), bn: bnDigits(i + 1) }} short /></span><Tx t={s.title} short /></li>)}
   </ol>
 
   <div class="qj-stage">
@@ -33,7 +45,7 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
           <li class="qj-chunk" data-id={c.id}>
             <span class="qj-src">{c.src}</span>
             <span class="qj-ref" data-ref></span>
-            <span class="qj-text">{c.text}</span>
+            <span class="qj-text"><Tx t={c.text} short /></span>
             <span class="qj-score" data-score></span>
           </li>
         ))}
@@ -42,38 +54,43 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
 
     <div class="qj-flow">
       <div class="qj-q">
-        <p class="qj-label">প্রশ্ন</p>
-        <p class="qj-bubble">বছরে কয় দিন sick leave পাব, ডাক্তারের সার্টিফিকেট লাগবে?</p>
-        <p class="qj-vec">→ vector [০.১২, −০.৪০, ০.৮৮, … ৩৮৪টা সংখ্যা]</p>
+        <p class="qj-label"><Tx t={L.q} short /></p>
+        <p class="qj-bubble"><Tx t={L.qText} short /></p>
+        <p class="qj-vec"><Tx t={L.vec} short /></p>
       </div>
       <div class="qj-prompt">
-        <p class="qj-label">Prompt (LLM যা পড়বে)</p>
-        <pre><span class="qj-rule">শুধু CONTEXT থেকে উত্তর দাও, source দাও [n]।</span>
+        <p class="qj-label"><Tx t={L.prompt} short /></p>
+        <pre class="l-en"><span class="qj-rule">Answer ONLY from the CONTEXT. Cite sources as [n].</span>
+<span class="qj-ctx">CONTEXT:
+[1] (p.12) Sick leave: 14 days a year.
+[2] (p.13) More than 3 days in a row: certificate.</span>
+<span class="qj-rule">QUESTION: How many sick days…?</span></pre>
+        <pre class="l-bn" lang="bn"><span class="qj-rule">শুধু CONTEXT থেকে উত্তর দাও, source দাও [n]।</span>
 <span class="qj-ctx">CONTEXT:
 [1] (p.12) Sick leave: বছরে ১৪ দিন।
-[2] (p.13) টানা ৩ দিনের বেশি হলে সার্টিফিকেট।</span>
+[2] (p.13) টানা ৩ দিনের বেশি হলে certificate।</span>
 <span class="qj-rule">প্রশ্ন: বছরে কয় দিন sick leave…?</span></pre>
       </div>
       <div class="qj-answer">
-        <p class="qj-label">উত্তর</p>
+        <p class="qj-label"><Tx t={L.ans} short /></p>
         <p class="qj-out" data-out aria-live="polite"></p>
       </div>
     </div>
   </div>
 
-  <div class="fig-note"><strong data-title>{steps[0].title}</strong><span data-note>{steps[0].note}</span></div>
+  <div class="fig-note"><strong data-title><Tx t={steps[0].title} short /></strong><span data-note><Tx t={steps[0].note} /></span></div>
   <FigControls />
 </div>
 
 <script>
   import { stepper, reducedMotion } from '../player';
-  type C = { id: string; src: string; text: string; retr: number; rr: number | null };
-  const bn = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
-  const ANSWER = 'বছরে ১৪ দিন sick leave পাবেন [1]। টানা ৩ দিনের বেশি অসুস্থ থাকলে ডাক্তারের সার্টিফিকেট লাগবে [2]।';
+  import { setTx, num, type Text } from '../i18n';
+  type C = { id: string; src: string; text: Text; retr: number; rr: number | null };
 
   document.querySelectorAll<HTMLElement>('[data-qj]').forEach((root) => {
     const chunks: C[] = JSON.parse(root.dataset.chunks!);
-    const steps: { title: string; note: string }[] = JSON.parse(root.dataset.steps!);
+    const steps: { title: Text; note: Text }[] = JSON.parse(root.dataset.steps!);
+    const answer: { en: string; bn: string } = JSON.parse(root.dataset.answer!);
     const list = root.querySelector<HTMLElement>('[data-list]')!;
     const out = root.querySelector<HTMLElement>('[data-out]')!;
     const items = new Map([...list.querySelectorAll<HTMLElement>('[data-id]')].map((el) => [el.dataset.id!, el]));
@@ -88,22 +105,29 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
       });
     };
 
+    // Type both languages at once; CSS shows the reader's.
     const typeAnswer = () => {
       window.clearInterval(typing);
-      const withRefs = (s: string) => {
+      const paint = (frac: number) => {
         out.replaceChildren();
-        s.split(/(\[\d\])/).forEach((part) => {
-          if (/^\[\d\]$/.test(part)) { const b = document.createElement('b'); b.textContent = part; out.append(b); }
-          else out.append(part);
+        (['en', 'bn'] as const).forEach((l) => {
+          const chars = Array.from(answer[l]);
+          const span = document.createElement('span');
+          span.className = `l-${l} qj-ans`;
+          span.lang = l;
+          chars.slice(0, Math.ceil(chars.length * frac)).join('').split(/(\[\d\])/).forEach((part) => {
+            if (/^\[\d\]$/.test(part)) { const b = document.createElement('b'); b.textContent = part; span.append(b); }
+            else span.append(part);
+          });
+          out.append(span);
         });
       };
-      if (reducedMotion()) return withRefs(ANSWER);
-      const chars = Array.from(ANSWER);
-      let n = 0;
+      if (reducedMotion()) return paint(1);
+      let f = 0;
       typing = window.setInterval(() => {
-        n += 2;
-        withRefs(chars.slice(0, n).join(''));
-        if (n >= chars.length) window.clearInterval(typing);
+        f = Math.min(1, f + 0.025);
+        paint(f);
+        if (f >= 1) window.clearInterval(typing);
       }, 40);
     };
 
@@ -114,8 +138,8 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
       render: (i) => {
         root.dataset.s = String(i);
         root.querySelectorAll('.qj-steps li').forEach((li, j) => { li.classList.toggle('is-on', j === i); li.classList.toggle('is-done', j < i); });
-        root.querySelector('[data-title]')!.textContent = steps[i].title;
-        root.querySelector('[data-note]')!.textContent = steps[i].note;
+        setTx(root.querySelector('[data-title]')!, steps[i].title, true);
+        setTx(root.querySelector('[data-note]')!, steps[i].note);
 
         const byRetr = [...chunks].sort((a, b) => b.retr - a.retr);
         const top4 = new Set(byRetr.slice(0, 4).map((c) => c.id));
@@ -127,16 +151,16 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
           const score = el.querySelector('[data-score]')!;
           el.classList.remove('is-top', 'is-out', 'is-keep');
           el.querySelector('[data-ref]')!.textContent = '';
-          if (i === 2) { score.textContent = bn(c.retr.toFixed(2)); el.classList.add(top4.has(c.id) ? 'is-top' : 'is-out'); }
+          if (i === 2) { setTx(score, num(c.retr.toFixed(2)), true); el.classList.add(top4.has(c.id) ? 'is-top' : 'is-out'); }
           else if (i >= 3) {
-            score.textContent = c.rr === null ? '—' : bn(c.rr.toFixed(2));
+            setTx(score, c.rr === null ? '—' : num(c.rr.toFixed(2)), true);
             el.classList.add(top2.has(c.id) ? 'is-keep' : 'is-out');
             if (i >= 4 && top2.has(c.id)) el.querySelector('[data-ref]')!.textContent = `[${[...top2].indexOf(c.id) + 1}]`;
-          } else score.textContent = '';
+          } else score.replaceChildren();
         });
         order(i >= 3 ? byRr.map((c) => c.id) : i === 2 ? byRetr.map((c) => c.id) : chunks.map((c) => c.id));
         if (i === steps.length - 1) typeAnswer();
-        else { window.clearInterval(typing); out.textContent = ''; }
+        else { window.clearInterval(typing); out.replaceChildren(); }
       },
     });
   });
@@ -187,6 +211,8 @@ const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬
   .qj-ctx { color: var(--color-ok); }
   .qj-out { min-height: 3.2em; padding: 0.6rem 0.8rem; border-radius: 10px; color: var(--color-ink); background: rgb(126 226 184 / 0.06); border: 1px solid rgb(126 226 184 / 0.3); }
   .qj-out :global(b) { color: var(--color-ok); }
+  html:not([data-lang='en']):not([data-lang='bn']) .qj-out :global(.l-bn) { display: block; margin-top: 0.3em; font-size: 0.94em; color: var(--color-muted); }
+  html:not([data-lang='bn']) .qj-prompt pre.l-bn { display: none; }
 
   /* What is visible at each step */
   .qj-vec, .qj-prompt, .qj-answer { transition: opacity 0.5s var(--ease-out-soft), transform 0.5s var(--ease-out-soft); }
