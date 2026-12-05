@@ -1,0 +1,418 @@
+---
+// Step through a Rust program line by line. The running line lights up while
+// the stack, the heap, the output and an explanation change beside it.
+// Used across the Rust course; every text can be a string or { en, bn }.
+//
+//   <CodeTrace code={`fn main() {\n    let x = 5; // {x lives on the stack|x থাকে stack-এ}\n}`}
+//     steps={[
+//       { line: 2, note: { en: '…', bn: '…' },
+//         stack: [{ fn: 'main', vars: [{ name: 'x', value: '5', type: 'i32', state: 'new' }] }] },
+//     ]} />
+//
+// Step fields
+//   line     line number(s) to light up (1-based); 0 or missing = none
+//   title    short heading for the note box (optional)
+//   note     the explanation for this step
+//   tone     'ok' | 'warn' | 'danger' colours the line and the note
+//   stack    frames, newest last: [{ fn, vars: [Var] }]
+//   heap     boxes: [{ id, value?, cells?, label?, state? }]
+//   print    text the program prints at this step (output accumulates)
+//   error    compiler or runtime error shown in the output panel
+//
+// Var fields: name, value?, cells? (array/tuple slots), type?, mut?,
+//   to? (id of a heap box it points at), ref? (name of a stack var it borrows),
+//   state? 'new' | 'changed' | 'moved' | 'shadowed' | 'dropped' | 'error',
+//   tag? (small extra label)
+import FigControls from '../FigControls.astro';
+import Tx from '../Tx.astro';
+import { highlight } from './highlight';
+import type { Text } from '../i18n';
+
+type State = 'new' | 'changed' | 'moved' | 'shadowed' | 'dropped' | 'error' | 'borrowed';
+type Var = { name: string; value?: string; cells?: string[]; type?: string; mut?: boolean; to?: string; ref?: string; state?: State; tag?: Text };
+type Frame = { fn: string; vars: Var[] };
+type HeapBox = { id: string; value?: string; cells?: string[]; label?: Text; state?: State };
+type Step = {
+  line?: number | number[];
+  title?: Text;
+  note: Text;
+  tone?: 'ok' | 'warn' | 'danger';
+  stack?: Frame[];
+  heap?: HeapBox[];
+  print?: string;
+  error?: string;
+};
+
+interface Props {
+  code: string;
+  steps: Step[];
+  lang?: 'rust' | 'text';
+  /** Show the memory panel even if no step uses it. */
+  memory?: boolean;
+  /** Show the output panel even if no step prints. */
+  output?: boolean;
+  /** File name shown above the code. */
+  file?: string;
+  interval?: number;
+  autoplay?: boolean;
+}
+const { code, steps, lang = 'rust', file, interval = 2600, autoplay = false } = Astro.props;
+const lines = highlight(code, lang);
+const hasMem = Astro.props.memory ?? steps.some((s) => s.stack || s.heap);
+const hasHeap = steps.some((s) => s.heap?.length);
+const hasOut = Astro.props.output ?? steps.some((s) => s.print || s.error);
+const t = {
+  stack: { en: 'Stack', bn: 'Stack' },
+  heap: { en: 'Heap', bn: 'Heap' },
+  out: { en: 'Output', bn: 'Output' },
+};
+---
+<div class:list={['ct', { 'ct-solo': !hasMem && !hasOut }]} data-ct data-steps={JSON.stringify(steps)} data-interval={interval} data-autoplay={String(autoplay)} tabindex="-1">
+  <div class="ct-grid">
+    <div class="ct-code">
+      {file && <p class="ct-file">{file}</p>}
+      <pre><code>{lines.map((html, i) => (
+        <span class="ct-line" data-ln={i + 1}><span class="ct-ln" aria-hidden="true">{i + 1}</span><span class="ct-src" set:html={html || ' '} /></span>
+      ))}</code></pre>
+    </div>
+    {(hasMem || hasOut) && (
+      <div class="ct-side">
+        {hasMem && (
+          <div class:list={['ct-mem', { 'ct-mem-heap': hasHeap }]} data-mem>
+            <div class="ct-panel">
+              <p class="ct-label"><Tx t={t.stack} short /></p>
+              <div class="ct-stack" data-stack></div>
+            </div>
+            {hasHeap && (
+              <div class="ct-panel">
+                <p class="ct-label"><Tx t={t.heap} short /></p>
+                <div class="ct-heap" data-heap></div>
+              </div>
+            )}
+            <svg class="ct-arrows" data-arrows aria-hidden="true"><defs><marker id="ct-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs></svg>
+          </div>
+        )}
+        {hasOut && (
+          <div class="ct-panel ct-outp">
+            <p class="ct-label"><Tx t={t.out} short /></p>
+            <pre class="ct-out" data-out></pre>
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+  <div class="fig-note ct-note" aria-live="polite">
+    <strong data-title></strong>
+    <span data-note></span>
+  </div>
+  <FigControls />
+</div>
+
+<script>
+  import { stepper } from '../player';
+  import { setTx, txNode, type Text } from '../i18n';
+
+  type State = 'new' | 'changed' | 'moved' | 'shadowed' | 'dropped' | 'error' | 'borrowed';
+  type Var = { name: string; value?: string; cells?: string[]; type?: string; mut?: boolean; to?: string; ref?: string; state?: State; tag?: Text };
+  type Frame = { fn: string; vars: Var[] };
+  type HeapBox = { id: string; value?: string; cells?: string[]; label?: Text; state?: State };
+  type Step = { line?: number | number[]; title?: Text; note: Text; tone?: string; stack?: Frame[]; heap?: HeapBox[]; print?: string; error?: string };
+
+  const STATE_LABEL: Record<State, Text> = {
+    new: { en: 'new', bn: 'নতুন' },
+    changed: { en: 'changed', bn: 'বদলেছে' },
+    moved: { en: 'moved out', bn: 'move হয়ে গেছে' },
+    shadowed: { en: 'hidden', bn: 'আড়ালে' },
+    dropped: { en: 'dropped', bn: 'drop হয়েছে' },
+    error: { en: 'error', bn: 'ভুল' },
+    borrowed: { en: 'borrowed', bn: 'ধার দেওয়া' },
+  };
+
+  const el = (tag: string, cls?: string, text?: string) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+
+  const LOCK = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+
+  function valueNode(v: { value?: string; cells?: string[] }) {
+    if (v.cells) {
+      const row = el('span', 'ct-cells');
+      v.cells.forEach((c, i) => {
+        const cell = el('span', 'ct-cell');
+        cell.append(el('span', 'ct-cell-v', c), el('span', 'ct-cell-i', String(i)));
+        row.append(cell);
+      });
+      return row;
+    }
+    return el('span', 'ct-val', v.value ?? '');
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-ct]').forEach((root) => {
+    const steps: Step[] = JSON.parse(root.dataset.steps!);
+    const lineEls = [...root.querySelectorAll<HTMLElement>('.ct-line')];
+    const stackEl = root.querySelector<HTMLElement>('[data-stack]');
+    const heapEl = root.querySelector<HTMLElement>('[data-heap]');
+    const memEl = root.querySelector<HTMLElement>('[data-mem]');
+    const svg = root.querySelector<SVGSVGElement>('[data-arrows]');
+    const outEl = root.querySelector<HTMLElement>('[data-out]');
+    const titleEl = root.querySelector<HTMLElement>('[data-title]')!;
+    const noteEl = root.querySelector<HTMLElement>('[data-note]')!;
+    const codeBox = root.querySelector<HTMLElement>('.ct-code pre')!;
+    root.toggleAttribute('data-ready', true);
+
+    // Stack and heap carry over from the last step that set them.
+    const memAt = (i: number) => {
+      let stack: Frame[] = [];
+      let heap: HeapBox[] = [];
+      for (let k = 0; k <= i; k++) {
+        if (steps[k].stack) stack = steps[k].stack!;
+        if (steps[k].heap) heap = steps[k].heap!;
+      }
+      return { stack, heap };
+    };
+
+    const drawArrows = () => {
+      if (!svg || !memEl) return;
+      svg.querySelectorAll('path.ct-arrow').forEach((p) => p.remove());
+      const box = memEl.getBoundingClientRect();
+      svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
+      memEl.querySelectorAll<HTMLElement>('[data-to], [data-ref]').forEach((src) => {
+        const toHeap = src.dataset.to;
+        const target = toHeap
+          ? memEl.querySelector<HTMLElement>(`[data-heap-id="${CSS.escape(toHeap)}"]`)
+          : memEl.querySelector<HTMLElement>(`[data-var="${CSS.escape(src.dataset.ref!)}"]`);
+        if (!target) return;
+        const a = src.getBoundingClientRect();
+        const b = target.getBoundingClientRect();
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        let d: string;
+        const sideBySide = b.left > a.right - 4;
+        if (toHeap && sideBySide) {
+          const x1 = a.right - box.left, y1 = a.top + a.height / 2 - box.top;
+          const x2 = b.left - box.left - 2, y2 = b.top + Math.min(b.height / 2, 18) - box.top;
+          const dx = Math.max(24, (x2 - x1) / 2);
+          d = `M${x1} ${y1} C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+        } else if (toHeap) {
+          // heap below the stack (narrow screens): go down the right side
+          const x1 = a.right - box.left - 6, y1 = a.bottom - box.top;
+          const x2 = b.left + Math.min(b.width / 2, 40) - box.left, y2 = b.top - box.top - 2;
+          d = `M${x1} ${y1} C${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`;
+        } else {
+          // reference to another stack variable: curve out on the left
+          const x1 = a.left - box.left, y1 = a.top + a.height / 2 - box.top;
+          const x2 = b.left - box.left - 2, y2 = b.top + b.height / 2 - box.top;
+          const bend = Math.min(x1, x2) - 18;
+          d = `M${x1} ${y1} C${bend} ${y1}, ${bend} ${y2}, ${x2} ${y2}`;
+        }
+        path.setAttribute('d', d);
+        path.setAttribute('class', 'ct-arrow' + (src.closest('.is-moved, .is-dropped') ? ' is-dead' : ''));
+        path.setAttribute('marker-end', 'url(#ct-head)');
+        svg.append(path);
+      });
+    };
+
+    const renderMem = (i: number) => {
+      if (!stackEl) return;
+      const { stack, heap } = memAt(i);
+      stackEl.replaceChildren();
+      if (!stack.length) stackEl.append(el('p', 'ct-empty', '—'));
+      [...stack].reverse().forEach((f, fi) => {
+        const frame = el('div', 'ct-frame' + (fi === 0 ? ' is-top' : ''));
+        frame.append(el('p', 'ct-fn', `${f.fn}()`));
+        if (!f.vars.length) frame.append(el('p', 'ct-empty', '—'));
+        f.vars.forEach((v) => {
+          const row = el('div', 'ct-var' + (v.state ? ` is-${v.state}` : ''));
+          row.dataset.var = v.name;
+          const name = el('span', 'ct-name');
+          name.append(el('span', 'ct-name-t', v.name));
+          if (v.mut) name.append(el('span', 'ct-mut', 'mut'));
+          else {
+            const lock = el('span', 'ct-lock');
+            lock.innerHTML = LOCK;
+            lock.title = 'immutable';
+            name.append(lock);
+          }
+          if (v.type) name.append(el('span', 'ct-type', v.type));
+          const val = valueNode(v);
+          if (v.to) val.dataset.to = v.to;
+          if (v.ref) val.dataset.ref = v.ref;
+          if (v.to || v.ref) val.classList.add('ct-ptr');
+          row.append(name, val);
+          const badge = v.tag ?? (v.state && v.state !== 'new' && v.state !== 'changed' ? STATE_LABEL[v.state] : undefined);
+          if (badge) {
+            const b = el('span', 'ct-badge');
+            b.append(txNode(badge, true));
+            row.append(b);
+          }
+          frame.append(row);
+        });
+        stackEl.append(frame);
+      });
+      if (heapEl) {
+        heapEl.replaceChildren();
+        if (!heap.length) heapEl.append(el('p', 'ct-empty', '—'));
+        heap.forEach((h) => {
+          const b = el('div', 'ct-hbox' + (h.state ? ` is-${h.state}` : ''));
+          b.dataset.heapId = h.id;
+          if (h.label) {
+            const lab = el('span', 'ct-hlabel');
+            lab.append(txNode(h.label, true));
+            b.append(lab);
+          }
+          b.append(valueNode(h));
+          if (h.state === 'dropped') {
+            const badge = el('span', 'ct-badge');
+            badge.append(txNode({ en: 'freed', bn: 'ফেরত গেছে' }, true));
+            b.append(badge);
+          }
+          heapEl.append(b);
+        });
+      }
+      requestAnimationFrame(drawArrows);
+    };
+
+    const render = (i: number) => {
+      const s = steps[i];
+      const on = new Set(s.line === undefined ? [] : Array.isArray(s.line) ? s.line : [s.line]);
+      lineEls.forEach((l, k) => {
+        const active = on.has(k + 1);
+        l.classList.toggle('is-on', active);
+        l.dataset.tone = active && s.tone ? s.tone : '';
+      });
+      const first = lineEls[Math.min(...[...on].filter((n) => n > 0)) - 1];
+      if (first) {
+        // keep the running line visible inside the code box only (never scroll the page)
+        const top = first.offsetTop - codeBox.clientHeight / 3;
+        codeBox.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      }
+      renderMem(i);
+      if (outEl) {
+        let text = '';
+        for (let k = 0; k <= i; k++) if (steps[k].print) text += steps[k].print;
+        outEl.textContent = text;
+        if (s.error) outEl.append(el('span', 'ct-err', (text ? '\n' : '') + s.error));
+        outEl.classList.toggle('is-empty', !text && !s.error);
+      }
+      root.dataset.tone = s.tone ?? '';
+      if (s.title) setTx(titleEl, s.title, true);
+      else titleEl.replaceChildren();
+      setTx(noteEl, s.note);
+    };
+
+    stepper({
+      root,
+      count: steps.length,
+      render,
+      interval: Number(root.dataset.interval) || 2600,
+      autoplay: root.dataset.autoplay === 'true',
+    });
+    if (memEl && 'ResizeObserver' in window) new ResizeObserver(() => requestAnimationFrame(drawArrows)).observe(memEl);
+  });
+</script>
+
+<style>
+  .ct { display: grid; gap: 1rem; container-type: inline-size; outline: none; }
+  .ct-grid { display: grid; gap: 1rem; }
+  @container (min-width: 640px) {
+    .ct-grid { grid-template-columns: minmax(0, 1.45fr) minmax(14rem, 1fr); align-items: start; }
+    .ct-solo .ct-grid { grid-template-columns: 1fr; }
+  }
+
+  .ct-code { min-width: 0; border: 1px solid var(--color-rule); border-radius: 12px; background: var(--color-deep); overflow: hidden; }
+  .ct-file { padding: 0.45rem 0.9rem; border-bottom: 1px solid var(--color-rule); font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-faint); }
+  .ct-code pre {
+    max-height: 26rem; overflow: auto; margin: 0; padding: 0.65rem 0;
+    font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.65;
+    font-variant-ligatures: none; border: 0; border-radius: 0; background: none !important;
+  }
+  .ct-code code { display: grid; min-width: max-content; }
+  .ct-line { display: grid; grid-template-columns: 2.4rem auto; padding-right: 1rem; color: #c9d4e4; transition: background-color 0.3s; border-left: 3px solid transparent; }
+  .ct-ln { padding-right: 0.8rem; text-align: right; color: #4f6383; user-select: none; }
+  .ct-src { white-space: pre; }
+  [data-ready] .ct-line.is-on { background: rgb(70 211 230 / 0.12); border-left-color: var(--color-signal); }
+  [data-ready] .ct-line.is-on .ct-ln { color: var(--color-signal); }
+  [data-ready] .ct-line.is-on[data-tone='danger'] { background: rgb(244 151 142 / 0.14); border-left-color: #f4978e; }
+  [data-ready] .ct-line.is-on[data-tone='warn'] { background: rgb(240 198 116 / 0.12); border-left-color: #f0c674; }
+  [data-ready] .ct-line.is-on[data-tone='ok'] { background: rgb(126 226 184 / 0.12); border-left-color: var(--color-ok); }
+
+  /* syntax colours */
+  .ct :global(.hl-k) { color: #ff9e9e; }
+  .ct :global(.hl-s) { color: #a5e5a0; }
+  .ct :global(.hl-n) { color: #f7c178; }
+  .ct :global(.hl-c) { color: #7c8fae; font-style: italic; }
+  .ct :global(.hl-m) { color: #7fd8f0; }
+  .ct :global(.hl-f) { color: #9ec5ff; }
+  .ct :global(.hl-t) { color: #e8b4ff; }
+  .ct :global(.hl-l) { color: #f7c178; }
+
+  .ct-side { display: grid; gap: 1rem; min-width: 0; }
+  .ct-panel { min-width: 0; }
+  .ct-label { margin-bottom: 0.4rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-faint); }
+  .ct-mem { position: relative; display: grid; gap: 1rem; }
+  @container (min-width: 420px) { .ct-mem-heap { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); column-gap: 2.2rem; } }
+  @container (min-width: 640px) { .ct-mem-heap { grid-template-columns: 1fr; } }
+  @container (min-width: 900px) { .ct-mem-heap { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); } }
+  .ct-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .ct-arrows :global(path.ct-arrow) { fill: none; stroke: var(--color-signal); stroke-width: 1.8; animation: ct-draw 0.6s var(--ease-out-soft); }
+  .ct-arrows :global(path.ct-arrow.is-dead) { stroke: #5b6c88; stroke-dasharray: 4 4; }
+  .ct-arrows marker path { fill: var(--color-signal); }
+  @keyframes ct-draw { from { opacity: 0; } to { opacity: 1; } }
+
+  .ct-stack { display: grid; gap: 0.5rem; }
+  .ct :global(.ct-frame) { padding: 0.5rem; border: 1px solid var(--color-rule-strong); border-radius: 10px; background: rgb(255 255 255 / 0.02); display: grid; gap: 0.35rem; }
+  .ct :global(.ct-frame.is-top) { border-color: rgb(70 211 230 / 0.45); }
+  .ct :global(.ct-fn) { font-family: var(--font-mono); font-size: 0.75rem; color: var(--color-faint); }
+  .ct :global(.ct-var) {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem;
+    padding: 0.35rem 0.5rem; border-radius: 8px; background: var(--color-deep);
+    border: 1px solid var(--color-rule); font-size: 0.82rem; transition: opacity 0.4s, border-color 0.4s;
+  }
+  .ct :global(.ct-name) { display: inline-flex; align-items: center; gap: 0.3rem; font-family: var(--font-mono); color: var(--color-ink); font-weight: 600; }
+  .ct :global(.ct-lock) { display: inline-grid; color: var(--color-faint); }
+  .ct :global(.ct-lock svg) { fill: none; stroke: currentColor; stroke-width: 2.2; }
+  .ct :global(.ct-mut) { padding: 0 0.3rem; border-radius: 4px; font-size: 0.68rem; color: #06202a; background: #f0c674; font-weight: 700; }
+  .ct :global(.ct-type) { font-size: 0.72rem; font-weight: 400; color: #e8b4ff; }
+  .ct :global(.ct-val) { margin-left: auto; padding: 0.05rem 0.45rem; border-radius: 6px; font-family: var(--font-mono); color: #f7c178; background: rgb(255 255 255 / 0.04); white-space: pre; }
+  .ct :global(.ct-ptr) { color: var(--color-signal); }
+  .ct :global(.ct-cells) { display: inline-flex; margin-left: auto; }
+  .ct :global(.ct-cell) { display: grid; justify-items: center; min-width: 1.9rem; border: 1px solid var(--color-rule-strong); margin-left: -1px; padding: 0.1rem 0.3rem 0; font-family: var(--font-mono); }
+  .ct :global(.ct-cell:first-child) { border-radius: 6px 0 0 6px; }
+  .ct :global(.ct-cell:last-child) { border-radius: 0 6px 6px 0; }
+  .ct :global(.ct-cell-v) { color: #f7c178; font-size: 0.8rem; }
+  .ct :global(.ct-cell-i) { font-size: 0.6rem; color: var(--color-faint); }
+  .ct :global(.ct-badge) { flex-basis: 100%; font-size: 0.72rem; color: var(--color-faint); }
+  .ct :global(.ct-empty) { font-size: 0.8rem; color: #4f6383; }
+
+  .ct :global(.is-new) { border-color: var(--color-signal); animation: ct-pop 0.55s var(--ease-out-soft); }
+  .ct :global(.is-changed) { border-color: #f0c674; animation: ct-flash 0.8s; }
+  .ct :global(.is-changed .ct-val) { color: #ffe1a1; }
+  .ct :global(.is-moved), .ct :global(.is-shadowed), .ct :global(.is-dropped) { opacity: 0.5; border-style: dashed; }
+  .ct :global(.is-moved .ct-val), .ct :global(.is-dropped .ct-val) { text-decoration: line-through; }
+  .ct :global(.is-error) { border-color: #f4978e; background: rgb(244 151 142 / 0.1); }
+  .ct :global(.is-borrowed) { border-color: rgb(126 226 184 / 0.6); }
+  .ct :global(.is-borrowed .ct-badge) { color: var(--color-ok); }
+  @keyframes ct-pop { 0% { transform: scale(0.92); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes ct-flash { 0%, 60% { background: rgb(240 198 116 / 0.18); } 100% { background: var(--color-deep); } }
+
+  .ct-heap { display: grid; gap: 0.5rem; align-content: start; }
+  .ct :global(.ct-hbox) { display: grid; gap: 0.25rem; padding: 0.45rem 0.55rem; border-radius: 10px; border: 1px solid var(--color-rule-strong); background: rgb(232 180 255 / 0.05); font-size: 0.82rem; transition: opacity 0.4s; }
+  .ct :global(.ct-hbox .ct-cells), .ct :global(.ct-hbox .ct-val) { margin-left: 0; justify-self: start; }
+  .ct :global(.ct-hlabel) { font-size: 0.72rem; color: var(--color-faint); }
+
+  .ct-out {
+    min-height: 2.6rem; margin: 0; padding: 0.55rem 0.8rem; border-radius: 10px;
+    border: 1px solid var(--color-rule); background: #070e1a !important;
+    font-family: var(--font-mono); font-size: 0.8rem; line-height: 1.6; color: #d6e2f2; white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .ct-out.is-empty::before { content: '…'; color: #4f6383; }
+  .ct :global(.ct-err) { color: #f4978e; }
+
+  .ct-note { transition: border-color 0.3s, background-color 0.3s; }
+  [data-tone='danger'] > .ct-note { border-color: rgb(244 151 142 / 0.45); background: rgb(244 151 142 / 0.07); }
+  [data-tone='warn'] > .ct-note { border-color: rgb(240 198 116 / 0.45); background: rgb(240 198 116 / 0.07); }
+  [data-tone='ok'] > .ct-note { border-color: rgb(126 226 184 / 0.45); background: rgb(126 226 184 / 0.07); }
+  .ct-note strong:empty { display: none; }
+</style>

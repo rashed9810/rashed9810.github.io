@@ -1,0 +1,106 @@
+---
+// One multiple-choice question. The reader picks an answer and gets told
+// right away whether it is right, with the reason.
+//
+//   <Quiz q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+//     code={`let x = 5;\nprintln!("{x}");`}
+//     options={['5', '{x}', { en: 'It does not compile', bn: 'Compile হবে না' }]}
+//     answer={0}
+//     why={{ en: '…', bn: '…' }} />
+//
+// Options that are plain strings are shown as code.
+import Tx from '../Tx.astro';
+import { highlight } from './highlight';
+import type { Text } from '../i18n';
+interface Props { q: Text; code?: string; options: Text[]; answer: number; why: Text }
+const { q, code, options, answer, why } = Astro.props;
+const lines = code ? highlight(code) : [];
+---
+<div class="rquiz" data-quiz data-answer={answer}>
+  <p class="rquiz-q"><Tx t={q} /></p>
+  {code && <pre class="rquiz-code"><code set:html={lines.join('\n')} /></pre>}
+  <ul class="rquiz-opts">
+    {options.map((o, i) => (
+      <li>
+        <button type="button" data-opt={i} aria-pressed="false">
+          <span class="rquiz-mark" aria-hidden="true">{String.fromCharCode(65 + i)}</span>
+          {typeof o === 'string' ? <code>{o}</code> : <span><Tx t={o} /></span>}
+        </button>
+      </li>
+    ))}
+  </ul>
+  <div class="rquiz-fb" data-fb hidden aria-live="polite">
+    <strong data-verdict></strong>
+    <span><Tx t={why} /></span>
+    <button type="button" class="rquiz-again" data-again><Tx t={{ en: 'Try again', bn: 'আবার চেষ্টা করুন' }} short /></button>
+  </div>
+</div>
+
+<script>
+  import { setTx } from '../i18n';
+  document.querySelectorAll<HTMLElement>('[data-quiz]').forEach((root) => {
+    const answer = Number(root.dataset.answer);
+    const opts = [...root.querySelectorAll<HTMLButtonElement>('[data-opt]')];
+    const fb = root.querySelector<HTMLElement>('[data-fb]')!;
+    const verdict = root.querySelector<HTMLElement>('[data-verdict]')!;
+    opts.forEach((b) =>
+      b.addEventListener('click', () => {
+        if (root.dataset.done) return;
+        const pick = Number(b.dataset.opt);
+        const right = pick === answer;
+        root.dataset.done = right ? 'right' : 'wrong';
+        b.setAttribute('aria-pressed', 'true');
+        b.classList.add(right ? 'is-right' : 'is-wrong');
+        opts[answer].classList.add('is-right');
+        opts.forEach((o) => (o.disabled = true));
+        setTx(verdict, right ? { en: 'Correct.', bn: 'ঠিক ধরেছেন।' } : { en: 'Not quite.', bn: 'হলো না।' });
+        fb.hidden = false;
+      }),
+    );
+    root.querySelector('[data-again]')!.addEventListener('click', () => {
+      delete root.dataset.done;
+      opts.forEach((o) => {
+        o.disabled = false;
+        o.classList.remove('is-right', 'is-wrong');
+        o.setAttribute('aria-pressed', 'false');
+      });
+      fb.hidden = true;
+      opts[0].focus();
+    });
+  });
+</script>
+
+<style>
+  .rquiz { margin-block: 1.2rem; padding: 1rem 1.1rem; border: 1px solid var(--color-rule-strong); border-radius: 14px; background: rgb(255 255 255 / 0.02); }
+  .rquiz-q { font-weight: 600; color: var(--color-ink); }
+  .rquiz-code { margin-top: 0.7rem !important; font-size: 0.82rem !important; padding: 0.7rem 0.9rem !important; }
+  .rquiz-code :global(.hl-k) { color: #ff9e9e; }
+  .rquiz-code :global(.hl-s) { color: #a5e5a0; }
+  .rquiz-code :global(.hl-n), .rquiz-code :global(.hl-l) { color: #f7c178; }
+  .rquiz-code :global(.hl-c) { color: #7c8fae; font-style: italic; }
+  .rquiz-code :global(.hl-m) { color: #7fd8f0; }
+  .rquiz-code :global(.hl-f) { color: #9ec5ff; }
+  .rquiz-code :global(.hl-t) { color: #e8b4ff; }
+  .rquiz-opts { display: grid; gap: 0.45rem; margin-top: 0.8rem; list-style: none !important; padding: 0 !important; }
+  .rquiz-opts li { margin: 0 !important; }
+  .rquiz-opts button {
+    display: flex; align-items: flex-start; gap: 0.65rem; width: 100%;
+    padding: 0.55rem 0.75rem; border-radius: 10px; border: 1px solid var(--color-rule-strong);
+    background: var(--color-deep); color: var(--color-ink); text-align: left; font: inherit; font-size: 0.96rem;
+    cursor: pointer; transition: border-color 0.2s, background-color 0.2s;
+  }
+  .rquiz-opts button:hover:not(:disabled) { border-color: var(--color-muted); }
+  .rquiz-opts button:disabled { cursor: default; }
+  .rquiz-opts button:disabled:not(.is-right):not(.is-wrong) { opacity: 0.55; }
+  .rquiz-mark { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700; background: rgb(255 255 255 / 0.07); color: var(--color-muted); }
+  .rquiz-opts button.is-right { border-color: var(--color-ok); background: rgb(126 226 184 / 0.1); }
+  .rquiz-opts button.is-right .rquiz-mark { background: var(--color-ok); color: #06202a; }
+  .rquiz-opts button.is-wrong { border-color: #f4978e; background: rgb(244 151 142 / 0.1); }
+  .rquiz-opts button.is-wrong .rquiz-mark { background: #f4978e; color: #2a0a06; }
+  .rquiz-opts code { font-family: var(--font-mono); font-size: 0.88em; color: #f7c178; }
+  .rquiz-fb { margin-top: 0.8rem; padding: 0.75rem 0.9rem; border-radius: 10px; background: rgb(70 211 230 / 0.06); border: 1px solid rgb(70 211 230 / 0.22); font-size: 0.95rem; }
+  [data-done='right'] .rquiz-fb { background: rgb(126 226 184 / 0.07); border-color: rgb(126 226 184 / 0.35); }
+  [data-done='wrong'] .rquiz-fb { background: rgb(244 151 142 / 0.06); border-color: rgb(244 151 142 / 0.3); }
+  .rquiz-fb strong { display: block; color: var(--color-ink); }
+  .rquiz-again { display: inline-block; margin-top: 0.5rem; font-size: 0.85rem; font-weight: 600; color: var(--color-signal); cursor: pointer; background: none; }
+</style>

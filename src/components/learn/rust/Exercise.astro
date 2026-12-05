@@ -1,0 +1,30 @@
+---
+// A practice task. Put the task (as <En>/<Bn> blocks) inside, followed by
+// <Reveal kind="hint"> and <Reveal kind="solution"> boxes.
+import Tx from '../Tx.astro';
+import { bnDigits } from '../i18n';
+interface Props { n: number; level?: 'warm-up' | 'practice' | 'challenge' }
+const { n, level = 'practice' } = Astro.props;
+const levels = {
+  'warm-up': { en: 'Warm-up', bn: 'হালকা শুরু' },
+  practice: { en: 'Practice', bn: 'অনুশীলন' },
+  challenge: { en: 'Challenge', bn: 'চ্যালেঞ্জ' },
+};
+---
+<section class="rex" data-level={level}>
+  <p class="rex-head">
+    <span class="rex-n"><Tx t={{ en: `Exercise ${n}`, bn: `অনুশীলন ${bnDigits(n)}` }} short /></span>
+    <span class="rex-level"><Tx t={levels[level]} short /></span>
+  </p>
+  <div class="rex-body"><slot /></div>
+</section>
+
+<style>
+  .rex { margin-block: 1.4rem; padding: 1rem 1.15rem 1.1rem; border: 1px solid var(--color-rule-strong); border-radius: 14px; background: rgb(255 255 255 / 0.02); }
+  .rex-head { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
+  .rex-n { font-weight: 650; color: var(--color-ink); }
+  .rex-level { padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; color: var(--color-signal); background: rgb(70 211 230 / 0.1); }
+  .rex[data-level='challenge'] .rex-level { color: #f0c674; background: rgb(240 198 116 / 0.12); }
+  .rex[data-level='warm-up'] .rex-level { color: var(--color-ok); background: rgb(126 226 184 / 0.1); }
+  .rex-body :global(> * + *), .rex-body :global(.lang-block > * + *) { margin-top: 0.8em; }
+</style>

@@ -1,0 +1,8 @@
+---
+// A bilingual section heading. The lesson's contents list is built from these.
+//   <H2 id="why-rust" en="Why Rust exists" bn="Rust কেন এল" />
+import Tx from '../Tx.astro';
+interface Props { id: string; en: string; bn: string }
+const { id, en, bn } = Astro.props;
+---
+<h2 id={id}><Tx t={{ en, bn }} /></h2>

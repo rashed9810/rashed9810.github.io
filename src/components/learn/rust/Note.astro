@@ -1,0 +1,71 @@
+---
+// A labelled box inside a lesson. Put <En> and <Bn> blocks inside it.
+//
+//   <Note kind="analogy">
+//   <En>
+//
+//   Think of a library card…
+//
+//   </En>
+//   <Bn>
+//
+//   লাইব্রেরি কার্ডের কথা ভাবুন…
+//
+//   </Bn>
+//   </Note>
+//
+// kinds: analogy, model (mental model), story, why, mistake, remember, connect, tip
+import Tx from '../Tx.astro';
+import type { Text } from '../i18n';
+type Kind = 'analogy' | 'model' | 'story' | 'why' | 'mistake' | 'remember' | 'connect' | 'tip';
+interface Props { kind: Kind; title?: Text }
+const { kind, title } = Astro.props;
+const labels: Record<Kind, Text> = {
+  analogy: { en: 'Analogy', bn: 'উপমা' },
+  model: { en: 'Mental model', bn: 'মনের ছবি' },
+  story: { en: 'A short story', bn: 'ছোট্ট একটা গল্প' },
+  why: { en: 'Why does it work this way?', bn: 'এমন কেন?' },
+  mistake: { en: 'Common mistake', bn: 'সাধারণ ভুল' },
+  remember: { en: 'Remember this', bn: 'মনে রাখুন' },
+  connect: { en: 'Connecting the dots', bn: 'আগের শেখার সাথে মিল' },
+  tip: { en: 'Tip', bn: 'টিপস' },
+};
+const icons: Record<Kind, string> = {
+  analogy: 'M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z',
+  model: 'M12 3 2 8l10 5 10-5-10-5zM2 16l10 5 10-5M2 12l10 5 10-5',
+  story: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14zM20 17v4H6.5',
+  why: 'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
+  mistake: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z',
+  remember: 'M20 6 9 17l-5-5',
+  connect: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+  tip: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
+};
+---
+<aside class="rnote" data-kind={kind}>
+  <p class="rnote-head">
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d={icons[kind]} /></svg>
+    <Tx t={title ?? labels[kind]} short={!title} />
+  </p>
+  <div class="rnote-body"><slot /></div>
+</aside>
+
+<style>
+  .rnote {
+    --c: var(--color-signal);
+    margin-block: 1.8rem;
+    padding: 1rem 1.15rem 1.1rem;
+    border: 1px solid color-mix(in srgb, var(--c) 35%, transparent);
+    border-left: 3px solid var(--c);
+    border-radius: 4px 14px 14px 4px;
+    background: color-mix(in srgb, var(--c) 6%, transparent);
+  }
+  .rnote[data-kind='mistake'] { --c: #f4978e; }
+  .rnote[data-kind='remember'] { --c: var(--color-ok); }
+  .rnote[data-kind='analogy'], .rnote[data-kind='story'] { --c: #f0c674; }
+  .rnote[data-kind='model'], .rnote[data-kind='connect'] { --c: #c3a6ff; }
+  .rnote-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.55rem; font-size: 0.82rem; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; color: var(--c); }
+  .rnote-head svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .rnote-body { color: var(--color-ink); }
+  .rnote-body :global(> * + *), .rnote-body :global(.lang-block > * + *) { margin-top: 0.8em; }
+  .rnote-body :global(p:first-child) { margin-top: 0; }
+</style>

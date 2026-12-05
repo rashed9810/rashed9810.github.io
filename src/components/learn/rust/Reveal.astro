@@ -1,0 +1,25 @@
+---
+// A closed box the reader opens on purpose: a hint or a full solution.
+//   <Reveal kind="hint"> …<En>/<Bn> blocks or a code block… </Reveal>
+import Tx from '../Tx.astro';
+interface Props { kind?: 'hint' | 'solution' | 'answer' | 'more' }
+const { kind = 'hint' } = Astro.props;
+const label = {
+  hint: { en: 'Show a hint', bn: 'একটু ইঙ্গিত দেখুন' },
+  solution: { en: 'Show a solution', bn: 'সমাধান দেখুন' },
+  answer: { en: 'Show the answer', bn: 'উত্তর দেখুন' },
+  more: { en: 'Go deeper (optional)', bn: 'আরও গভীরে (চাইলে পড়ুন)' },
+}[kind];
+---
+<details class="rrev" data-kind={kind}>
+  <summary><Tx t={label} short /></summary>
+  <div class="rrev-body"><slot /></div>
+</details>
+
+<style>
+  .rrev { margin-top: 0.75rem; border: 1px solid var(--color-rule); border-radius: 10px; background: rgb(0 0 0 / 0.12); }
+  .rrev summary { padding: 0.55rem 0.9rem; cursor: pointer; font-size: 0.92rem; font-weight: 600; color: var(--color-signal); }
+  .rrev[data-kind='more'] summary { color: #c3a6ff; }
+  .rrev-body { padding: 0 0.9rem 0.9rem; }
+  .rrev-body :global(> * + *), .rrev-body :global(.lang-block > * + *) { margin-top: 0.8em; }
+</style>
