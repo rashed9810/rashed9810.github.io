@@ -1,0 +1,796 @@
+---
+title: 'Advanced traits and types'
+titleBn: 'Advanced trait আর type'
+summary: 'The trait and type tools that experienced Rust code uses every day: associated types (why Iterator has type Item), operator overloading with Add and friends, supertraits, the newtype pattern and the orphan rule, calling a method when two traits share a name, type aliases, and the never type !, which explains why continue and panic! fit anywhere.'
+summaryBn: 'অভিজ্ঞ Rust code রোজ যে trait আর type-এর হাতিয়ার ব্যবহার করে: associated type (Iterator-এ কেন type Item আছে), Add আর তার বন্ধুদের দিয়ে operator overloading, supertrait, newtype pattern আর orphan rule, দুটো trait-এর একই নামের method হলে কীভাবে ডাকবেন, type alias, আর never type !, যা ব্যাখ্যা করে continue আর panic! কেন যেকোনো জায়গায় বসে যায়।'
+description: 'Advanced Rust traits and types for beginners in English and Bangla: associated types vs generic parameters, operator overloading with std::ops (Add, Mul, AddAssign, Sum), supertraits, the newtype pattern, the orphan rule (E0117), fully qualified syntax for ambiguous methods (E0034), type aliases, and the never type, with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const addCode = `use std::ops::Add;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+impl Add for Point {
+    type Output = Point;
+    fn add(self, other: Point) -> Point {
+        Point { x: self.x + other.x, y: self.y + other.y }
+    }
+}
+
+fn main() {
+    let a = Point { x: 1, y: 2 };
+    let b = Point { x: 10, y: 20 };
+    let c = a + b;
+    println!("{c:?}");
+    println!("{}", a == Point { x: 1, y: 2 });
+}`;
+
+export const ambiguousFail = `trait English {
+    fn greet(&self) -> String;
+}
+
+trait Bangla {
+    fn greet(&self) -> String;
+}
+
+struct Student;
+
+impl English for Student {
+    fn greet(&self) -> String {
+        String::from("Hello")
+    }
+}
+
+impl Bangla for Student {
+    fn greet(&self) -> String {
+        String::from("নমস্কার")
+    }
+}
+
+fn main() {
+    let s = Student;
+    println!("{}", s.greet());
+}`;
+
+<En>
+
+**What you will learn**
+
+- **Associated types**: why `Iterator` says `type Item` instead of `Iterator<T>`
+- **Operator overloading**: making `+`, `*`, `+=` and `==` work for your own types
+- **Supertraits**: a trait that requires another trait
+- The **newtype pattern**, and the **orphan rule** it gets you around
+- **Fully qualified syntax** for when two traits have a method with the same name
+- **Type aliases**, and the **never type** `!`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Associated type**: `Iterator` কেন `Iterator<T>` না বলে `type Item` বলে
+- **Operator overloading**: নিজের type-এর জন্য `+`, `*`, `+=` আর `==` চালু করা
+- **Supertrait**: এমন trait যার আরেকটা trait লাগে
+- **Newtype pattern**, আর যে **orphan rule** এটা পাশ কাটাতে দেয়
+- দুটো trait-এর একই নামের method থাকলে **fully qualified syntax**
+- **Type alias**, আর **never type** `!`
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lessons 27 to 30 taught generics, traits, trait objects and the standard traits. This lesson fills in the pieces you have already **used** without writing yourself: `type Item` in `Iterator` (lesson 22), `type Output` in operators, and the `!` return type of `panic!`. Nothing here is magic; it is the same trait system, a level deeper.
+
+</En>
+<Bn>
+
+Lesson 27 থেকে 30 শিখিয়েছিল generic, trait, trait object আর standard trait। এই lesson সেই টুকরোগুলো পূরণ করে যা আপনি নিজে না লিখেই **ব্যবহার করেছেন**: `Iterator`-এর `type Item` (lesson 22), operator-এর `type Output`, আর `panic!`-এর `!` return type। এখানে কিছুই জাদু নয়; একই trait system, এক ধাপ গভীরে।
+
+</Bn>
+</Note>
+
+<H2 id="assoc" en="Associated types" bn="Associated type" />
+
+<En>
+
+An **associated type** is a type **slot inside a trait** that each implementation fills in once. `Iterator` has one: `type Item`. When you implement it, you say what `Item` is, and from then on every method of the trait knows it:
+
+</En>
+<Bn>
+
+একটা **associated type** হলো **trait-এর ভেতরের একটা type-এর খোপ**, যা প্রতিটা implementation একবার পূরণ করে। `Iterator`-এর একটা আছে: `type Item`। Implement করার সময় আপনি বলে দেন `Item` কী, আর তারপর থেকে trait-এর প্রতিটা method তা জানে:
+
+</Bn>
+
+```rust
+struct Countdown(u32);
+
+impl Iterator for Countdown {
+    type Item = u32;
+    fn next(&mut self) -> Option<u32> {
+        if self.0 == 0 {
+            None
+        } else {
+            self.0 -= 1;
+            Some(self.0 + 1)
+        }
+    }
+}
+
+fn main() {
+    let v: Vec<u32> = Countdown(3).collect();
+    println!("{v:?}");
+    let total: u32 = Countdown(4).sum();
+    println!("{total}");
+}
+```
+
+```text
+[3, 2, 1]
+10
+```
+
+<En>
+
+By writing only `next`, `Countdown` gets `collect`, `sum`, `map`, `filter` and dozens more for free, all typed correctly because they know `Item = u32`.
+
+Why not a generic trait, `Iterator<T>`? Because then one type could implement it **many times** (`Iterator<u32>` and `Iterator<String>`), and every call like `.next()` would need you to say which one. An associated type says: **for each type, there is exactly one answer**. A countdown yields `u32`s, full stop.
+
+</En>
+<Bn>
+
+শুধু `next` লিখেই `Countdown` বিনা খরচে পায় `collect`, `sum`, `map`, `filter` আর আরও ডজনখানেক, সবগুলোর type ঠিকঠাক, কারণ তারা জানে `Item = u32`।
+
+Generic trait, `Iterator<T>`, কেন নয়? কারণ তাহলে একটা type একে **অনেকবার** implement করতে পারত (`Iterator<u32>` আর `Iterator<String>`), আর `.next()`-এর মতো প্রতিটা call-এ আপনাকে বলতে হতো কোনটা। Associated type বলে: **প্রতিটা type-এর জন্য ঠিক একটা উত্তর**। একটা countdown `u32` দেয়, ব্যস।
+
+</Bn>
+
+<Figure caption={{ en: 'Associated type or generic parameter?', bn: 'Associated type না generic parameter?' }}>
+  <Compare sides={[
+    {
+      title: 'type Item',
+      tag: { en: 'associated type', bn: 'associated type' },
+      tone: 'good',
+      points: [
+        { en: 'One implementation per type', bn: 'প্রতি type-এ একটা implementation' },
+        { en: 'The implementer decides the type', bn: 'Implement যে করে সে type ঠিক করে' },
+        { en: 'Examples: Iterator::Item, Add::Output, Deref::Target', bn: 'উদাহরণ: Iterator::Item, Add::Output, Deref::Target' },
+      ],
+    },
+    {
+      title: 'Trait<T>',
+      tag: { en: 'generic parameter', bn: 'generic parameter' },
+      tone: 'good',
+      points: [
+        { en: 'Many implementations per type, one per T', bn: 'প্রতি type-এ অনেক implementation, প্রতি T-তে একটা' },
+        { en: 'The caller (or inference) picks T', bn: 'Caller (বা অনুমান) T বাছে' },
+        { en: 'Examples: From<T>, Add<Rhs>, PartialEq<Rhs>', bn: 'উদাহরণ: From<T>, Add<Rhs>, PartialEq<Rhs>' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="ops" en="Operator overloading" bn="Operator overloading" />
+
+<En>
+
+In Rust, operators are just **trait methods** with nice syntax. `a + b` means `Add::add(a, b)`; `a == b` means `PartialEq::eq(&a, &b)`. Implement the trait from `std::ops` and the operator works for your type:
+
+| operator | trait | method |
+| --- | --- | --- |
+| `a + b`, `a - b`, `a * b`, `a / b`, `a % b` | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `add`, `sub`, ... |
+| `-a`, `!a` | `Neg`, `Not` | `neg`, `not` |
+| `a += b` (and `-=` ...) | `AddAssign` (and `SubAssign` ...) | `add_assign` |
+| `a == b`, `a < b` | `PartialEq`, `PartialOrd` | `eq`, `partial_cmp` |
+| `a[i]` | `Index`, `IndexMut` | `index` |
+
+Step through `a + b` for a `Point`:
+
+</En>
+<Bn>
+
+Rust-এ operator স্রেফ সুন্দর লেখার **trait method**। `a + b` মানে `Add::add(a, b)`; `a == b` মানে `PartialEq::eq(&a, &b)`। `std::ops` থেকে trait-টা implement করুন, আপনার type-এ operator কাজ করবে:
+
+| operator | trait | method |
+| --- | --- | --- |
+| `a + b`, `a - b`, `a * b`, `a / b`, `a % b` | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `add`, `sub`, ... |
+| `-a`, `!a` | `Neg`, `Not` | `neg`, `not` |
+| `a += b` (আর `-=` ...) | `AddAssign` (আর `SubAssign` ...) | `add_assign` |
+| `a == b`, `a < b` | `PartialEq`, `PartialOrd` | `eq`, `partial_cmp` |
+| `a[i]` | `Index`, `IndexMut` | `index` |
+
+একটা `Point`-এর জন্য `a + b` ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'a + b is a call to Add::add.', bn: 'a + b হলো Add::add-এর একটা call।' }} hint={{ en: 'Point is Copy, so a and b are still usable after the +.', bn: 'Point Copy, তাই + এর পরেও a আর b ব্যবহার করা যায়।' }}>
+<CodeTrace
+  code={addCode}
+  steps={[
+    { line: [17, 18], title: { en: 'Two points', bn: 'দুটো point' }, note: { en: 'Small structs of two i32s, entirely on the stack.', bn: 'দুটো i32-এর ছোট struct, পুরোটাই stack-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point', value: '{1, 2}', state: 'new' }, { name: 'b', type: 'Point', value: '{10, 20}', state: 'new' }] }] },
+    { line: [19, 11], title: { en: 'a + b calls add', bn: 'a + b add ডাকে' }, note: { en: 'The compiler rewrites a + b as Add::add(a, b). Because Point is Copy, self and other are copies; a and b stay valid.', bn: 'Compiler a + b-কে Add::add(a, b) হিসেবে নতুন করে লেখে। Point Copy বলে self আর other হলো copy; a আর b বৈধ থাকে।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point', value: '{1, 2}' }, { name: 'b', type: 'Point', value: '{10, 20}' }] }, { fn: 'Point::add', vars: [{ name: 'self', type: 'Point', value: '{1, 2}', state: 'new' }, { name: 'other', type: 'Point', value: '{10, 20}', state: 'new' }] }] },
+    { line: [10, 12], title: { en: 'Build the Output', bn: 'Output বানানো' }, note: { en: 'type Output = Point says what + produces. Here: a new Point, field by field.', bn: 'type Output = Point বলে + কী বানায়। এখানে: field ধরে ধরে একটা নতুন Point।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point', value: '{1, 2}' }, { name: 'b', type: 'Point', value: '{10, 20}' }] }, { fn: 'Point::add', vars: [{ name: 'self', type: 'Point', value: '{1, 2}' }, { name: 'other', type: 'Point', value: '{10, 20}' }, { name: 'return', type: 'Point', value: '{11, 22}', state: 'new' }] }] },
+    { line: [19, 20], title: { en: 'c is the result', bn: 'c হলো ফল' }, tone: 'ok', note: { en: 'add returns, and c holds the new point.', bn: 'add ফেরত আসে, আর c নতুন point ধরে রাখে।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point', value: '{1, 2}' }, { name: 'b', type: 'Point', value: '{10, 20}' }, { name: 'c', type: 'Point', value: '{11, 22}', state: 'new' }] }], print: 'Point { x: 11, y: 22 }\n' },
+    { line: [3, 21], tone: 'ok', note: { en: '== works because of #[derive(PartialEq)]: the derive writes the eq method for you, comparing field by field.', bn: '== চলে #[derive(PartialEq)]-এর কারণে: derive আপনার হয়ে eq method লিখে দেয়, field ধরে ধরে তুলনা করে।' }, print: 'true\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+`Add` actually has a **generic parameter with a default**: `trait Add<Rhs = Self>`. When you write `impl Add for Point`, `Rhs` defaults to `Point`. You can choose a different right-hand side, as you will in exercise 1 with `Point * 10`. So `Add` uses **both** tools from the comparison above: `Rhs` is a generic parameter (many right-hand sides are possible), while `Output` is an associated type (for each choice, one result type).
+
+Overload operators only when the meaning is obvious: adding points, money or vectors. If a reader has to guess what `student + course` does, write a method with a clear name instead.
+
+</En>
+<Bn>
+
+`Add`-এর আসলে একটা **default-সহ generic parameter** আছে: `trait Add<Rhs = Self>`। `impl Add for Point` লিখলে `Rhs` default-এ `Point` হয়। ডান পাশে অন্য কিছুও বাছতে পারেন, যেমন exercise 1-এ `Point * 10` দিয়ে করবেন। তাই `Add` ওপরের তুলনার **দুটো** হাতিয়ারই ব্যবহার করে: `Rhs` একটা generic parameter (অনেক রকম ডান পাশ সম্ভব), আর `Output` একটা associated type (প্রতিটা বাছাইয়ে একটা ফলের type)।
+
+Operator overload করুন শুধু যখন মানে স্পষ্ট: point, টাকা বা vector যোগ। `student + course` কী করে তা পাঠককে আন্দাজ করতে হলে বদলে পরিষ্কার নামের একটা method লিখুন।
+
+</Bn>
+
+<H2 id="supertraits" en="Supertraits" bn="Supertrait" />
+
+<En>
+
+Sometimes a trait only makes sense for types that already have another trait. Write `trait Badge: fmt::Display` to say "to implement `Badge`, you must also implement `Display`". Then `Badge`'s default methods can use `{self}`:
+
+</En>
+<Bn>
+
+কখনো একটা trait-এর মানে দাঁড়ায় শুধু সেই type-এর জন্য, যাদের আগে থেকেই আরেকটা trait আছে। লিখুন `trait Badge: fmt::Display`, মানে "`Badge` implement করতে হলে `Display`-ও implement করতে হবে"। তাহলে `Badge`-এর default method `{self}` ব্যবহার করতে পারে:
+
+</Bn>
+
+```rust
+use std::fmt;
+
+trait Badge: fmt::Display {
+    fn badge(&self) -> String {
+        format!("[ {self} ]")
+    }
+}
+
+struct Student {
+    name: String,
+    roll: u32,
+}
+
+impl fmt::Display for Student {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} (roll {})", self.name, self.roll)
+    }
+}
+
+impl Badge for Student {}
+
+fn main() {
+    let s = Student { name: String::from("Mitu"), roll: 7 };
+    println!("{}", s.badge());
+}
+```
+
+```text
+[ Mitu (roll 7) ]
+```
+
+<En>
+
+`impl Badge for Student {}` is empty because `badge` has a default body. If you try `impl Badge for Teacher {}` for a type with no `Display`, the compiler refuses: `` E0277: `Teacher` doesn't implement `std::fmt::Display` ``. You already know a famous supertrait: `Copy: Clone`, every `Copy` type must also be `Clone` (lesson 30).
+
+</En>
+<Bn>
+
+`impl Badge for Student {}` খালি, কারণ `badge`-এর একটা default body আছে। `Display` নেই এমন type-এর জন্য `impl Badge for Teacher {}` চেষ্টা করলে compiler মানে না: `` E0277: `Teacher` doesn't implement `std::fmt::Display` ``। একটা বিখ্যাত supertrait আপনি আগেই জানেন: `Copy: Clone`, প্রতিটা `Copy` type-কে `Clone`-ও হতে হয় (lesson 30)।
+
+</Bn>
+
+<H2 id="newtype" en="The newtype pattern and the orphan rule" bn="Newtype pattern আর orphan rule" />
+
+<En>
+
+The **orphan rule** says: you may implement a trait for a type only if **the trait or the type is defined in your crate**. `Display` comes from `std` and so does `Vec`, so this is refused:
+
+</En>
+<Bn>
+
+**Orphan rule** বলে: একটা type-এর জন্য trait implement করতে পারবেন শুধু যদি **trait বা type-এর কোনো একটা আপনার crate-এ বানানো** হয়। `Display` আসে `std` থেকে, `Vec`-ও তাই, তাই এটা বাতিল:
+
+</Bn>
+
+```text
+impl fmt::Display for Vec<String> { ... }
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  = note: define and implement a trait or new type instead
+```
+
+<Note kind="why">
+<En>
+
+Without this rule, two crates could each write their own `impl Display for Vec<String>`, and a program using both would have two conflicting answers. The orphan rule guarantees there is never more than one implementation of a trait for a type.
+
+</En>
+<Bn>
+
+এই নিয়ম না থাকলে দুটো crate প্রত্যেকে নিজের `impl Display for Vec<String>` লিখতে পারত, আর দুটোই ব্যবহার করা program-এ দুটো পরস্পরবিরোধী উত্তর থাকত। Orphan rule নিশ্চিত করে একটা type-এর জন্য একটা trait-এর কখনো একটার বেশি implementation থাকবে না।
+
+</Bn>
+</Note>
+
+<En>
+
+The compiler's note already tells you the fix: a **newtype**, a tuple struct with one field that wraps the outside type. The wrapper is yours, so you may implement anything for it:
+
+</En>
+<Bn>
+
+Compiler-এর note-ই সমাধান বলে দেয়: একটা **newtype**, এক field-এর একটা tuple struct, যা বাইরের type-কে মুড়ে রাখে। Wrapper-টা আপনার, তাই এর জন্য যা খুশি implement করতে পারেন:
+
+</Bn>
+
+```rust
+use std::fmt;
+
+struct Names(Vec<String>);
+
+impl fmt::Display for Names {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "[{}]", self.0.join(", "))
+    }
+}
+
+fn main() {
+    let names = Names(vec![String::from("Mitu"), String::from("Rafi")]);
+    println!("{names}");
+    println!("{} names", names.0.len());
+}
+```
+
+```text
+[Mitu, Rafi]
+2 names
+```
+
+<En>
+
+A newtype has **zero runtime cost**: `Names` is exactly as big as the `Vec` inside it. Its second superpower is **type safety**. `struct Meters(f64)` and `struct Feet(f64)` are both just numbers in memory, but they are different types, so passing `Feet` to a function that wants `Meters` is a compile error (`expected Meters, found Feet`) instead of a fence that is three times too short.
+
+</En>
+<Bn>
+
+Newtype-এর **runtime খরচ শূন্য**: `Names` ঠিক তার ভেতরের `Vec`-এর সমান বড়। এর দ্বিতীয় শক্তি হলো **type safety**। `struct Meters(f64)` আর `struct Feet(f64)` memory-তে দুটোই স্রেফ সংখ্যা, কিন্তু আলাদা type, তাই `Meters` চাওয়া function-এ `Feet` দেওয়া একটা compile error (`expected Meters, found Feet`), তিনগুণ ছোট একটা বেড়া নয়।
+
+</Bn>
+
+<H2 id="fq" en="Two traits, one method name" bn="দুটো trait, একই method-এর নাম" />
+
+<En>
+
+If a type implements two traits that both have `greet`, then `s.greet()` is ambiguous: error E0034, `multiple applicable items in scope`. Name the trait to choose:
+
+</En>
+<Bn>
+
+একটা type যদি দুটো trait implement করে যাদের দুটোরই `greet` আছে, তাহলে `s.greet()` অস্পষ্ট: error E0034, `multiple applicable items in scope`। বাছতে trait-এর নাম বলুন:
+
+</Bn>
+
+```rust
+trait English {
+    fn greet(&self) -> String;
+}
+
+trait Bangla {
+    fn greet(&self) -> String;
+}
+
+struct Student;
+
+impl English for Student {
+    fn greet(&self) -> String {
+        String::from("Hello")
+    }
+}
+
+impl Bangla for Student {
+    fn greet(&self) -> String {
+        String::from("নমস্কার")
+    }
+}
+
+fn main() {
+    let s = Student;
+    println!("{}", English::greet(&s));
+    println!("{}", <Student as Bangla>::greet(&s));
+}
+```
+
+```text
+Hello
+নমস্কার
+```
+
+<En>
+
+`English::greet(&s)` is usually enough, because `&s` tells Rust the type. The full form, `<Type as Trait>::method(...)`, is called **fully qualified syntax**; you need it for functions with no `self`, where nothing else tells Rust which type you mean.
+
+</En>
+<Bn>
+
+`English::greet(&s)` সাধারণত যথেষ্ট, কারণ `&s` Rust-কে type বলে দেয়। পুরো রূপ, `<Type as Trait>::method(...)`, কে বলে **fully qualified syntax**; `self` ছাড়া function-এর জন্য এটা লাগে, যেখানে Rust-কে কোন type বোঝাচ্ছেন তা বলার আর কিছু নেই।
+
+</Bn>
+
+<H2 id="alias-never" en="Type aliases and the never type" bn="Type alias আর never type" />
+
+<En>
+
+A **type alias** gives a long type a short name. It does **not** create a new type (unlike a newtype); it is just another name for the same thing. The classic use is a `Result` with your error type filled in, which is what `std::io::Result<T>` is:
+
+</En>
+<Bn>
+
+একটা **type alias** লম্বা একটা type-কে ছোট একটা নাম দেয়। এটা নতুন type **বানায় না** (newtype-এর মতো নয়); একই জিনিসের স্রেফ আরেকটা নাম। এর ক্লাসিক ব্যবহার হলো আপনার error type বসানো একটা `Result`, ঠিক যা `std::io::Result<T>`:
+
+</Bn>
+
+```text
+type Result<T> = std::result::Result<T, MarksError>;
+
+fn parse_mark(s: &str) -> Result<u32> { ... }
+```
+
+<En>
+
+The **never type**, written `!`, is the type of an expression that **never produces a value**: `panic!`, `continue`, `break`, `return`, an endless `loop`, or a function like `fn fail(..) -> !` that always panics or exits. Because a `!` value can never exist, Rust lets it stand in for **any** type. That is why this `match` compiles even though one arm is a `u32` and the other is `continue`:
+
+</En>
+<Bn>
+
+**Never type**, লেখা হয় `!`, হলো এমন expression-এর type যা **কখনো কোনো value দেয় না**: `panic!`, `continue`, `break`, `return`, একটা অন্তহীন `loop`, বা `fn fail(..) -> !`-এর মতো function যা সবসময় panic করে বা বেরিয়ে যায়। একটা `!` value কখনো থাকতে পারে না বলে Rust একে **যেকোনো** type-এর জায়গায় বসতে দেয়। এ কারণেই এই `match` compile হয়, যদিও একটা arm `u32` আর অন্যটা `continue`:
+
+</Bn>
+
+```rust
+fn fail(msg: &str) -> ! {
+    panic!("fatal: {msg}");
+}
+
+fn main() {
+    let inputs = ["85", "abc", "72", "-5"];
+    let mut total = 0;
+    for s in inputs {
+        let n: u32 = match s.parse() {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+        total += n;
+    }
+    println!("total = {total}");
+    let ok = total > 0;
+    let checked: u32 = if ok { total } else { fail("no marks") };
+    println!("checked = {checked}");
+}
+```
+
+```text
+total = 157
+checked = 157
+```
+
+<En>
+
+`"abc"` and `"-5"` cannot be parsed as `u32`, so they hit `continue`, and only 85 + 72 is counted. In the `if`, one branch is a `u32` and the other is `fail(..)`, of type `!`, which fits as a `u32` too. `unwrap()` and `expect()` rely on this as well: their panic branch has type `!`.
+
+</En>
+<Bn>
+
+`"abc"` আর `"-5"`-কে `u32` হিসেবে parse করা যায় না, তাই এরা `continue`-তে পড়ে, আর শুধু 85 + 72 গোনা হয়। `if`-এ একটা branch `u32` আর অন্যটা `fail(..)`, যার type `!`, যা `u32` হিসেবেও খাপ খায়। `unwrap()` আর `expect()`-ও এর ওপর নির্ভর করে: তাদের panic branch-এর type `!`।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Fighting the orphan rule** (E0117). Wrap the outside type in a newtype, or define your own trait.
+- **Expecting a type alias to add safety.** `type Meters = f64;` and `type Feet = f64;` are the **same** type, so they mix freely. Use newtypes for safety.
+- **Forgetting `type Output`** when implementing `Add`: the compiler says the item is missing. Every operator trait needs it.
+- **Taking `self` by value for a non-`Copy` type** in `Add`: `a + b` then moves `a` and `b`. That is often fine (like `String + &str`), but derive `Copy` for small value types like points and money.
+- **Ambiguous method names** (E0034): call `Trait::method(&value)`.
+
+</En>
+<Bn>
+
+- **Orphan rule-এর সাথে লড়াই** (E0117)। বাইরের type-কে একটা newtype-এ মুড়ুন, বা নিজের trait বানান।
+- **Type alias থেকে safety আশা করা।** `type Meters = f64;` আর `type Feet = f64;` **একই** type, তাই অবাধে মিশে যায়। Safety-র জন্য newtype নিন।
+- `Add` implement করার সময় **`type Output` ভুলে যাওয়া**: compiler বলে item-টা নেই। প্রতিটা operator trait-এর এটা লাগে।
+- `Add`-এ **non-`Copy` type-এর `self` by value নেওয়া**: তখন `a + b` `a` আর `b` move করে। প্রায়ই ঠিক আছে (যেমন `String + &str`), কিন্তু point আর টাকার মতো ছোট value type-এ `Copy` derive করুন।
+- **অস্পষ্ট method-এর নাম** (E0034): `Trait::method(&value)` ডাকুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Make `Point { x: 2, y: 3 } * 10` give `Point { x: 20, y: 30 }`. The right-hand side is an `i32`, not a `Point`.
+
+</En>
+<Bn>
+
+`Point { x: 2, y: 3 } * 10`-কে `Point { x: 20, y: 30 }` বানান। ডান পাশটা একটা `i32`, `Point` নয়।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::ops::Mul;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+impl Mul<i32> for Point {
+    type Output = Point;
+    fn mul(self, k: i32) -> Point {
+        Point { x: self.x * k, y: self.y * k }
+    }
+}
+
+fn main() {
+    let p = Point { x: 2, y: 3 };
+    println!("{:?}", p * 10);
+}
+```
+
+<En>
+
+`Mul<i32>` sets the generic parameter `Rhs` to `i32`. Note that `10 * p` would still not compile: that would be `Mul<Point> for i32`, a separate implementation (which you are allowed to write, because `Point` is yours).
+
+</En>
+<Bn>
+
+`Mul<i32>` generic parameter `Rhs`-কে `i32` করে। খেয়াল করুন `10 * p` তবুও compile হবে না: সেটা হতো `Mul<Point> for i32`, আলাদা একটা implementation (যা লেখার অনুমতি আছে, কারণ `Point` আপনার)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Make a newtype `Marks(Vec<u32>)` with a method `average(&self) -> f64`, and implement `Display` so that `Marks(vec![85, 72, 40])` prints `85 / 72 / 40 (average 65.7)`.
+
+</En>
+<Bn>
+
+একটা newtype `Marks(Vec<u32>)` বানান, যার একটা method `average(&self) -> f64`, আর `Display` implement করুন যাতে `Marks(vec![85, 72, 40])` print করে `85 / 72 / 40 (average 65.7)`।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::fmt;
+
+struct Marks(Vec<u32>);
+
+impl Marks {
+    fn average(&self) -> f64 {
+        let total: u32 = self.0.iter().sum();
+        total as f64 / self.0.len() as f64
+    }
+}
+
+impl fmt::Display for Marks {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let parts: Vec<String> = self.0.iter().map(|m| m.to_string()).collect();
+        write!(f, "{} (average {:.1})", parts.join(" / "), self.average())
+    }
+}
+
+fn main() {
+    let m = Marks(vec![85, 72, 40]);
+    println!("{m}");
+}
+```
+
+<En>
+
+You could not write `impl Display for Vec<u32>` (orphan rule), but `Marks` is yours. The newtype also gives the numbers a **meaning**: a function that takes `Marks` cannot be handed a list of roll numbers by mistake.
+
+</En>
+<Bn>
+
+`impl Display for Vec<u32>` লিখতে পারতেন না (orphan rule), কিন্তু `Marks` আপনার। Newtype সংখ্যাগুলোকে একটা **মানে**-ও দেয়: `Marks` নেওয়া একটা function-কে ভুল করে roll number-এর তালিকা দেওয়া যায় না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Make a money type `Taka(u64)` that supports `+`, `+=`, `.sum()` on an iterator of `Taka`, and prints as `৳1250`. This program should work and print `fees: ৳1150` then `with library fine: ৳1250`:
+
+</En>
+<Bn>
+
+একটা টাকার type `Taka(u64)` বানান, যা `+`, `+=`, `Taka`-র iterator-এ `.sum()` সমর্থন করে, আর print হয় `৳1250` হিসেবে। এই program চলা উচিত আর print করা উচিত `fees: ৳1150`, তারপর `with library fine: ৳1250`:
+
+</Bn>
+
+```text
+fn main() {
+    let fees = vec![Taka(500), Taka(250), Taka(400)];
+    let mut total: Taka = fees.iter().copied().sum();
+    println!("fees: {total}");
+    total += Taka(100);
+    println!("with library fine: {total}");
+}
+```
+
+<Reveal kind="hint">
+<En>
+
+You need four impls: `Add`, `AddAssign` (from `std::ops`), `Sum` (from `std::iter`), and `Display`. `Sum` has one method: `fn sum<I: Iterator<Item = Taka>>(iter: I) -> Taka`. Notice the associated type in the bound: "any iterator whose `Item` is `Taka`". `fold` with your `+` does the rest.
+
+</En>
+<Bn>
+
+চারটে impl লাগবে: `Add`, `AddAssign` (`std::ops` থেকে), `Sum` (`std::iter` থেকে), আর `Display`। `Sum`-এর একটা method: `fn sum<I: Iterator<Item = Taka>>(iter: I) -> Taka`। Bound-এ associated type খেয়াল করুন: "যেকোনো iterator যার `Item` হলো `Taka`"। আপনার `+`-সহ `fold` বাকিটা করে।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use std::fmt;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Taka(u64);
+
+impl Add for Taka {
+    type Output = Taka;
+    fn add(self, other: Taka) -> Taka {
+        Taka(self.0 + other.0)
+    }
+}
+
+impl AddAssign for Taka {
+    fn add_assign(&mut self, other: Taka) {
+        self.0 += other.0;
+    }
+}
+
+impl Sum for Taka {
+    fn sum<I: Iterator<Item = Taka>>(iter: I) -> Taka {
+        iter.fold(Taka(0), |acc, t| acc + t)
+    }
+}
+
+impl fmt::Display for Taka {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "৳{}", self.0)
+    }
+}
+
+fn main() {
+    let fees = vec![Taka(500), Taka(250), Taka(400)];
+    let mut total: Taka = fees.iter().copied().sum();
+    println!("fees: {total}");
+    total += Taka(100);
+    println!("with library fine: {total}");
+}
+```
+
+<En>
+
+`.copied()` turns an iterator of `&Taka` into one of `Taka` (fine because `Taka` is `Copy`). Storing money as a whole number of taka (or of paisa) in a newtype, instead of a bare `f64`, avoids rounding errors and stops anyone from adding taka to, say, a roll number. Real finance code works exactly this way.
+
+</En>
+<Bn>
+
+`.copied()` `&Taka`-র iterator-কে `Taka`-র iterator বানায় (ঠিক আছে, কারণ `Taka` `Copy`)। টাকাকে খালি `f64`-এর বদলে একটা newtype-এ পূর্ণ সংখ্যার টাকা (বা পয়সা) হিসেবে রাখলে রাউন্ডিং-এর ভুল এড়ানো যায়, আর কেউ টাকার সাথে ধরুন একটা roll number যোগ করতে পারে না। আসল অর্থ-সংক্রান্ত code ঠিক এভাবেই কাজ করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={ambiguousFail}
+  options={[
+    { en: 'Both traits have a greet method, so s.greet() is ambiguous (E0034)', bn: 'দুটো trait-এরই greet method আছে, তাই s.greet() অস্পষ্ট (E0034)' },
+    { en: 'A struct may implement only one trait', bn: 'একটা struct শুধু একটা trait implement করতে পারে' },
+    { en: 'Bangla text cannot be returned from a trait method', bn: 'Trait method থেকে বাংলা লেখা ফেরত দেওয়া যায় না' },
+  ]}
+  answer={0}
+  why={{ en: 'Write English::greet(&s) or <Student as Bangla>::greet(&s) to say which one you mean.', bn: 'কোনটা বোঝাচ্ছেন বলতে লিখুন English::greet(&s) বা <Student as Bangla>::greet(&s)।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why can you not write impl Display for Vec<String> in your own crate?', bn: 'নিজের crate-এ কেন impl Display for Vec<String> লেখা যায় না?' }}
+  options={[
+    { en: 'Both the trait and the type come from other crates (the orphan rule)', bn: 'Trait আর type দুটোই অন্য crate থেকে আসে (orphan rule)' },
+    { en: 'Vec already implements Display', bn: 'Vec আগে থেকেই Display implement করে' },
+    { en: 'Display can only be derived', bn: 'Display শুধু derive করা যায়' },
+  ]}
+  answer={0}
+  why={{ en: 'At least one of them must be yours, so two crates can never give conflicting impls. Wrap the Vec in a newtype.', bn: 'অন্তত একটা আপনার হতে হবে, যাতে দুটো crate কখনো পরস্পরবিরোধী impl দিতে না পারে। Vec-কে একটা newtype-এ মুড়ুন।' }}
+/>
+
+<Quiz
+  q={{ en: 'In `let n: u32 = match s.parse() { Ok(n) => n, Err(_) => continue };`, why is continue allowed where a u32 is expected?', bn: '`let n: u32 = match s.parse() { Ok(n) => n, Err(_) => continue };`-এ যেখানে u32 চাওয়া সেখানে continue কেন চলে?' }}
+  options={[
+    { en: 'continue has the never type !, which fits any type because it never produces a value', bn: 'continue-এর type হলো never type !, যা যেকোনো type-এ খাপ খায় কারণ এটা কখনো value দেয় না' },
+    { en: 'continue returns 0 by default', bn: 'continue default-এ 0 ফেরত দেয়' },
+    { en: 'match arms do not need matching types', bn: 'match arm-এর type মেলার দরকার নেই' },
+  ]}
+  answer={0}
+  why={{ en: 'Control never reaches the end of that arm, so its type does not matter. The same goes for panic!, return, break and unwrap\'s panic branch.', bn: 'Control কখনো ওই arm-এর শেষে পৌঁছায় না, তাই তার type-এ কিছু যায় আসে না। panic!, return, break আর unwrap-এর panic branch-এর বেলাতেও তাই।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- An **associated type** (`type Item`) means one implementation per type; a **generic parameter** (`Trait<T>`) allows one per `T`.
+- Operators are trait methods from `std::ops`: implement `Add` (with `type Output`), `AddAssign` and friends, and derive `PartialEq`/`PartialOrd` for comparisons.
+- `trait A: B` is a **supertrait**: implementing `A` requires `B`, and `A`'s methods may use `B`'s.
+- The **orphan rule** needs the trait or the type to be yours; a **newtype** wrapper solves it at zero cost and adds type safety.
+- `Trait::method(&x)` resolves name clashes. `type` aliases are just names. `!` is the type of things that never return, and it fits anywhere.
+
+</En>
+<Bn>
+
+- **Associated type** (`type Item`) মানে প্রতি type-এ একটা implementation; **generic parameter** (`Trait<T>`) প্রতি `T`-তে একটা করতে দেয়।
+- Operator হলো `std::ops`-এর trait method: `Add` (`type Output`-সহ), `AddAssign` আর বন্ধুদের implement করুন, আর তুলনার জন্য `PartialEq`/`PartialOrd` derive করুন।
+- `trait A: B` একটা **supertrait**: `A` implement করতে `B` লাগে, আর `A`-র method `B`-র method ব্যবহার করতে পারে।
+- **Orphan rule**-এ trait বা type আপনার হতে হয়; একটা **newtype** wrapper শূন্য খরচে এর সমাধান করে আর type safety যোগ করে।
+- `Trait::method(&x)` নামের সংঘাত মেটায়। `type` alias স্রেফ নাম। `!` হলো কখনো return না করা জিনিসের type, আর এটা যেকোনো জায়গায় খাপ খায়।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** macros. You have used `println!`, `vec!` and `#[derive]` since lesson 1; now you will write your own `macro_rules!` and see what derive macros really generate.
+
+</En>
+<Bn>
+
+**পরের lesson:** macro। Lesson 1 থেকেই `println!`, `vec!` আর `#[derive]` ব্যবহার করছেন; এবার নিজের `macro_rules!` লিখবেন আর দেখবেন derive macro আসলে কী বানায়।
+
+</Bn>

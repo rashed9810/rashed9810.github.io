@@ -1,0 +1,763 @@
+---
+title: 'Where to go next'
+titleBn: 'এরপর কোথায়'
+summary: 'You finished all 50 lessons. This last one reviews the whole course in one small program, then shows how to keep growing: which books to read next, where to practise, how to let Clippy teach you, which direction to pick (web, command-line tools, embedded, WebAssembly, games, systems), how to ask good questions, and where the Rust community meets.'
+summaryBn: 'আপনি 50টা lesson-ই শেষ করেছেন। এই শেষ lesson একটা ছোট্ট program-এ পুরো course ঝালিয়ে নেয়, তারপর দেখায় কীভাবে এগোতে থাকবেন: এরপর কোন বই পড়বেন, কোথায় অনুশীলন করবেন, Clippy-কে দিয়ে কীভাবে শিখবেন, কোন দিকে যাবেন (web, command-line tool, embedded, WebAssembly, game, systems), কীভাবে ভালো প্রশ্ন করবেন, আর Rust community কোথায় জড়ো হয়।'
+description: 'What to do after a beginner Rust course, in English and Bangla: a one-program review of ownership, borrowing, enums, traits, Result, Option and iterators, practising with Rustlings and Exercism, learning from cargo clippy, the next books (Rust by Example, the Rustonomicon, Rust Atomics and Locks), paths into web, CLI, embedded, WebAssembly, games and systems programming, asking good questions with the Playground, and the Rust community.'
+minutes: 25
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const reviewCode = `enum Grade {
+    Pass(u32),
+    Fail,
+}
+
+trait Describe {
+    fn describe(&self) -> String;
+}
+
+impl Describe for Grade {
+    fn describe(&self) -> String {
+        match self {
+            Grade::Pass(m) => format!("pass ({m})"),
+            Grade::Fail => String::from("fail"),
+        }
+    }
+}
+
+fn parse(t: &str) -> Result<u32, std::num::ParseIntError> {
+    t.trim().parse()
+}
+
+fn main() {
+    let input = String::from("72, 35, x, 90");
+    let grades: Vec<Grade> = input
+        .split(',')
+        .filter_map(|t| parse(t).ok())
+        .map(|m| if m >= 40 { Grade::Pass(m) } else { Grade::Fail })
+        .collect();
+    for g in &grades {
+        println!("{}", g.describe());
+    }
+    let best = grades
+        .iter()
+        .filter_map(|g| match g {
+            Grade::Pass(m) => Some(*m),
+            Grade::Fail => None,
+        })
+        .max();
+    println!("best: {best:?}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- A **review** of the whole course, packed into one 40-line program
+- How to **practise** so the knowledge sticks: Rustlings, Exercism, your own projects
+- How **Clippy** turns every warning into a small lesson
+- The **books** worth reading next, from beginner to expert
+- Which **direction** to choose: web, command-line tools, embedded, WebAssembly, games, systems
+- How to **ask a good question**, and where the Rust **community** meets
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- পুরো course-এর একটা **ঝালাই**, 40 লাইনের একটা program-এ ভরা
+- কীভাবে **অনুশীলন** করলে শেখাটা মনে থাকে: Rustlings, Exercism, নিজের project
+- **Clippy** কীভাবে প্রতিটা warning-কে একটা ছোট্ট পাঠ বানিয়ে দেয়
+- এরপর পড়ার মতো **বই**, শিক্ষানবিশ থেকে বিশেষজ্ঞ পর্যন্ত
+- কোন **দিকে** যাবেন: web, command-line tool, embedded, WebAssembly, game, systems
+- কীভাবে **ভালো প্রশ্ন** করবেন, আর Rust **community** কোথায় জড়ো হয়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 1 you printed "Hello, world!". Since then you have met ownership and borrowing (Part 3), structs, enums and pattern matching (Part 4), error handling and collections (Parts 5 and 6), generics, traits and lifetimes (Part 8), closures and iterators, smart pointers, testing, threads, async, four real projects, and the advanced corners of the language. That is the whole core of Rust. What is left is **practice**.
+
+</En>
+<Bn>
+
+Lesson 1-এ আপনি "Hello, world!" print করেছিলেন। তারপর থেকে দেখেছেন ownership আর borrowing (Part 3), struct, enum আর pattern matching (Part 4), error handling আর collection (Part 5 ও 6), generic, trait আর lifetime (Part 8), closure আর iterator, smart pointer, testing, thread, async, চারটে আসল project, আর ভাষার advanced কোণগুলো। এটাই Rust-এর পুরো মূল অংশ। বাকি আছে শুধু **অনুশীলন**।
+
+</Bn>
+</Note>
+
+<H2 id="review" en="The whole course in one program" bn="এক program-এ পুরো course" />
+
+<Note kind="analogy">
+<En>
+
+Learning to drive works the same way. The driving school teaches the steering, the gears, the mirrors and the rules one at a time. Passing the test means you can use them **together**, without thinking about each one. Then you actually learn to drive, on real roads, over the next year. You have just passed the test.
+
+</En>
+<Bn>
+
+গাড়ি চালানো শেখাও এভাবেই হয়। Driving school একটা একটা করে শেখায় steering, gear, আয়না আর নিয়ম। পরীক্ষায় পাশ মানে আপনি এগুলো **একসাথে** ব্যবহার করতে পারেন, আলাদা করে প্রতিটা নিয়ে না ভেবে। তারপর আসল রাস্তায়, পরের এক বছর ধরে, সত্যিকারের চালানো শেখেন। আপনি এইমাত্র পরীক্ষায় পাশ করলেন।
+
+</Bn>
+</Note>
+
+<En>
+
+Here is a small program that reads marks from text and grades them. Almost every idea from the course is in it. Step through it and name each one before you read the note.
+
+</En>
+<Bn>
+
+এই হলো একটা ছোট্ট program, যা লেখা থেকে নম্বর পড়ে grade দেয়। Course-এর প্রায় প্রতিটা ধারণা এতে আছে। ধাপে ধাপে এগোন, আর note পড়ার আগে প্রতিটা ধারণার নাম নিজে বলুন।
+
+</Bn>
+
+<Figure caption={{ en: 'One program, eight parts of the course: enums, traits, Result, Option, iterators, borrowing, the heap, and drop.', bn: 'এক program, course-এর আটটা অংশ: enum, trait, Result, Option, iterator, borrowing, heap আর drop।' }} hint={{ en: 'Watch the heap: input and grades are the only two allocations that live to the end.', bn: 'Heap খেয়াল করুন: শেষ পর্যন্ত বাঁচে শুধু input আর grades, এই দুটো allocation।' }}>
+<CodeTrace
+  code={reviewCode}
+  steps={[
+    { line: 24, title: { en: 'An owned String', bn: 'একটা নিজস্ব String' }, note: { en: 'Ownership (lessons 8 and 9): input owns its text on the heap. When input goes away, so does the text.', bn: 'Ownership (lesson 8 ও 9): input heap-এ তার লেখার মালিক। input চলে গেলে লেখাটাও যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: 'len 13', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'input text', bn: 'input-এর লেখা' }, cells: ['72, 35, x, 90'], state: 'new' }] },
+    { line: [26, 27, 19, 20], title: { en: 'Borrowed slices, a Result', bn: 'ধার করা slice, একটা Result' }, tone: 'warn', note: { en: 'split hands out &str slices that borrow from input: no copying (lesson 11). parse returns a Result (lesson 16). For " x" it is Err, .ok() turns that into None (lesson 14), and filter_map quietly drops it.', bn: 'split ধার করা &str slice দেয়, input থেকেই: কোনো copy নয় (lesson 11)। parse একটা Result ফেরত দেয় (lesson 16)। " x"-এর জন্য সেটা Err, .ok() তাকে None বানায় (lesson 14), আর filter_map চুপচাপ বাদ দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: 'len 13', to: 'h1' }] }, { fn: 'parse', vars: [{ name: 't', type: '&str', value: '" x"', to: 'h1', state: 'new' }, { name: 'return', type: 'Result', value: 'Err(InvalidDigit)', state: 'new' }] }] },
+    { line: [28, 29], title: { en: 'Enums and collect', bn: 'Enum আর collect' }, tone: 'ok', note: { en: 'The closure in map builds an enum value for each number (lessons 14 and 21). Nothing runs until collect pulls the items through and builds a Vec on the heap (lesson 22).', bn: 'map-এর closure প্রতিটা সংখ্যার জন্য একটা enum value বানায় (lesson 14 ও 21)। collect item-গুলো টেনে নিয়ে heap-এ একটা Vec না বানানো পর্যন্ত কিছুই চলে না (lesson 22)।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: 'len 13', to: 'h1' }, { name: 'grades', type: 'Vec<Grade>', value: 'len 3', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'input text', bn: 'input-এর লেখা' }, cells: ['72, 35, x, 90'] }, { id: 'h2', label: { en: 'grades buffer', bn: 'grades buffer' }, cells: ['Pass(72)', 'Fail', 'Pass(90)'], state: 'new' }] },
+    { line: [30, 31, 11, 12, 13, 14], title: { en: 'A trait method, a match', bn: 'Trait method, একটা match' }, note: { en: 'for g in &grades borrows the Vec, so grades is still usable afterwards (lesson 10). describe is our own trait (lesson 28), and match must cover both variants (lesson 15). Each call returns a new String, printed and dropped.', bn: 'for g in &grades Vec-টা ধার নেয়, তাই পরেও grades ব্যবহার করা যায় (lesson 10)। describe আমাদের নিজের trait (lesson 28), আর match-কে দুটো variant-ই ধরতে হয় (lesson 15)। প্রতিটা call একটা নতুন String ফেরত দেয়, যা print হয়ে drop হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: 'len 13', to: 'h1' }, { name: 'grades', type: 'Vec<Grade>', value: 'len 3', to: 'h2' }, { name: 'g', type: '&Grade', value: '&grades[i]', to: 'h2', state: 'new' }] }, { fn: 'describe', vars: [{ name: 'self', type: '&Grade', value: 'Pass(72), Fail, Pass(90)', to: 'h2', state: 'new' }] }], print: 'pass (72)\nfail\npass (90)\n' },
+    { line: [33, 34, 35, 36, 37, 38, 39], title: { en: 'An Option for "maybe none"', bn: '"হয়তো নেই"-এর জন্য Option' }, tone: 'ok', note: { en: 'Another iterator chain, this time only borrowing. max returns an Option, because an empty list has no maximum. Rust makes you think about that case instead of crashing.', bn: 'আরেকটা iterator chain, এবার শুধু ধার নেয়। max একটা Option ফেরত দেয়, কারণ খালি list-এর কোনো সর্বোচ্চ নেই। Crash না করে Rust আপনাকে ওই অবস্থা নিয়ে ভাবায়।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: 'len 13', to: 'h1' }, { name: 'grades', type: 'Vec<Grade>', value: 'len 3', to: 'h2' }, { name: 'best', type: 'Option<u32>', value: 'Some(90)', state: 'new' }] }] },
+    { line: 40, title: { en: 'Debug printing', bn: 'Debug print' }, note: { en: 'The :? format prints the Option the way a programmer reads it (lesson 13).', bn: ':? format Option-টা এমনভাবে print করে, যেভাবে একজন programmer পড়ে (lesson 13)।' }, print: 'best: Some(90)\n' },
+    { line: 41, title: { en: 'Everything is dropped', bn: 'সব drop হয়' }, tone: 'ok', note: { en: 'main ends, so best, grades and input are dropped in reverse order and both heap buffers are freed. No garbage collector, no free(), no leak: the owner cleaned up.', bn: 'main শেষ, তাই best, grades আর input উল্টো ক্রমে drop হয় আর দুটো heap buffer-ই ছেড়ে দেওয়া হয়। কোনো garbage collector নেই, free() নেই, leak নেই: মালিকই পরিষ্কার করেছে।' }, stack: [], heap: [{ id: 'h1', label: { en: 'input text', bn: 'input-এর লেখা' }, cells: ['freed'], state: 'dead' }, { id: 'h2', label: { en: 'grades buffer', bn: 'grades buffer' }, cells: ['freed'], state: 'dead' }] },
+  ]}
+/>
+</Figure>
+
+```text
+pass (72)
+fail
+pass (90)
+best: Some(90)
+```
+
+<Note kind="tip">
+<En>
+
+If any step felt unclear, that is your map of what to revisit. Every note names the lesson. Going back is not failing: almost everyone reads the ownership and lifetime chapters two or three times before they click.
+
+</En>
+<Bn>
+
+কোনো ধাপ অস্পষ্ট লাগলে, সেটাই আপনার আবার দেখার তালিকা। প্রতিটা note-এ lesson-এর নম্বর আছে। ফিরে যাওয়া ব্যর্থতা নয়: ownership আর lifetime-এর অধ্যায় প্রায় সবাই দুই-তিনবার পড়ার পরে তবে বোঝে।
+
+</Bn>
+</Note>
+
+<H2 id="practice-plan" en="Keep practising" bn="অনুশীলন চালিয়ে যান" />
+
+<En>
+
+Reading teaches you what exists. Only writing code teaches you to **use** it. A good plan for the next few months:
+
+</En>
+<Bn>
+
+পড়া শেখায় কী কী আছে। কেবল code লেখাই শেখায় সেগুলো **ব্যবহার** করতে। সামনের কয়েক মাসের জন্য একটা ভালো পরিকল্পনা:
+
+</Bn>
+
+<Figure caption={{ en: 'A practice ladder: each rung is a little harder than the last.', bn: 'অনুশীলনের সিঁড়ি: প্রতিটা ধাপ আগেরটার চেয়ে একটু কঠিন।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Small drills', bn: 'ছোট্ট drill' }, sub: 'Rustlings', note: { en: 'About 90 tiny broken programs. Fix each until it compiles. Great for making the syntax automatic.', bn: 'প্রায় 90টা ছোট্ট ভাঙা program। প্রতিটা compile না হওয়া পর্যন্ত ঠিক করুন। Syntax হাতে বসিয়ে নিতে চমৎকার।' } },
+    { title: { en: 'Puzzles with feedback', bn: 'Feedback-সহ ধাঁধা' }, sub: 'Exercism', note: { en: 'Small problems with tests. Free human mentors comment on your solution and show the idiomatic way.', bn: 'Test-সহ ছোট সমস্যা। বিনা পয়সার মানুষ mentor আপনার সমাধানে মন্তব্য করে আর idiomatic উপায়টা দেখায়।' } },
+    { title: { en: 'Rebuild something you use', bn: 'যা ব্যবহার করেন তা আবার বানান' }, sub: 'your project', note: { en: 'A to-do list, a file renamer, a quiz app. Real problems teach what tutorials skip.', bn: 'একটা to-do list, file-এর নাম বদলানোর tool, একটা quiz app। আসল সমস্যা সেটা শেখায় যা tutorial বাদ দিয়ে যায়।' } },
+    { title: { en: "Read other people's code", bn: 'অন্যের code পড়ুন' }, sub: 'docs.rs, GitHub', note: { en: 'Click "source" on docs.rs for a crate you use. Good code is the fastest teacher.', bn: 'ব্যবহার করা কোনো crate-এর docs.rs পাতায় "source" চাপুন। ভালো code সবচেয়ে দ্রুত শিক্ষক।' } },
+    { title: { en: 'Contribute', bn: 'অবদান রাখুন' }, sub: 'good first issue', tone: 'ok', note: { en: 'Fix a typo in docs, then a small bug. Maintainers review your code: free expert feedback.', bn: 'প্রথমে docs-এ একটা বানান ভুল, তারপর একটা ছোট bug ঠিক করুন। Maintainer আপনার code review করে: বিনা পয়সায় বিশেষজ্ঞের মতামত।' } },
+  ]} />
+</Figure>
+
+<En>
+
+- **[Rustlings](https://rustlings.rust-lang.org/)**: install with `cargo install rustlings`, then run `rustlings init` and follow along.
+- **[Exercism's Rust track](https://exercism.org/tracks/rust)**: free, with optional mentoring.
+- **[Rust by Example](https://doc.rust-lang.org/rust-by-example/)**: short runnable examples for every feature, good to keep open while you code.
+- **[Advent of Code](https://adventofcode.com/)**: 25 puzzles every December. Perfect for practising iterators, `HashMap` and parsing.
+
+</En>
+<Bn>
+
+- **[Rustlings](https://rustlings.rust-lang.org/)**: `cargo install rustlings` দিয়ে install করুন, তারপর `rustlings init` চালিয়ে এগোন।
+- **[Exercism-এর Rust track](https://exercism.org/tracks/rust)**: বিনা পয়সায়, চাইলে mentor-সহ।
+- **[Rust by Example](https://doc.rust-lang.org/rust-by-example/)**: প্রতিটা feature-এর ছোট, চালানো যায় এমন উদাহরণ; code লেখার সময় খুলে রাখার মতো।
+- **[Advent of Code](https://adventofcode.com/)**: প্রতি ডিসেম্বরে 25টা ধাঁধা। Iterator, `HashMap` আর parsing অনুশীলনের জন্য একদম ঠিক।
+
+</Bn>
+
+<H2 id="clippy" en="Let Clippy teach you" bn="Clippy-কে শিক্ষক বানান" />
+
+<En>
+
+**Clippy** is Rust's official linter, installed with Rust. Run `cargo clippy` instead of `cargo build` and it checks for hundreds of patterns that work but are not idiomatic, slower, or likely bugs. Every warning links to an explanation, so each one is a tiny lesson. This code compiles and runs fine:
+
+</En>
+<Bn>
+
+**Clippy** হলো Rust-এর অফিসিয়াল linter, Rust-এর সাথেই install হয়। `cargo build`-এর বদলে `cargo clippy` চালান, আর এটা শত শত এমন pattern খোঁজে যা কাজ করে কিন্তু idiomatic নয়, ধীর, বা সম্ভবত bug। প্রতিটা warning-এ একটা ব্যাখ্যার link থাকে, তাই প্রতিটাই একটা ছোট্ট পাঠ। এই code ঠিকঠাক compile হয় আর চলে:
+
+</Bn>
+
+```rust
+fn total(marks: &Vec<u32>) -> u32 {
+    let mut sum = 0;
+    for i in 0..marks.len() {
+        sum = sum + marks[i];
+    }
+    return sum;
+}
+
+fn main() {
+    let marks = vec![72, 35, 90];
+    if marks.len() == 0 {
+        println!("no marks");
+    }
+    println!("total: {}", total(&marks));
+}
+```
+
+<En>
+
+But `cargo clippy` finds five things to improve (shortened here):
+
+</En>
+<Bn>
+
+কিন্তু `cargo clippy` পাঁচটা উন্নতির জায়গা খুঁজে পায় (এখানে ছোট করে দেখানো):
+
+</Bn>
+
+```text
+warning: unneeded `return` statement
+ --> src/main.rs:6:5
+warning: writing `&Vec` instead of `&[_]` involves a new object where a slice will do
+ --> src/main.rs:1:17
+warning: the loop variable `i` is only used to index `marks`
+ --> src/main.rs:3:14
+warning: manual implementation of an assign operation
+ --> src/main.rs:4:9
+warning: length comparison to zero
+  --> src/main.rs:11:8
+```
+
+<En>
+
+You will fix all five in exercise 1. Make `cargo clippy` a habit before every commit, and your code will look like experienced Rust within weeks. Its partner `cargo fmt` formats your code the standard way, so you never argue about spaces again.
+
+</En>
+<Bn>
+
+এই পাঁচটাই আপনি exercise 1-এ ঠিক করবেন। প্রতিটা commit-এর আগে `cargo clippy` অভ্যাস করে ফেলুন, কয়েক সপ্তাহেই আপনার code অভিজ্ঞ কারও Rust-এর মতো দেখাবে। এর সঙ্গী `cargo fmt` আপনার code-কে standard উপায়ে সাজিয়ে দেয়, তাই space নিয়ে আর কখনো তর্ক নেই।
+
+</Bn>
+
+<H2 id="books" en="What to read next" bn="এরপর কী পড়বেন" />
+
+<En>
+
+All of these except two are free online. Pick one at a time, in roughly this order:
+
+1. **[The Rust Programming Language](https://doc.rust-lang.org/book/)** ("the Book"): the official guide. You know most of it now, so reading it will feel like a fast, satisfying review, and it fills the gaps.
+2. **[Rust by Example](https://doc.rust-lang.org/rust-by-example/)**: the same ground, as code.
+3. **[The standard library docs](https://doc.rust-lang.org/std/)**: read the pages for `Vec`, `String`, `Option`, `Result` and `Iterator` top to bottom. You will find methods that replace whole loops. Run `rustup doc --std` to read them offline.
+4. **[The Cargo Book](https://doc.rust-lang.org/cargo/)**: workspaces, features, publishing a crate.
+5. **[Rust Atomics and Locks](https://marabos.nl/atomics/)** by Mara Bos: concurrency from the ground up (free online).
+6. ***Rust for Rustaceans*** by Jon Gjengset (a paid book): the "intermediate to expert" step, about API design, traits and unsafe in depth.
+7. **[The Rustonomicon](https://doc.rust-lang.org/nomicon/)**: the dark arts of `unsafe`. Only when you need it.
+
+</En>
+<Bn>
+
+দুটো বাদে এগুলোর সবই online-এ বিনা পয়সায়। একবারে একটা নিন, মোটামুটি এই ক্রমে:
+
+1. **[The Rust Programming Language](https://doc.rust-lang.org/book/)** ("the Book"): অফিসিয়াল গাইড। এর বেশিরভাগ এখন আপনার জানা, তাই পড়াটা দ্রুত, তৃপ্তিকর ঝালাইয়ের মতো লাগবে, আর ফাঁকগুলো ভরে যাবে।
+2. **[Rust by Example](https://doc.rust-lang.org/rust-by-example/)**: একই বিষয়, code আকারে।
+3. **[Standard library-র docs](https://doc.rust-lang.org/std/)**: `Vec`, `String`, `Option`, `Result` আর `Iterator`-এর পাতা ওপর থেকে নিচ পর্যন্ত পড়ুন। এমন method পাবেন যা পুরো একটা loop-এর কাজ করে। Offline পড়তে `rustup doc --std` চালান।
+4. **[The Cargo Book](https://doc.rust-lang.org/cargo/)**: workspace, feature, crate publish করা।
+5. **[Rust Atomics and Locks](https://marabos.nl/atomics/)**, Mara Bos-এর লেখা: একদম গোড়া থেকে concurrency (online-এ বিনা পয়সায়)।
+6. ***Rust for Rustaceans***, Jon Gjengset-এর লেখা (কিনতে হয়): "মাঝারি থেকে বিশেষজ্ঞ" ধাপ; API design, trait আর unsafe গভীরে।
+7. **[The Rustonomicon](https://doc.rust-lang.org/nomicon/)**: `unsafe`-এর গুপ্তবিদ্যা। শুধু যখন দরকার হবে।
+
+</Bn>
+
+<Note kind="mistake" title={{ en: 'Tutorial loop', bn: 'Tutorial-এর চক্কর' }}>
+<En>
+
+The most common trap after a course is starting another course, then another. Each feels productive, but you never build anything on your own. Rule of thumb: for every hour of reading, spend at least two writing your own code, even if it is messy.
+
+</En>
+<Bn>
+
+Course শেষের পর সবচেয়ে প্রচলিত ফাঁদ হলো আরেকটা course শুরু করা, তারপর আরেকটা। প্রতিটাতেই মনে হয় কাজ হচ্ছে, কিন্তু নিজে থেকে কিছুই বানানো হয় না। মোটা দাগের নিয়ম: প্রতি এক ঘণ্টা পড়ার জন্য অন্তত দুই ঘণ্টা নিজের code লিখুন, এলোমেলো হলেও।
+
+</Bn>
+</Note>
+
+<H2 id="directions" en="Pick a direction" bn="একটা দিক বেছে নিন" />
+
+<En>
+
+Rust is used almost everywhere. Choosing one area gives your practice a goal. Answer the questions to find a good starting point:
+
+</En>
+<Bn>
+
+Rust প্রায় সব জায়গায় ব্যবহার হয়। একটা ক্ষেত্র বেছে নিলে আপনার অনুশীলন একটা লক্ষ্য পায়। একটা ভালো শুরুর জায়গা খুঁজতে প্রশ্নগুলোর উত্তর দিন:
+
+</Bn>
+
+<Figure caption={{ en: 'Where Rust is used, and where to start in each area.', bn: 'Rust কোথায় ব্যবহার হয়, আর প্রতিটা ক্ষেত্রে কোথা থেকে শুরু করবেন।' }}>
+  <DecisionTree start="hw" nodes={{
+    hw: { q: { en: 'Do you want to control real hardware: LEDs, sensors, robots?', bn: 'আসল hardware নিয়ন্ত্রণ করতে চান: LED, sensor, robot?' }, yes: 'embedded', no: 'browser' },
+    browser: { q: { en: 'Do you want your code to run inside a web page?', bn: 'আপনার code কি একটা web page-এর ভেতরে চালাতে চান?' }, yes: 'wasm', no: 'net' },
+    net: { q: { en: 'Do you want to build servers and APIs that other programs talk to?', bn: 'এমন server আর API বানাতে চান যার সাথে অন্য program কথা বলে?' }, yes: 'web', no: 'fun' },
+    fun: { q: { en: 'Do you want to make games or interactive graphics?', bn: 'Game বা interactive graphics বানাতে চান?' }, yes: 'games', no: 'tools' },
+    embedded: { answer: { en: 'Embedded Rust', bn: 'Embedded Rust' }, detail: { en: 'Start with the Discovery book and a cheap micro:bit v2 board, then the Embedded Rust Book.', bn: 'Discovery বই আর একটা সস্তা micro:bit v2 board দিয়ে শুরু করুন, তারপর Embedded Rust Book।' }, tone: 'ok' },
+    wasm: { answer: { en: 'WebAssembly', bn: 'WebAssembly' }, detail: { en: 'Read the wasm-bindgen guide; it lets Rust and JavaScript call each other.', bn: 'wasm-bindgen guide পড়ুন; এটা দিয়ে Rust আর JavaScript একে অপরকে ডাকতে পারে।' }, tone: 'ok' },
+    web: { answer: { en: 'Web backends', bn: 'Web backend' }, detail: { en: 'Grow lesson 44: add a database with sqlx, logging with tracing, and deploy it.', bn: 'Lesson 44-কে বড় করুন: sqlx দিয়ে database, tracing দিয়ে logging যোগ করুন, তারপর deploy করুন।' }, tone: 'ok' },
+    games: { answer: { en: 'Games', bn: 'Game' }, detail: { en: 'Try the Bevy engine and its examples, or macroquad for something simpler.', bn: 'Bevy engine আর তার উদাহরণগুলো চেষ্টা করুন, বা সহজ কিছুর জন্য macroquad।' }, tone: 'ok' },
+    tools: { answer: { en: 'Command-line tools and systems', bn: 'Command-line tool আর systems' }, detail: { en: 'Grow lesson 42 into a tool you use daily. Later: Rust for Linux, databases, compilers.', bn: 'Lesson 42-কে এমন tool বানান যা রোজ ব্যবহার করেন। পরে: Rust for Linux, database, compiler।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<En>
+
+Starting points for each:
+
+- **Embedded:** the **[Discovery book for the micro:bit v2](https://docs.rust-embedded.org/discovery-mb2/)** (a small, inexpensive board), then **[The Embedded Rust Book](https://docs.rust-embedded.org/book/)**. Embedded code often uses `#![no_std]`: no heap, no operating system, just your code and the chip.
+- **WebAssembly:** the **[wasm-bindgen guide](https://wasm-bindgen.github.io/wasm-bindgen/)**. (Older tutorials point to the "rustwasm" GitHub organization, which was retired in 2025; wasm-bindgen itself lives on in its own organization.)
+- **Web backends:** you already used **axum** and **Tokio**. Add **sqlx** for databases and **tracing** for logs.
+- **Games:** **[Bevy](https://bevy.org/)**, a free, data-driven game engine with many small examples.
+- **Systems:** Rust is now accepted in the Linux kernel, and is used in browsers, databases and operating-system tools. Reading those codebases comes later; a good first step is a small tool of your own.
+
+</En>
+<Bn>
+
+প্রতিটার শুরুর জায়গা:
+
+- **Embedded:** **[micro:bit v2-এর Discovery বই](https://docs.rust-embedded.org/discovery-mb2/)** (একটা ছোট, কম দামের board), তারপর **[The Embedded Rust Book](https://docs.rust-embedded.org/book/)**। Embedded code প্রায়ই `#![no_std]` ব্যবহার করে: কোনো heap নেই, operating system নেই, শুধু আপনার code আর chip।
+- **WebAssembly:** **[wasm-bindgen guide](https://wasm-bindgen.github.io/wasm-bindgen/)**। (পুরোনো tutorial "rustwasm" GitHub organization দেখায়, যা 2025-এ অবসরে গেছে; wasm-bindgen নিজে তার আলাদা organization-এ চলছে।)
+- **Web backend:** **axum** আর **Tokio** আপনি আগেই ব্যবহার করেছেন। Database-এর জন্য **sqlx** আর log-এর জন্য **tracing** যোগ করুন।
+- **Game:** **[Bevy](https://bevy.org/)**, একটা বিনা পয়সার, data-driven game engine, অনেক ছোট উদাহরণসহ।
+- **Systems:** Rust এখন Linux kernel-এ গৃহীত, আর browser, database ও operating-system tool-এ ব্যবহার হয়। ওই codebase পড়া পরে; ভালো প্রথম ধাপ হলো নিজের একটা ছোট tool।
+
+</Bn>
+
+<H2 id="ask" en="How to ask a good question" bn="কীভাবে ভালো প্রশ্ন করবেন" />
+
+<En>
+
+You will get stuck. Everyone does. A well-asked question usually gets a kind answer within an hour. Four steps:
+
+1. **Read the whole error.** Rust's compiler messages often contain the fix ("help: consider borrowing here"). Run `rustc --explain E0382` (with your error code) for a full explanation with examples.
+2. **Shrink it.** Cut your code down to the smallest program that still shows the problem. Half the time, you find the bug while doing this.
+3. **Share it runnable.** Paste it into the **[Rust Playground](https://play.rust-lang.org/)** and click "Share" to get a link anyone can run.
+4. **Say what you expected**, what happened instead, and what you already tried.
+
+</En>
+<Bn>
+
+আপনি আটকে যাবেন। সবাই আটকায়। ঠিকঠাক করা প্রশ্নে সাধারণত এক ঘণ্টার মধ্যে সদয় উত্তর আসে। চারটে ধাপ:
+
+1. **পুরো error পড়ুন।** Rust compiler-এর message-এ প্রায়ই সমাধান থাকে ("help: consider borrowing here")। উদাহরণসহ পূর্ণ ব্যাখ্যার জন্য `rustc --explain E0382` চালান (আপনার error code দিয়ে)।
+2. **ছোট করুন।** Code কেটে এমন সবচেয়ে ছোট program বানান যাতে সমস্যাটা এখনো দেখা যায়। অর্ধেক সময় এটা করতে করতেই bug-টা পেয়ে যাবেন।
+3. **চালানো যায় এমনভাবে দিন।** **[Rust Playground](https://play.rust-lang.org/)**-এ paste করে "Share" চাপুন, এমন একটা link পাবেন যা যে কেউ চালাতে পারে।
+4. **বলুন কী আশা করেছিলেন**, তার বদলে কী হলো, আর আগে কী কী চেষ্টা করেছেন।
+
+</Bn>
+
+<H2 id="community" en="Where the community meets" bn="Community কোথায় জড়ো হয়" />
+
+<En>
+
+Rust's community is known for being welcoming to beginners, and its Code of Conduct is taken seriously. All of these are listed on the official **[community page](https://www.rust-lang.org/community)**:
+
+- **[The Rust users forum](https://users.rust-lang.org/)**: the best place for "how do I…" questions. Search first; your question has probably been answered.
+- **The official Rust community Discord**: quick, live help in the beginners channels.
+- **[This Week in Rust](https://this-week-in-rust.org/)**: a weekly newsletter with articles, new crates, and "call for participation" issues for newcomers.
+- **[The Rust blog](https://blog.rust-lang.org/)**: a new stable Rust comes out **every six weeks**; the blog explains what changed. Run `rustup update` to get it.
+- **Local meetups and RustConf, RustNation, EuroRust and other conferences**: many talks are free on YouTube afterwards.
+
+</En>
+<Bn>
+
+Rust-এর community শিক্ষানবিশদের প্রতি আন্তরিক বলে পরিচিত, আর তার Code of Conduct গুরুত্ব দিয়ে মানা হয়। এর সবগুলোই অফিসিয়াল **[community পাতায়](https://www.rust-lang.org/community)** আছে:
+
+- **[Rust users forum](https://users.rust-lang.org/)**: "কীভাবে করব…" ধরনের প্রশ্নের সেরা জায়গা। আগে খুঁজে দেখুন; সম্ভবত আপনার প্রশ্নের উত্তর আগেই দেওয়া আছে।
+- **অফিসিয়াল Rust community Discord**: beginners channel-এ দ্রুত, সরাসরি সাহায্য।
+- **[This Week in Rust](https://this-week-in-rust.org/)**: সাপ্তাহিক newsletter, যাতে থাকে লেখা, নতুন crate, আর নতুনদের জন্য "call for participation" issue।
+- **[Rust blog](https://blog.rust-lang.org/)**: প্রতি **ছয় সপ্তাহে** একটা নতুন stable Rust আসে; blog বলে কী বদলাল। পেতে `rustup update` চালান।
+- **স্থানীয় meetup আর RustConf, RustNation, EuroRust-এর মতো conference**: পরে অনেক talk YouTube-এ বিনা পয়সায় পাওয়া যায়।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+Why does Rust change every six weeks without breaking your code? Stability is a promise: code that compiles on Rust 1.x keeps compiling on later 1.x versions. Bigger changes come in **editions** (2015, 2018, 2021, 2024), which you opt into in `Cargo.toml`, and crates of different editions work together. This course used edition 2024.
+
+</En>
+<Bn>
+
+Rust প্রতি ছয় সপ্তাহে বদলায়, তবু আপনার code ভাঙে না কেন? স্থিতিশীলতা একটা প্রতিশ্রুতি: Rust 1.x-এ যে code compile হয়, পরের 1.x সংস্করণেও তা compile হতে থাকে। বড় বদল আসে **edition**-এ (2015, 2018, 2021, 2024), যা আপনি `Cargo.toml`-এ বেছে নেন, আর ভিন্ন edition-এর crate একসাথে কাজ করে। এই course edition 2024 ব্যবহার করেছে।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Feeling bad about .clone()', bn: '.clone() নিয়ে অপরাধবোধ' }}>
+<En>
+
+While learning, cloning to get past the borrow checker is fine. Working code with a few clones beats perfect code you never finish. Later, when you measure (lesson 49) and a clone shows up as slow, replace it with a borrow. Most never do.
+
+</En>
+<Bn>
+
+শেখার সময় borrow checker পার হতে clone করা একদম ঠিক আছে। কয়েকটা clone-সহ চলা code কখনো শেষ না হওয়া নিখুঁত code-এর চেয়ে ভালো। পরে যখন মাপবেন (lesson 49) আর কোনো clone ধীর দেখাবে, তখন সেটাকে borrow দিয়ে বদলান। বেশিরভাগই কখনো দেখায় না।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Reaching for unsafe to silence the compiler', bn: 'Compiler-কে চুপ করাতে unsafe' }}>
+<En>
+
+When the borrow checker says no, it is usually pointing at a real problem in the design. The answer is almost always a different structure (an index instead of a reference, `Rc<RefCell<T>>`, splitting a struct), not `unsafe`. Lesson 48's rule stands: `unsafe` is for things the compiler cannot check, not for things it checked and rejected.
+
+</En>
+<Bn>
+
+Borrow checker যখন না বলে, সাধারণত design-এর একটা আসল সমস্যা দেখায়। উত্তর প্রায় সবসময় অন্য একটা গঠন (reference-এর বদলে index, `Rc<RefCell<T>>`, struct ভাগ করা), `unsafe` নয়। Lesson 48-এর নিয়ম বহাল: `unsafe` সেই জিনিসের জন্য যা compiler যাচাই করতে পারে না, যা যাচাই করে বাতিল করেছে তার জন্য নয়।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Learning alone and in silence', bn: 'একা আর চুপচাপ শেখা' }}>
+<En>
+
+Being stuck for a whole day on something a forum could answer in ten minutes is not "learning the hard way"; it is just slow. Ask after an honest 30 to 60 minutes of trying. And share what you build: feedback is how you improve fastest.
+
+</En>
+<Bn>
+
+যে জিনিসের উত্তর forum দশ মিনিটে দিতে পারত, তাতে সারাদিন আটকে থাকা "কঠিন পথে শেখা" নয়; এটা শুধুই ধীর। 30 থেকে 60 মিনিট সৎভাবে চেষ্টার পরে জিজ্ঞেস করুন। আর যা বানান তা দেখান: মতামতই সবচেয়ে দ্রুত উন্নতির পথ।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Make a new project with `cargo new lint`, paste the code from the Clippy section into `src/main.rs`, and run `cargo clippy`. Fix all five warnings, then run it again until it prints nothing. Does `cargo run` still print `total: 197`?
+
+</En>
+<Bn>
+
+`cargo new lint` দিয়ে একটা নতুন project বানান, Clippy অংশের code `src/main.rs`-এ paste করুন, আর `cargo clippy` চালান। পাঁচটা warning-ই ঠিক করুন, তারপর কিছু print না করা পর্যন্ত আবার চালান। `cargo run` কি এখনো `total: 197` print করে?
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`&Vec<u32>` becomes the slice `&[u32]` (lesson 11). The loop, the `sum = sum + …` and the `return` can all go: an iterator has a method that adds everything up. For the last one, `Vec` has a method that asks "is it empty?".
+
+</En>
+<Bn>
+
+`&Vec<u32>` হয়ে যায় slice `&[u32]` (lesson 11)। Loop, `sum = sum + …` আর `return` সবই বাদ দেওয়া যায়: iterator-এর একটা method আছে যা সব যোগ করে। শেষটার জন্য `Vec`-এর একটা method আছে যা জিজ্ঞেস করে "খালি কি?"।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn total(marks: &[u32]) -> u32 {
+    marks.iter().sum()
+}
+
+fn main() {
+    let marks = vec![72, 35, 90];
+    if marks.is_empty() {
+        println!("no marks");
+    }
+    println!("total: {}", total(&marks));
+}
+```
+
+```text
+total: 197
+```
+
+<En>
+
+Clippy is now silent, and the output is the same. `&[u32]` also accepts arrays and parts of vectors, not just a `Vec`. `iter().sum()` replaces four lines. `is_empty()` says what you mean. And a function's last expression is its return value, so `return` is only needed for leaving early.
+
+</En>
+<Bn>
+
+Clippy এখন চুপ, আর output একই। `&[u32]` শুধু `Vec` নয়, array আর vector-এর অংশও নিতে পারে। `iter().sum()` চারটে লাইনের জায়গা নেয়। `is_empty()` ঠিক আপনার মনের কথাটা বলে। আর function-এর শেষ expression-ই তার return value, তাই `return` লাগে শুধু আগেভাগে বেরোতে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Change the review program in three ways: (a) implement `std::fmt::Display` for `Grade` instead of the `Describe` trait, so you can write `println!("{g}")`; (b) instead of silently dropping bad input, print `skipped "x": …` with the parse error; (c) at the end, print how many passed, like `2 of 3 passed`.
+
+</En>
+<Bn>
+
+ঝালাই program-টা তিনভাবে বদলান: (a) `Describe` trait-এর বদলে `Grade`-এর জন্য `std::fmt::Display` implement করুন, যাতে `println!("{g}")` লেখা যায়; (b) খারাপ input চুপচাপ বাদ না দিয়ে parse error-সহ `skipped "x": …` print করুন; (c) শেষে কতজন পাশ করল print করুন, যেমন `2 of 3 passed`।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Display was lesson 30. For (b), a plain `for` loop with `match` on the `Result` is clearer than an iterator chain: a match arm can have a guard, like `Ok(m) if m >= 40 => …`. For (c), the `matches!` macro checks a pattern and gives a `bool`.
+
+</En>
+<Bn>
+
+Display ছিল lesson 30-এ। (b)-র জন্য iterator chain-এর চেয়ে `Result`-এর ওপর `match`-সহ সাধারণ একটা `for` loop বেশি পরিষ্কার: match arm-এ guard থাকতে পারে, যেমন `Ok(m) if m >= 40 => …`। (c)-র জন্য `matches!` macro একটা pattern যাচাই করে `bool` দেয়।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use std::fmt;
+
+enum Grade {
+    Pass(u32),
+    Fail,
+}
+
+impl fmt::Display for Grade {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Grade::Pass(m) => write!(f, "pass ({m})"),
+            Grade::Fail => write!(f, "fail"),
+        }
+    }
+}
+
+fn main() {
+    let input = String::from("72, 35, x, 90");
+    let mut grades = Vec::new();
+    for t in input.split(',') {
+        match t.trim().parse::<u32>() {
+            Ok(m) if m >= 40 => grades.push(Grade::Pass(m)),
+            Ok(_) => grades.push(Grade::Fail),
+            Err(e) => println!("skipped {:?}: {e}", t.trim()),
+        }
+    }
+    for g in &grades {
+        println!("{g}");
+    }
+    let passed = grades.iter().filter(|g| matches!(g, Grade::Pass(_))).count();
+    println!("{passed} of {} passed", grades.len());
+}
+```
+
+```text
+skipped "x": invalid digit found in string
+pass (72)
+fail
+pass (90)
+2 of 3 passed
+```
+
+<En>
+
+With `Display`, a `Grade` works anywhere text formatting works: `println!`, `format!`, `to_string()`. The error is no longer lost, which is kinder to whoever typed the input. The `if m >= 40` guard keeps the grading rule in one readable `match`.
+
+</En>
+<Bn>
+
+`Display` থাকায় যেখানেই লেখা format হয় সেখানেই `Grade` চলে: `println!`, `format!`, `to_string()`। Error আর হারিয়ে যায় না, যিনি input টাইপ করেছেন তাঁর জন্য সেটা ভালো। `if m >= 40` guard grading-এর নিয়মটা একটা পড়তে সহজ `match`-এ রাখে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write a **generic** function `highest` that returns the largest item of any slice whose items can be compared and copied, and `None` for an empty slice. It must work for `&[72, 35, 90]` (integers) and `&[3.5, 9.25, 1.0]` (floats, which is why `Ord` will not do). Then add three unit tests and run `cargo test`.
+
+</En>
+<Bn>
+
+একটা **generic** function `highest` লিখুন, যা এমন যেকোনো slice-এর সবচেয়ে বড় item ফেরত দেয় যার item তুলনা আর copy করা যায়, আর খালি slice-এর জন্য `None`। এটাকে `&[72, 35, 90]` (integer) আর `&[3.5, 9.25, 1.0]` (float, এ কারণেই `Ord` চলবে না) দুটোতেই চলতে হবে। তারপর তিনটে unit test যোগ করে `cargo test` চালান।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Floats have `PartialOrd` but not `Ord` (because of NaN, lesson 30), so the bound is `T: PartialOrd + Copy`. The `?` operator works on `Option` too: `*items.first()?` returns `None` early for an empty slice. Tests go in a `#[cfg(test)] mod tests` (lesson 25).
+
+</En>
+<Bn>
+
+Float-এর `PartialOrd` আছে কিন্তু `Ord` নেই (NaN-এর কারণে, lesson 30), তাই bound হবে `T: PartialOrd + Copy`। `?` operator `Option`-এও চলে: `*items.first()?` খালি slice-এর জন্য আগেভাগে `None` ফেরত দেয়। Test যায় একটা `#[cfg(test)] mod tests`-এ (lesson 25)।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn highest<T: PartialOrd + Copy>(items: &[T]) -> Option<T> {
+    let mut best = *items.first()?;
+    for &item in items {
+        if item > best {
+            best = item;
+        }
+    }
+    Some(best)
+}
+
+fn main() {
+    println!("{:?}", highest(&[72, 35, 90]));
+    println!("{:?}", highest(&[3.5, 9.25, 1.0]));
+    println!("{:?}", highest::<char>(&[]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_largest() {
+        assert_eq!(highest(&[72, 35, 90]), Some(90));
+    }
+
+    #[test]
+    fn empty_gives_none() {
+        assert_eq!(highest::<i32>(&[]), None);
+    }
+
+    #[test]
+    fn works_for_floats() {
+        assert_eq!(highest(&[3.5, 9.25, 1.0]), Some(9.25));
+    }
+}
+```
+
+```text
+$ cargo run
+Some(90)
+Some(9.25)
+None
+
+$ cargo test
+running 3 tests
+test tests::empty_gives_none ... ok
+test tests::finds_the_largest ... ok
+test tests::works_for_floats ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+<En>
+
+Generics, trait bounds, slices, `Option`, the `?` operator, pattern matching in `for &item`, and tests: one small function, most of the course. For an empty slice Rust cannot guess the type, so `highest::<char>(&[])` names it with the "turbofish". The standard library has `iter().max()` for `Ord` types; writing your own shows exactly why floats need the extra care.
+
+</En>
+<Bn>
+
+Generic, trait bound, slice, `Option`, `?` operator, `for &item`-এ pattern matching, আর test: এক ছোট্ট function-এ course-এর বেশিরভাগটা। খালি slice-এর জন্য Rust type আন্দাজ করতে পারে না, তাই `highest::<char>(&[])` "turbofish" দিয়ে সেটা বলে দেয়। Standard library-তে `Ord` type-এর জন্য `iter().max()` আছে; নিজে লিখলে ঠিক বোঝা যায় float-এর জন্য বাড়তি যত্ন কেন লাগে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Your code compiles and works, but you want to know if it is idiomatic. What do you run?', bn: 'আপনার code compile হয় আর চলে, কিন্তু জানতে চান এটা idiomatic কি না। কী চালাবেন?' }}
+  options={[
+    { en: 'cargo clippy', bn: 'cargo clippy' },
+    { en: 'cargo build --release', bn: 'cargo build --release' },
+    { en: 'rustup update', bn: 'rustup update' },
+  ]}
+  answer={0}
+  why={{ en: 'Clippy checks hundreds of patterns that compile but could be clearer, faster or safer, and links to an explanation for each.', bn: 'Clippy এমন শত শত pattern যাচাই করে যা compile হয় কিন্তু আরও পরিষ্কার, দ্রুত বা নিরাপদ হতে পারত, আর প্রতিটার ব্যাখ্যার link দেয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'You are stuck on a borrow-checker error. What makes a forum question easiest to answer?', bn: 'Borrow checker-এর একটা error-এ আটকে গেছেন। Forum-এর প্রশ্ন কীসে সবচেয়ে সহজে উত্তরযোগ্য হয়?' }}
+  options={[
+    { en: 'A small Playground link that shows the error, plus what you expected', bn: 'Error দেখায় এমন ছোট একটা Playground link, আর আপনি কী আশা করেছিলেন' },
+    { en: 'Your whole project, so nothing is missing', bn: 'আপনার পুরো project, যাতে কিছু বাদ না পড়ে' },
+    { en: 'Just the error code, like E0502', bn: 'শুধু error code, যেমন E0502' },
+  ]}
+  answer={0}
+  why={{ en: 'A minimal, runnable example lets a helper see the problem in seconds. Shrinking the code often reveals the bug before you even ask.', bn: 'ছোট, চালানো যায় এমন উদাহরণে সাহায্যকারী কয়েক সেকেন্ডে সমস্যাটা দেখতে পায়। Code ছোট করতে করতে প্রায়ই জিজ্ঞেস করার আগেই bug ধরা পড়ে।' }}
+/>
+
+<Quiz
+  q={{ en: 'A new stable Rust is released every six weeks. Will updating break code that compiled before?', bn: 'প্রতি ছয় সপ্তাহে একটা নতুন stable Rust আসে। Update করলে কি আগে compile হওয়া code ভেঙে যাবে?' }}
+  options={[
+    { en: 'No: Rust promises stability, and bigger changes come in editions you opt into', bn: 'না: Rust স্থিতিশীলতার প্রতিশ্রুতি দেয়, আর বড় বদল আসে edition-এ, যা আপনি বেছে নেন' },
+    { en: 'Yes, so you should never update', bn: 'হ্যাঁ, তাই কখনো update করা উচিত নয়' },
+    { en: 'Only if you use crates', bn: 'শুধু crate ব্যবহার করলে' },
+  ]}
+  answer={0}
+  why={{ en: 'Code that compiles on Rust 1.x keeps compiling on later 1.x releases. Editions (like 2024) are chosen per crate in Cargo.toml and can be mixed freely.', bn: 'Rust 1.x-এ যে code compile হয়, পরের 1.x release-এও হয়। Edition (যেমন 2024) প্রতিটা crate-এর Cargo.toml-এ বেছে নেওয়া হয়, আর অনায়াসে মেশানো যায়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- You know the core of Rust: ownership, borrowing, enums, traits, generics, error handling, iterators, concurrency and async. What turns that into skill is **writing code**.
+- Practise in steps: Rustlings, then Exercism, then your own projects, then reading and contributing to others'.
+- Run **`cargo clippy`** and **`cargo fmt`** before every commit. Each Clippy warning is a free lesson.
+- Read the Book and the standard library docs next; go deeper with *Rust Atomics and Locks*, *Rust for Rustaceans* and the Rustonomicon when you need them.
+- Pick a **direction** (web, CLI, embedded, WebAssembly, games, systems) to give your practice a goal.
+- Ask early, with a small Playground example. The Rust community is there to help.
+
+</En>
+<Bn>
+
+- আপনি Rust-এর মূল অংশ জানেন: ownership, borrowing, enum, trait, generic, error handling, iterator, concurrency আর async। এটাকে দক্ষতায় বদলায় **code লেখা**।
+- ধাপে ধাপে অনুশীলন করুন: Rustlings, তারপর Exercism, তারপর নিজের project, তারপর অন্যের code পড়া আর তাতে অবদান রাখা।
+- প্রতিটা commit-এর আগে **`cargo clippy`** আর **`cargo fmt`** চালান। Clippy-র প্রতিটা warning একটা বিনা পয়সার পাঠ।
+- এরপর Book আর standard library-র docs পড়ুন; দরকার হলে *Rust Atomics and Locks*, *Rust for Rustaceans* আর Rustonomicon দিয়ে আরও গভীরে যান।
+- অনুশীলনকে লক্ষ্য দিতে একটা **দিক** বেছে নিন (web, CLI, embedded, WebAssembly, game, systems)।
+- আগেভাগে জিজ্ঞেস করুন, ছোট একটা Playground উদাহরণসহ। Rust community সাহায্যের জন্যই আছে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Congratulations: you finished all 50 lessons.** You started by printing one line and ended by building a web API, a concurrent downloader and your own macros. Now go build something you care about. 🦀
+
+</En>
+<Bn>
+
+**অভিনন্দন: আপনি 50টা lesson-ই শেষ করেছেন।** শুরু করেছিলেন এক লাইন print করে, আর শেষ করলেন একটা web API, একটা concurrent downloader আর নিজের macro বানিয়ে। এবার এমন কিছু বানান যা নিয়ে আপনার আগ্রহ আছে। 🦀
+
+</Bn>

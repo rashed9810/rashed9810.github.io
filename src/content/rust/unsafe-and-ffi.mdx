@@ -1,0 +1,615 @@
+---
+title: 'Unsafe Rust and FFI'
+titleBn: 'Unsafe Rust আর FFI'
+summary: 'unsafe does not switch off Rust''s safety checks; it unlocks five extra abilities and makes you responsible for one promise. Learn what unsafe allows and what it does not, raw pointers, how to wrap unsafe code in a safe function (the way split_at_mut works), SAFETY comments, undefined behaviour, mutable statics, and FFI: calling C functions from Rust and Rust from C.'
+summaryBn: 'unsafe Rust-এর নিরাপত্তা যাচাই বন্ধ করে না; এটা পাঁচটা বাড়তি ক্ষমতা খুলে দেয় আর একটা প্রতিশ্রুতির দায় আপনার ঘাড়ে দেয়। unsafe কী করতে দেয় আর কী দেয় না, raw pointer, unsafe code-কে কীভাবে একটা safe function-এ মুড়বেন (split_at_mut যেভাবে কাজ করে), SAFETY comment, undefined behaviour, mutable static, আর FFI: Rust থেকে C function ডাকা আর C থেকে Rust, সব শিখবেন।'
+description: 'Unsafe Rust for beginners in English and Bangla: the five unsafe superpowers, what unsafe does not turn off, raw pointers with &raw const and &raw mut (E0133), building a safe abstraction with slice::from_raw_parts_mut, SAFETY comments and # Safety docs, undefined behaviour and Miri, static mut in edition 2024, and FFI with unsafe extern "C", CString and strlen, with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const splitCode = `fn split_halves(v: &mut [i32]) -> (&mut [i32], &mut [i32]) {
+    let mid = v.len() / 2;
+    let len = v.len();
+    let ptr = v.as_mut_ptr();
+    // SAFETY: ptr comes from a valid &mut slice of length len,
+    // and the halves 0..mid and mid..len do not overlap.
+    unsafe {
+        (
+            std::slice::from_raw_parts_mut(ptr, mid),
+            std::slice::from_raw_parts_mut(ptr.add(mid), len - mid),
+        )
+    }
+}
+
+fn main() {
+    let mut marks = vec![85, 72, 40, 91];
+    let (first, second) = split_halves(&mut marks);
+    first[0] += 5;
+    second[0] -= 1;
+    println!("{marks:?}");
+}`;
+
+export const derefFail = `fn main() {
+    let marks = 85;
+    let r = &raw const marks;
+    println!("{}", *r);
+}`;
+
+<En>
+
+**What you will learn**
+
+- What `unsafe` **allows** (five abilities) and what it **does not** turn off
+- **Raw pointers** (`*const T`, `*mut T`) and why dereferencing them needs `unsafe`
+- Building a **safe function on top of unsafe code**, the way the standard library does
+- **`// SAFETY:` comments**, `# Safety` docs, and **undefined behaviour**
+- Why `static mut` is nearly always the wrong tool
+- **FFI**: calling C from Rust with `unsafe extern "C"`, and Rust from C
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- `unsafe` কী **করতে দেয়** (পাঁচটা ক্ষমতা) আর কী বন্ধ **করে না**
+- **Raw pointer** (`*const T`, `*mut T`), আর এদের dereference করতে কেন `unsafe` লাগে
+- **Unsafe code-এর ওপর একটা safe function** বানানো, standard library যেভাবে করে
+- **`// SAFETY:` comment**, `# Safety` docs, আর **undefined behaviour**
+- `static mut` কেন প্রায় সবসময় ভুল হাতিয়ার
+- **FFI**: `unsafe extern "C"` দিয়ে Rust থেকে C ডাকা, আর C থেকে Rust
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Every guarantee from Parts 2 to 11 (ownership, borrowing, `Send` and `Sync`) is checked by the compiler. A few jobs are correct but **impossible for the compiler to prove**: talking to hardware, calling C libraries, or building a `Vec` from raw memory. `unsafe` is how those jobs get done, and it is hiding inside many things you already use: `Vec`, `String`, `Rc` and `Mutex` all contain small, carefully checked `unsafe` blocks, wrapped in the safe APIs you know.
+
+</En>
+<Bn>
+
+Part 2 থেকে 11-এর প্রতিটা নিশ্চয়তা (ownership, borrowing, `Send` আর `Sync`) compiler যাচাই করে। কয়েকটা কাজ সঠিক, কিন্তু **compiler-এর পক্ষে প্রমাণ করা অসম্ভব**: hardware-এর সাথে কথা বলা, C library ডাকা, বা কাঁচা memory থেকে একটা `Vec` বানানো। `unsafe` দিয়েই এসব কাজ হয়, আর এটা লুকিয়ে আছে আপনার চেনা অনেক কিছুর ভেতরে: `Vec`, `String`, `Rc` আর `Mutex`, সবার ভেতরে আছে ছোট, যত্ন করে যাচাই করা `unsafe` block, আপনার চেনা safe API-তে মোড়া।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="What unsafe means" bn="unsafe মানে কী" />
+
+<Note kind="analogy">
+<En>
+
+A building has safety railings everywhere. In one room there is a door marked **"Staff only"**. Behind it, the railings are gone, because the electrician must reach the wiring. The door does not make the room dangerous by itself; it says "the person in here knows the rules and takes responsibility". `unsafe { ... }` is that door. Inside it, **you** promise the compiler that the rules still hold, even though it cannot check them.
+
+</En>
+<Bn>
+
+একটা দালানে সব জায়গায় নিরাপত্তার রেলিং। একটা ঘরে একটা দরজা, লেখা **"শুধু কর্মীদের জন্য"**। তার পেছনে রেলিং নেই, কারণ electrician-কে তারে হাত দিতে হয়। দরজাটা নিজে ঘরটাকে বিপজ্জনক বানায় না; এটা বলে "এখানে যে আছে সে নিয়ম জানে আর দায়িত্ব নেয়"। `unsafe { ... }` হলো সেই দরজা। এর ভেতরে **আপনি** compiler-কে প্রতিশ্রুতি দেন যে নিয়মগুলো এখনো খাটে, যদিও সে তা যাচাই করতে পারে না।
+
+</Bn>
+</Note>
+
+<En>
+
+Inside an `unsafe` block you get exactly **five extra abilities**:
+
+1. Dereference a **raw pointer**.
+2. Call an **`unsafe` function** (including C functions).
+3. Read or write a **mutable static** variable.
+4. Implement an **`unsafe` trait** (like `Send` or `Sync` by hand).
+5. Read the fields of a **`union`**.
+
+That is all. The borrow checker, type checking, bounds checks on `v[i]`, and every other rule **still apply** inside `unsafe`. It is not a "turn off Rust" switch.
+
+</En>
+<Bn>
+
+একটা `unsafe` block-এর ভেতরে ঠিক **পাঁচটা বাড়তি ক্ষমতা** পান:
+
+1. একটা **raw pointer** dereference করা।
+2. একটা **`unsafe` function** ডাকা (C function-সহ)।
+3. একটা **mutable static** variable পড়া বা লেখা।
+4. একটা **`unsafe` trait** implement করা (যেমন হাতে `Send` বা `Sync`)।
+5. একটা **`union`**-এর field পড়া।
+
+এই হলো সব। Borrow checker, type checking, `v[i]`-এর bounds check, আর বাকি প্রতিটা নিয়ম `unsafe`-এর ভেতরেও **খাটে**। এটা "Rust বন্ধ করো" সুইচ নয়।
+
+</Bn>
+
+<H2 id="raw" en="Raw pointers" bn="Raw pointer" />
+
+<En>
+
+A **raw pointer** is an address with no borrow-checker rules attached: it may be null, may dangle, may alias a `&mut`. Creating one is safe (an address alone hurts nobody); **reading through it** is what needs `unsafe`. Since Rust 1.82 you create them with `&raw const` and `&raw mut`:
+
+</En>
+<Bn>
+
+একটা **raw pointer** হলো এমন একটা ঠিকানা যার সাথে borrow checker-এর কোনো নিয়ম লাগানো নেই: null হতে পারে, ঝুলন্ত হতে পারে, একটা `&mut`-এর সাথে একই জায়গা দেখাতে পারে। একটা বানানো safe (শুধু ঠিকানা কারও ক্ষতি করে না); **এর মাধ্যমে পড়াতেই** `unsafe` লাগে। Rust 1.82 থেকে এদের বানানো হয় `&raw const` আর `&raw mut` দিয়ে:
+
+</Bn>
+
+```rust
+fn main() {
+    let mut marks = 85;
+    let r1 = &raw const marks;
+    let r2 = &raw mut marks;
+    unsafe {
+        *r2 += 5;
+        println!("r1 sees {}", *r1);
+    }
+    println!("marks = {marks}");
+}
+```
+
+```text
+r1 sees 90
+marks = 90
+```
+
+<En>
+
+With references, a `&` and a `&mut` to the same variable at once would be refused (lesson 10). With raw pointers the compiler allows it and trusts you. Here it is correct, because nothing else touches `marks` while we use them. Forget the `unsafe` block and you get `` E0133: dereference of raw pointer is unsafe and requires unsafe block ``.
+
+</En>
+<Bn>
+
+Reference হলে একই variable-এ একসাথে একটা `&` আর একটা `&mut` বাতিল হতো (lesson 10)। Raw pointer-এ compiler এটা মেনে নেয় আর আপনাকে বিশ্বাস করে। এখানে এটা সঠিক, কারণ আমরা যখন এদের ব্যবহার করছি তখন অন্য কিছু `marks` ছোঁয় না। `unsafe` block ভুলে গেলে পাবেন `` E0133: dereference of raw pointer is unsafe and requires unsafe block ``।
+
+</Bn>
+
+<H2 id="safe-wrapper" en="A safe function built on unsafe code" bn="Unsafe code-এর ওপর একটা safe function" />
+
+<En>
+
+Here is a real reason to use `unsafe`. We want to split a slice into two halves and change both. The safe attempt is refused:
+
+</En>
+<Bn>
+
+এই হলো `unsafe` ব্যবহারের একটা আসল কারণ। আমরা একটা slice-কে দুই ভাগে ভাগ করে দুটোই বদলাতে চাই। Safe চেষ্টাটা বাতিল হয়:
+
+</Bn>
+
+```text
+fn split_halves(v: &mut [i32]) -> (&mut [i32], &mut [i32]) {
+    let mid = v.len() / 2;
+    (&mut v[..mid], &mut v[mid..])
+}
+
+error[E0499]: cannot borrow `*v` as mutable more than once at a time
+  = help: use `.split_at_mut(position)` to obtain two mutable non-overlapping sub-slices
+```
+
+<En>
+
+The borrow checker sees two `&mut` borrows of `v` and stops; it is not clever enough to see that the two halves never overlap. **We** can see it. So we build the two slices from a raw pointer, and write down why it is fine:
+
+</En>
+<Bn>
+
+Borrow checker `v`-এর দুটো `&mut` borrow দেখে থামিয়ে দেয়; দুটো অর্ধেক যে কখনো একে অপরের ওপর পড়ে না, তা দেখার মতো চালাক সে নয়। **আমরা** তা দেখতে পাই। তাই একটা raw pointer থেকে দুটো slice বানাই, আর লিখে রাখি কেন এটা ঠিক:
+
+</Bn>
+
+<Figure caption={{ en: 'Two non-overlapping &mut slices made from one raw pointer.', bn: 'একটা raw pointer থেকে বানানো, একে অপরের ওপর না-পড়া দুটো &mut slice।' }} hint={{ en: 'Watch first and second point at different halves of the same Vec.', bn: 'দেখুন first আর second একই Vec-এর আলাদা অর্ধেকে আঙুল দেখায়।' }}>
+<CodeTrace
+  code={splitCode}
+  steps={[
+    { line: 16, title: { en: 'The Vec', bn: 'Vec-টা' }, note: { en: 'Four marks on the heap.', bn: 'Heap-এ চারটে নম্বর।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['85', '72', '40', '91'], state: 'new' }] },
+    { line: [17, 2, 3, 4], title: { en: 'A raw pointer', bn: 'একটা raw pointer' }, note: { en: 'mid = 2, len = 4. as_mut_ptr gives a *mut i32 to the first element. Getting it is safe; using it will need unsafe.', bn: 'mid = 2, len = 4। as_mut_ptr প্রথম element-এর দিকে একটা *mut i32 দেয়। পাওয়াটা safe; ব্যবহার করতে unsafe লাগবে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'ptr', to: 'h1', state: 'dead' }] }, { fn: 'split_halves', vars: [{ name: 'v', type: '&mut [i32]', value: 'len 4', to: 'h1', ref: true }, { name: 'mid', type: 'usize', value: '2', state: 'new' }, { name: 'len', type: 'usize', value: '4', state: 'new' }, { name: 'ptr', type: '*mut i32', value: 'addr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['85', '72', '40', '91'] }] },
+    { line: [5, 6, 7, 8, 9, 10, 11, 12], title: { en: 'Inside unsafe', bn: 'unsafe-এর ভেতরে' }, tone: 'warn', note: { en: 'from_raw_parts_mut builds a slice from (pointer, length). First: start, 2 items. Second: start + 2, 2 items. The SAFETY comment records why they cannot overlap.', bn: 'from_raw_parts_mut (pointer, length) থেকে একটা slice বানায়। প্রথমটা: শুরু, 2টা item। দ্বিতীয়টা: শুরু + 2, 2টা item। SAFETY comment লিখে রাখে কেন এরা একে অপরের ওপর পড়তে পারে না।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'borrowed', to: 'h1', state: 'dead' }] }, { fn: 'split_halves', vars: [{ name: 'ptr', type: '*mut i32', value: 'addr', to: 'h1' }, { name: 'first', type: '&mut [i32]', value: '[0..2]', to: 'h1', ref: true, state: 'new' }, { name: 'second', type: '&mut [i32]', value: '[2..4]', to: 'h1', ref: true, state: 'new' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['85', '72', '40', '91'] }] },
+    { line: 17, title: { en: 'Back in safe code', bn: 'আবার safe code-এ' }, tone: 'ok', note: { en: 'main receives two ordinary &mut slices. From here on, the borrow checker treats them like any other borrows of marks.', bn: 'main দুটো সাধারণ &mut slice পায়। এখান থেকে borrow checker এদের marks-এর অন্য যেকোনো borrow-এর মতোই দেখে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'borrowed', to: 'h1', state: 'dead' }, { name: 'first', type: '&mut [i32]', value: '85, 72', to: 'h1', ref: true, state: 'new' }, { name: 'second', type: '&mut [i32]', value: '40, 91', to: 'h1', ref: true, state: 'new' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['85', '72', '40', '91'] }] },
+    { line: [18, 19], title: { en: 'Change both halves', bn: 'দুই অর্ধেকই বদলানো' }, tone: 'ok', note: { en: 'first[0] is element 0; second[0] is element 2. Bounds are still checked: second[5] would panic, even here.', bn: 'first[0] হলো element 0; second[0] হলো element 2। Bounds এখনো যাচাই হয়: second[5] এখানেও panic করত।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'borrowed', to: 'h1', state: 'dead' }, { name: 'first', type: '&mut [i32]', value: '90, 72', to: 'h1', ref: true, state: 'changed' }, { name: 'second', type: '&mut [i32]', value: '39, 91', to: 'h1', ref: true, state: 'changed' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['90', '72', '39', '91'], state: 'changed' }] },
+    { line: 20, tone: 'ok', note: { en: 'The borrows have ended, so marks can be used again.', bn: 'Borrow-গুলো শেষ, তাই marks আবার ব্যবহার করা যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'marks', cells: ['90', '72', '39', '91'] }], print: '[90, 72, 39, 91]\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+This is exactly how the standard library's `split_at_mut` is built (in real code, just call `v.split_at_mut(mid)`, as the compiler's help message suggests). The pattern is the most important idea in this lesson:
+
+- Keep the `unsafe` block **small**.
+- Check everything that the unsafe code relies on **before** it runs (here, the halves are computed from the real length, so they are in bounds).
+- Expose a **safe** function. Callers cannot misuse `split_halves`, whatever they pass in, so they never need `unsafe` themselves.
+- Write a **`// SAFETY:` comment** right above the block that explains why the promise holds. Reviewers read these first.
+
+</En>
+<Bn>
+
+ঠিক এভাবেই standard library-র `split_at_mut` বানানো (আসল code-এ, compiler-এর help বার্তার পরামর্শমতো, স্রেফ `v.split_at_mut(mid)` ডাকুন)। এই pattern-টাই এই lesson-এর সবচেয়ে জরুরি ধারণা:
+
+- `unsafe` block **ছোট** রাখুন।
+- Unsafe code যার ওপর নির্ভর করে, তা সব চলার **আগেই** যাচাই করুন (এখানে অর্ধেকগুলো আসল দৈর্ঘ্য থেকে হিসাব হয়, তাই সীমার ভেতরে)।
+- একটা **safe** function বাইরে দিন। Caller যা-ই দিক, `split_halves`-এর অপব্যবহার করতে পারে না, তাই তাদের নিজেদের কখনো `unsafe` লাগে না।
+- Block-এর ঠিক ওপরে একটা **`// SAFETY:` comment** লিখুন, যা ব্যাখ্যা করে প্রতিশ্রুতি কেন খাটে। Reviewer আগে এগুলোই পড়েন।
+
+</Bn>
+
+<H2 id="ub" en="unsafe functions and undefined behaviour" bn="unsafe function আর undefined behaviour" />
+
+<En>
+
+An `unsafe fn` is a function with a condition the **caller** must guarantee. Document it under a `# Safety` heading, and call it inside `unsafe { }` with a `SAFETY` comment. In edition 2024, even inside an `unsafe fn` you must wrap unsafe operations in an `unsafe` block (otherwise the compiler warns), so every risky line is clearly marked:
+
+</En>
+<Bn>
+
+একটা `unsafe fn` হলো এমন function যার একটা শর্ত **caller**-কে নিশ্চিত করতে হয়। একটা `# Safety` শিরোনামের নিচে লিখে রাখুন, আর `SAFETY` comment-সহ `unsafe { }`-এর ভেতরে ডাকুন। Edition 2024-এ একটা `unsafe fn`-এর ভেতরেও unsafe কাজ `unsafe` block-এ মুড়তে হয় (নইলে compiler সতর্ক করে), তাই প্রতিটা ঝুঁকির লাইন স্পষ্ট চিহ্নিত থাকে:
+
+</Bn>
+
+```rust
+/// Returns the element at `i` without checking the bounds.
+///
+/// # Safety
+/// `i` must be less than `v.len()`.
+unsafe fn get_fast(v: &[u32], i: usize) -> u32 {
+    unsafe { *v.get_unchecked(i) }
+}
+
+fn main() {
+    let marks = [85, 72, 40];
+    // SAFETY: 2 < marks.len() (which is 3).
+    let m = unsafe { get_fast(&marks, 2) };
+    println!("{m}");
+}
+```
+
+```text
+40
+```
+
+<En>
+
+What if the promise is broken, say `get_fast(&marks, 10)`? Then the program has **undefined behaviour** (UB): Rust makes no promises at all about what happens. It might print garbage, crash, or seem to work today and break with the next compiler version. This is different from a **panic**, which is safe, controlled and predictable. The tool **Miri** (`cargo +nightly miri test`) runs your tests in a special interpreter that detects most UB; use it when you write `unsafe` code.
+
+</En>
+<Bn>
+
+প্রতিশ্রুতি ভাঙলে কী হয়, ধরুন `get_fast(&marks, 10)`? তখন program-এ **undefined behaviour** (UB): কী ঘটবে সে সম্পর্কে Rust কোনো প্রতিশ্রুতিই দেয় না। আবর্জনা print করতে পারে, crash করতে পারে, বা আজ ঠিক চলে মনে হয়ে পরের compiler version-এ ভেঙে যেতে পারে। এটা **panic** থেকে আলাদা, যা safe, নিয়ন্ত্রিত আর আগে থেকে বোঝা যায়। **Miri** tool (`cargo +nightly miri test`) আপনার test একটা বিশেষ interpreter-এ চালায়, যা বেশিরভাগ UB ধরে ফেলে; `unsafe` code লিখলে এটা ব্যবহার করুন।
+
+</Bn>
+
+<Note kind="mistake">
+<En>
+
+**`static mut` is almost never what you want.** A global `static mut COUNTER: u32` can be changed from any thread with no lock, which is a data race waiting to happen. In edition 2024, even **reading** it with `println!("{}", COUNTER)` is an error: `creating a shared reference to mutable static`. Use an `AtomicU32` or a `Mutex` in a normal `static` (lesson 38) instead: safe, and just as fast.
+
+</En>
+<Bn>
+
+**`static mut` প্রায় কখনো আপনার দরকারি জিনিস নয়।** একটা global `static mut COUNTER: u32` যেকোনো thread থেকে lock ছাড়া বদলানো যায়, যা একটা অপেক্ষমাণ data race। Edition 2024-এ `println!("{}", COUNTER)` দিয়ে এটা **পড়াও** একটা error: `creating a shared reference to mutable static`। বদলে একটা সাধারণ `static`-এ `AtomicU32` বা `Mutex` নিন (lesson 38): safe, আর সমান দ্রুত।
+
+</Bn>
+</Note>
+
+<H2 id="ffi" en="FFI: talking to C" bn="FFI: C-এর সাথে কথা বলা" />
+
+<En>
+
+**FFI** (foreign function interface) lets Rust call functions written in other languages, almost always through the **C calling convention**, which nearly every language understands. Huge amounts of useful code (operating systems, databases like SQLite, graphics and compression libraries) speak C.
+
+You declare the C functions in an `unsafe extern "C"` block. They are `unsafe` to call, because the Rust compiler cannot check C code: you promise the declaration is right and the C function behaves. The C standard library is already linked into every Rust program on Linux and macOS, so `abs` works with no setup:
+
+</En>
+<Bn>
+
+**FFI** (foreign function interface) Rust-কে অন্য ভাষায় লেখা function ডাকতে দেয়, প্রায় সবসময় **C calling convention**-এর মাধ্যমে, যা প্রায় সব ভাষা বোঝে। বিপুল পরিমাণ কাজের code (operating system, SQLite-এর মতো database, graphics আর compression library) C-তে কথা বলে।
+
+C function-গুলো একটা `unsafe extern "C"` block-এ ঘোষণা করেন। এদের ডাকা `unsafe`, কারণ Rust compiler C code যাচাই করতে পারে না: আপনি প্রতিশ্রুতি দেন যে ঘোষণাটা ঠিক আর C function ঠিকঠাক আচরণ করে। Linux আর macOS-এ প্রতিটা Rust program-এ C standard library আগেই link করা থাকে, তাই `abs` কোনো প্রস্তুতি ছাড়াই চলে:
+
+</Bn>
+
+```rust
+unsafe extern "C" {
+    fn abs(x: i32) -> i32;
+}
+
+fn main() {
+    let n = unsafe { abs(-42) };
+    println!("C says abs(-42) = {n}");
+}
+```
+
+```text
+C says abs(-42) = 42
+```
+
+<En>
+
+(In edition 2024 the block itself must be written `unsafe extern`; plain `extern "C" { ... }` gives `error: extern blocks must be unsafe`.) For a real C library, a `build.rs` script or a crate tells Cargo what to link, and the tool `bindgen` can generate these declarations from a C header file automatically.
+
+Strings need care, because C strings are different: a pointer to bytes that **end with a zero byte**, with no length stored. `std::ffi::CString` makes one from a Rust string (adding the zero), and `CStr` reads one coming back from C. Exercise 2 calls C's `strlen` this way.
+
+The other direction works too. Mark a Rust function `#[unsafe(no_mangle)] pub extern "C" fn` and C code (or Python, or anything that speaks C) can call it. That is how Rust gets added piece by piece into existing C and C++ projects, including the Linux kernel, Firefox and Android.
+
+</En>
+<Bn>
+
+(Edition 2024-এ block-টাকেই `unsafe extern` লিখতে হয়; সাধারণ `extern "C" { ... }` দেয় `error: extern blocks must be unsafe`।) আসল একটা C library-র জন্য একটা `build.rs` script বা একটা crate Cargo-কে বলে কী link করতে হবে, আর `bindgen` tool একটা C header file থেকে এই ঘোষণাগুলো নিজে থেকে বানাতে পারে।
+
+String-এ সাবধানতা লাগে, কারণ C string আলাদা: byte-এর দিকে একটা pointer, যা **একটা শূন্য byte দিয়ে শেষ হয়**, কোনো দৈর্ঘ্য জমা থাকে না। `std::ffi::CString` একটা Rust string থেকে এটা বানায় (শূন্যটা যোগ করে), আর `CStr` C থেকে ফেরত আসাটা পড়ে। Exercise 2 এভাবে C-র `strlen` ডাকে।
+
+উল্টো দিকেও চলে। একটা Rust function-কে `#[unsafe(no_mangle)] pub extern "C" fn` চিহ্নিত করুন, তাহলে C code (বা Python, বা C বোঝে এমন যেকোনো কিছু) তাকে ডাকতে পারে। এভাবেই চলমান C আর C++ project-এ, Linux kernel, Firefox আর Android-সহ, Rust একটু একটু করে যোগ হয়।
+
+</Bn>
+
+<Figure caption={{ en: 'Safe and unsafe Rust: two sides of one language.', bn: 'Safe আর unsafe Rust: একই ভাষার দুই দিক।' }}>
+  <Compare sides={[
+    {
+      title: 'Safe Rust',
+      tag: { en: 'compiler checks', bn: 'compiler যাচাই করে' },
+      tone: 'good',
+      points: [
+        { en: 'No undefined behaviour, whatever you write', bn: 'যা-ই লিখুন, কোনো undefined behaviour নেই' },
+        { en: 'What you write almost all the time', bn: 'প্রায় সবসময় এটাই লেখেন' },
+        { en: 'Bugs become compile errors or panics', bn: 'Bug হয় compile error বা panic' },
+      ],
+    },
+    {
+      title: 'unsafe { }',
+      tag: { en: 'you promise', bn: 'আপনি প্রতিশ্রুতি দেন' },
+      tone: 'neutral',
+      points: [
+        { en: 'Five extra abilities; every other rule still applies', bn: 'পাঁচটা বাড়তি ক্ষমতা; বাকি প্রতিটা নিয়ম খাটে' },
+        { en: 'Small blocks, wrapped in safe functions', bn: 'ছোট block, safe function-এ মোড়া' },
+        { en: 'A broken promise means undefined behaviour', bn: 'প্রতিশ্রুতি ভাঙা মানে undefined behaviour' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Using `unsafe` to silence the borrow checker.** If safe Rust refuses your code, the design usually needs to change (or the standard library already has a safe function, like `split_at_mut`).
+- **Big `unsafe` blocks.** Keep them to the few lines that need it, so a reviewer knows exactly where to look.
+- **No `SAFETY` comment.** Six months later, nobody (including you) will remember why it was correct.
+- **Getting the C declaration wrong.** If you declare `fn abs(x: i64) -> i64` for C's `int abs(int)`, Rust believes you, and the result is undefined behaviour. Generate declarations with `bindgen` when possible.
+- **Passing a Rust `&str` to C as a string.** It has no zero at the end. Use `CString::new(text)?.as_ptr()`, and keep the `CString` alive while C uses the pointer.
+
+</En>
+<Bn>
+
+- **Borrow checker-কে চুপ করাতে `unsafe` ব্যবহার।** Safe Rust আপনার code না মানলে সাধারণত design বদলানো দরকার (বা standard library-তে আগেই একটা safe function আছে, যেমন `split_at_mut`)।
+- **বড় `unsafe` block।** যে কয়েকটা লাইনের দরকার শুধু সেগুলোতে রাখুন, যাতে reviewer জানেন ঠিক কোথায় দেখতে হবে।
+- **`SAFETY` comment নেই।** ছয় মাস পরে কেউ (আপনিও) মনে রাখবে না এটা কেন সঠিক ছিল।
+- **C ঘোষণা ভুল করা।** C-র `int abs(int)`-এর জন্য `fn abs(x: i64) -> i64` ঘোষণা করলে Rust আপনাকে বিশ্বাস করে, আর ফল undefined behaviour। সম্ভব হলে `bindgen` দিয়ে ঘোষণা বানান।
+- **একটা Rust `&str` C-কে string হিসেবে দেওয়া।** এর শেষে কোনো শূন্য নেই। `CString::new(text)?.as_ptr()` নিন, আর C যতক্ষণ pointer ব্যবহার করে ততক্ষণ `CString` বাঁচিয়ে রাখুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Which of these lines need an `unsafe` block? (a) `let p = &raw const x;` (b) `let y = *p;` (c) `let ptr = v.as_mut_ptr();` (d) calling C's `abs(-1)` (e) `v[10]` on a 3-element `Vec`.
+
+</En>
+<Bn>
+
+এর কোন লাইনগুলোতে `unsafe` block লাগে? (a) `let p = &raw const x;` (b) `let y = *p;` (c) `let ptr = v.as_mut_ptr();` (d) C-র `abs(-1)` ডাকা (e) 3-element-এর একটা `Vec`-এ `v[10]`।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+Only **(b)** and **(d)**. Creating a raw pointer (a, c) is safe; only dereferencing it (b) is not. Calling an FFI function (d) is always unsafe. And (e) needs no `unsafe` and is not undefined behaviour: it is an ordinary, safe **panic**, because indexing is bounds-checked everywhere, even inside `unsafe` blocks.
+
+</En>
+<Bn>
+
+শুধু **(b)** আর **(d)**। Raw pointer বানানো (a, c) safe; শুধু dereference করা (b) safe নয়। একটা FFI function ডাকা (d) সবসময় unsafe। আর (e)-তে `unsafe` লাগে না আর এটা undefined behaviour-ও নয়: এটা একটা সাধারণ, safe **panic**, কারণ indexing সব জায়গায় bounds-check হয়, `unsafe` block-এর ভেতরেও।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Call C's `strlen` (declared as `fn strlen(s: *const c_char) -> usize`) from a safe Rust function `fn c_len(text: &str) -> usize`. Print the C length and Rust's `.len()` for `"Rust"` and `"বাংলা"`. Are they equal?
+
+</En>
+<Bn>
+
+একটা safe Rust function `fn c_len(text: &str) -> usize` থেকে C-র `strlen` (ঘোষণা `fn strlen(s: *const c_char) -> usize`) ডাকুন। `"Rust"` আর `"বাংলা"`-র জন্য C-র দৈর্ঘ্য আর Rust-এর `.len()` print করুন। এরা কি সমান?
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::ffi::{CString, c_char};
+
+unsafe extern "C" {
+    fn strlen(s: *const c_char) -> usize;
+}
+
+fn c_len(text: &str) -> usize {
+    let c_text = CString::new(text).expect("text must not contain a zero byte");
+    // SAFETY: c_text is a valid, zero-terminated string that lives until the end of this function.
+    unsafe { strlen(c_text.as_ptr()) }
+}
+
+fn main() {
+    for word in ["Rust", "বাংলা"] {
+        println!("{word}: C strlen = {}, Rust len = {}", c_len(word), word.len());
+    }
+}
+```
+
+```text
+Rust: C strlen = 4, Rust len = 4
+বাংলা: C strlen = 15, Rust len = 15
+```
+
+<En>
+
+Equal: both count **bytes**, and the Bangla word is 15 bytes of UTF-8 (lesson 43). `CString::new` fails if the text contains a zero byte, because C would think the string ended there. Notice that `c_len` is a **safe** function: all the unsafety is inside it, behind a check and a SAFETY comment.
+
+</En>
+<Bn>
+
+সমান: দুটোই **byte** গোনে, আর বাংলা শব্দটা UTF-8-এ 15 byte (lesson 43)। লেখায় শূন্য byte থাকলে `CString::new` ব্যর্থ হয়, কারণ C ভাবত string সেখানেই শেষ। খেয়াল করুন `c_len` একটা **safe** function: সব unsafety এর ভেতরে, একটা যাচাই আর একটা SAFETY comment-এর পেছনে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write a safe function `fn get_two_mut<T>(v: &mut [T], i: usize, j: usize) -> Option<(&mut T, &mut T)>` that returns mutable references to two **different** elements, or `None` if `i == j` or either index is out of bounds. Use it to swap the first and last marks of `[85, 72, 40, 91]`.
+
+</En>
+<Bn>
+
+একটা safe function `fn get_two_mut<T>(v: &mut [T], i: usize, j: usize) -> Option<(&mut T, &mut T)>` লিখুন, যা দুটো **আলাদা** element-এর mutable reference ফেরত দেয়, বা `i == j` হলে বা কোনো index সীমার বাইরে হলে `None`। এটা দিয়ে `[85, 72, 40, 91]`-এর প্রথম আর শেষ নম্বর অদলবদল করুন।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Do all the checks first and return `None` early. Then, with `let ptr = v.as_mut_ptr();`, the expression `&mut *ptr.add(i)` turns a raw pointer to element `i` back into a reference. Explain in a SAFETY comment why the two cannot overlap.
+
+</En>
+<Bn>
+
+আগে সব যাচাই করে আগেভাগে `None` ফেরত দিন। তারপর `let ptr = v.as_mut_ptr();` দিয়ে, `&mut *ptr.add(i)` expression element `i`-এর raw pointer-কে আবার একটা reference বানায়। একটা SAFETY comment-এ ব্যাখ্যা করুন দুটো কেন একে অপরের ওপর পড়তে পারে না।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn get_two_mut<T>(v: &mut [T], i: usize, j: usize) -> Option<(&mut T, &mut T)> {
+    if i == j || i >= v.len() || j >= v.len() {
+        return None;
+    }
+    let ptr = v.as_mut_ptr();
+    // SAFETY: i and j are in bounds and different, so the two
+    // references point to different elements and never overlap.
+    unsafe { Some((&mut *ptr.add(i), &mut *ptr.add(j))) }
+}
+
+fn main() {
+    let mut marks = vec![85, 72, 40, 91];
+    if let Some((a, b)) = get_two_mut(&mut marks, 0, 3) {
+        std::mem::swap(a, b);
+    }
+    println!("{marks:?}");
+    println!("{}", get_two_mut(&mut marks, 1, 1).is_none());
+    println!("{}", get_two_mut(&mut marks, 1, 9).is_none());
+    if let Ok([a, b]) = marks.get_disjoint_mut([1, 2]) {
+        *a += *b;
+    }
+    println!("{marks:?}");
+}
+```
+
+```text
+[91, 72, 40, 85]
+true
+true
+[91, 112, 40, 85]
+```
+
+<En>
+
+The checks are what make the function safe: without `i == j`, a caller could get two `&mut` to the **same** element, which is undefined behaviour. Since Rust 1.86 the standard library has this as a safe method, `get_disjoint_mut`, shown at the end of `main`. That is the usual story: write `unsafe` to learn how things work, then use the well-tested standard version in real code.
+
+</En>
+<Bn>
+
+যাচাইগুলোই function-টাকে safe বানায়: `i == j` ছাড়া একজন caller **একই** element-এ দুটো `&mut` পেতে পারত, যা undefined behaviour। Rust 1.86 থেকে standard library-তে এটা একটা safe method হিসেবে আছে, `get_disjoint_mut`, যা `main`-এর শেষে দেখানো। গল্পটা সাধারণত এমনই: জিনিস কীভাবে কাজ করে শিখতে `unsafe` লিখুন, তারপর আসল code-এ ভালোভাবে পরীক্ষিত standard সংস্করণ ব্যবহার করুন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={derefFail}
+  options={[
+    { en: 'Dereferencing a raw pointer needs an unsafe block (E0133)', bn: 'Raw pointer dereference করতে একটা unsafe block লাগে (E0133)' },
+    { en: 'Creating a raw pointer needs an unsafe block', bn: 'Raw pointer বানাতে একটা unsafe block লাগে' },
+    { en: 'marks must be mut to take &raw const', bn: '&raw const নিতে marks-কে mut হতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Making the pointer (line 3) is safe. Reading through it (line 4) is one of the five unsafe abilities, so it must be inside unsafe { }.', bn: 'Pointer বানানো (লাইন 3) safe। এর মাধ্যমে পড়া (লাইন 4) পাঁচটা unsafe ক্ষমতার একটা, তাই unsafe { }-এর ভেতরে থাকতে হবে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Inside an unsafe block, what happens to the borrow checker?', bn: 'একটা unsafe block-এর ভেতরে borrow checker-এর কী হয়?' }}
+  options={[
+    { en: 'It still checks references as usual; unsafe only adds five abilities', bn: 'এটা আগের মতোই reference যাচাই করে; unsafe শুধু পাঁচটা ক্ষমতা যোগ করে' },
+    { en: 'It is switched off', bn: 'এটা বন্ধ হয়ে যায়' },
+    { en: 'It only checks raw pointers', bn: 'এটা শুধু raw pointer যাচাই করে' },
+  ]}
+  answer={0}
+  why={{ en: 'unsafe is not an off switch. References, types and bounds checks all still apply. Only raw pointers escape the borrow rules, which is why using them needs your promise.', bn: 'unsafe কোনো বন্ধের সুইচ নয়। Reference, type আর bounds check সবই খাটে। শুধু raw pointer borrow-এর নিয়মের বাইরে, তাই এদের ব্যবহারে আপনার প্রতিশ্রুতি লাগে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What is the best way to share unsafe code with the rest of a program?', bn: 'Program-এর বাকি অংশের সাথে unsafe code ভাগ করার সবচেয়ে ভালো উপায় কী?' }}
+  options={[
+    { en: 'Wrap a small unsafe block in a safe function that checks its inputs, with a SAFETY comment', bn: 'ছোট একটা unsafe block-কে এমন safe function-এ মুড়ুন যা input যাচাই করে, SAFETY comment-সহ' },
+    { en: 'Mark every function that calls it as unsafe fn', bn: 'যে function-ই এটা ডাকে তাকে unsafe fn চিহ্নিত করুন' },
+    { en: 'Put the whole main function in one unsafe block', bn: 'পুরো main function একটা unsafe block-এ রাখুন' },
+  ]}
+  answer={0}
+  why={{ en: 'That is how Vec, String and split_at_mut work: the unsafety is contained and checked in one place, so everything built on top stays safe.', bn: 'Vec, String আর split_at_mut এভাবেই কাজ করে: unsafety এক জায়গায় আটকে আর যাচাই করা, তাই এর ওপর বানানো সব কিছু safe থাকে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `unsafe` adds five abilities (raw pointer deref, calling unsafe/FFI functions, mutable statics, unsafe traits, union fields). Every other rule still applies.
+- Creating raw pointers is safe; dereferencing them is not. They escape the borrow rules, so **you** must keep them valid and non-overlapping.
+- Wrap small `unsafe` blocks in safe functions that check their inputs, and explain each with a `// SAFETY:` comment. That is how `Vec` and `split_at_mut` are built.
+- A broken promise is undefined behaviour, far worse than a panic. Test unsafe code with Miri. Prefer atomics or `Mutex` over `static mut`.
+- FFI: declare C functions in `unsafe extern "C" { }`, pass strings as `CString`, and expose Rust to C with `#[unsafe(no_mangle)] pub extern "C" fn`.
+
+</En>
+<Bn>
+
+- `unsafe` পাঁচটা ক্ষমতা যোগ করে (raw pointer deref, unsafe/FFI function ডাকা, mutable static, unsafe trait, union field)। বাকি প্রতিটা নিয়ম খাটে।
+- Raw pointer বানানো safe; dereference করা নয়। এরা borrow-এর নিয়মের বাইরে, তাই এদের বৈধ আর একে অপরের ওপর না-পড়া রাখার দায় **আপনার**।
+- ছোট `unsafe` block-কে input যাচাই করা safe function-এ মুড়ুন, আর প্রতিটা একটা `// SAFETY:` comment দিয়ে ব্যাখ্যা করুন। `Vec` আর `split_at_mut` এভাবেই বানানো।
+- প্রতিশ্রুতি ভাঙা মানে undefined behaviour, panic-এর চেয়ে অনেক খারাপ। Miri দিয়ে unsafe code test করুন। `static mut`-এর বদলে atomic বা `Mutex` নিন।
+- FFI: `unsafe extern "C" { }`-এ C function ঘোষণা করুন, string পাঠান `CString` হিসেবে, আর `#[unsafe(no_mangle)] pub extern "C" fn` দিয়ে Rust-কে C-র কাছে খুলে দিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** performance. How to measure before you optimize, avoid needless allocations, use release builds, and why Rust's "zero-cost abstractions" let iterators run as fast as hand-written loops.
+
+</En>
+<Bn>
+
+**পরের lesson:** performance। Optimize করার আগে কীভাবে মাপবেন, অপ্রয়োজনীয় allocation এড়াবেন, release build ব্যবহার করবেন, আর Rust-এর "zero-cost abstraction" কেন iterator-কে হাতে লেখা loop-এর সমান দ্রুত চালায়।
+
+</Bn>

@@ -1,0 +1,692 @@
+---
+title: 'Performance and zero-cost abstractions'
+titleBn: 'Performance আর zero-cost abstraction'
+summary: 'Rust is fast by default, but only if you build in release mode, measure before you change things, and avoid needless work. Learn debug vs release builds, timing with Instant and black_box, real benchmarks with criterion, why iterators compile to the same machine code as hand-written loops, how to count and cut heap allocations (with_capacity, &str, buffers, Cow), and the release profile settings that matter.'
+summaryBn: 'Rust নিজে থেকেই দ্রুত, কিন্তু শুধু যদি release mode-এ build করেন, কিছু বদলানোর আগে মাপেন, আর অপ্রয়োজনীয় কাজ এড়ান। Debug বনাম release build, Instant আর black_box দিয়ে সময় মাপা, criterion দিয়ে আসল benchmark, iterator কেন হাতে লেখা loop-এর একই machine code-এ compile হয়, heap allocation কীভাবে গুনবেন আর কমাবেন (with_capacity, &str, buffer, Cow), আর release profile-এর কোন setting জরুরি, সব শিখবেন।'
+description: 'Rust performance for beginners in English and Bangla: release vs debug builds, measuring with Instant and std::hint::black_box, criterion benchmarks, zero-cost abstractions shown in the generated assembly, Vec capacity growth, counting allocations with a global allocator, with_capacity, write! into a String, Cow to allocate only when needed, and [profile.release] settings, with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const growCode = `fn main() {
+    let mut v: Vec<i32> = Vec::new();
+    println!("len {} cap {}", v.len(), v.capacity());
+    for i in 1..=5 {
+        v.push(i);
+        println!("len {} cap {}", v.len(), v.capacity());
+    }
+    let mut w: Vec<i32> = Vec::with_capacity(5);
+    for i in 1..=5 {
+        w.push(i);
+    }
+    println!("w: len {} cap {}", w.len(), w.capacity());
+}`;
+
+<En>
+
+**What you will learn**
+
+- The first rule: **measure before you optimize**
+- **Debug vs release** builds, and why speed tests in debug mode are meaningless
+- Timing with `Instant` and **`black_box`**, and proper benchmarks with **criterion**
+- **Zero-cost abstractions**: proof that an iterator chain becomes the same machine code as a loop
+- **Allocations**: how `Vec` grows, how to count allocations, and four ways to avoid them
+- The **release profile** settings worth knowing
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- প্রথম নিয়ম: **optimize করার আগে মাপুন**
+- **Debug বনাম release** build, আর debug mode-এ গতির পরীক্ষা কেন অর্থহীন
+- `Instant` আর **`black_box`** দিয়ে সময় মাপা, আর **criterion** দিয়ে ঠিকঠাক benchmark
+- **Zero-cost abstraction**: প্রমাণ যে একটা iterator chain loop-এর একই machine code হয়ে যায়
+- **Allocation**: `Vec` কীভাবে বাড়ে, allocation কীভাবে গুনবেন, আর এড়ানোর চারটে উপায়
+- জানার মতো **release profile** setting
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 8 explained the stack and the heap: stack values are nearly free, while every heap **allocation** asks the allocator for memory, which costs real time. Lesson 22 promised that iterators are "as fast as loops", and lesson 48 showed `unsafe`, which we will use for a tiny allocation counter. This lesson puts numbers on all of that.
+
+</En>
+<Bn>
+
+Lesson 8 stack আর heap ব্যাখ্যা করেছিল: stack-এর value প্রায় বিনা খরচের, আর প্রতিটা heap **allocation** allocator-এর কাছে memory চায়, যাতে সত্যিকারের সময় লাগে। Lesson 22 প্রতিশ্রুতি দিয়েছিল iterator "loop-এর সমান দ্রুত", আর lesson 48 দেখিয়েছিল `unsafe`, যা দিয়ে আমরা ছোট্ট একটা allocation গণক বানাব। এই lesson ওই সব কিছুর ওপর সংখ্যা বসায়।
+
+</Bn>
+</Note>
+
+<H2 id="measure" en="Rule one: measure first" bn="প্রথম নিয়ম: আগে মাপুন" />
+
+<Note kind="analogy">
+<En>
+
+If your bus journey takes an hour, buying faster shoes for the walk to the bus stop will not help much. First find out **where the time goes**. Programs are the same: the slow part is almost never where you guess. Measure, change one thing, measure again.
+
+</En>
+<Bn>
+
+বাসযাত্রায় এক ঘণ্টা লাগলে বাস stop পর্যন্ত হাঁটার জন্য দ্রুততর জুতো কিনে খুব লাভ নেই। আগে খুঁজে বের করুন **সময় কোথায় যায়**। Program-ও তেমন: ধীর অংশটা প্রায় কখনো আপনার আন্দাজের জায়গায় থাকে না। মাপুন, একটা জিনিস বদলান, আবার মাপুন।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'The performance loop.', bn: 'Performance-এর চক্র।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Release build', bn: 'Release build' }, sub: 'cargo run --release', note: { en: 'Never judge speed in debug mode.', bn: 'Debug mode-এ কখনো গতি বিচার করবেন না।' } },
+    { title: { en: 'Measure', bn: 'মাপা' }, sub: 'Instant, criterion', note: { en: 'Get a number you can compare.', bn: 'তুলনা করার মতো একটা সংখ্যা নিন।' } },
+    { title: { en: 'Find the hot spot', bn: 'গরম জায়গা খোঁজা' }, sub: { en: 'profiler', bn: 'profiler' }, note: { en: 'Where does the time actually go?', bn: 'সময় আসলে কোথায় যায়?' } },
+    { title: { en: 'Change one thing', bn: 'একটা জিনিস বদলানো' }, sub: { en: 'one at a time', bn: 'একবারে একটা' }, note: { en: 'Fewer allocations, a better algorithm, less copying.', bn: 'কম allocation, ভালো algorithm, কম copy।' } },
+    { title: { en: 'Measure again', bn: 'আবার মাপা' }, tone: 'ok', note: { en: 'Keep the change only if the number improved.', bn: 'সংখ্যা ভালো হলে তবেই বদলটা রাখুন।' } },
+  ]} />
+</Figure>
+
+<H2 id="release" en="Debug vs release" bn="Debug বনাম release" />
+
+<En>
+
+`cargo run` and `cargo build` make a **debug** build: compiled quickly, full of checks (like integer overflow panics), easy to debug, and **not optimized**. `cargo run --release` makes a **release** build: it takes longer to compile, but the optimizer rewrites your code to be as fast as it can. Here is one program, timed both ways:
+
+</En>
+<Bn>
+
+`cargo run` আর `cargo build` বানায় একটা **debug** build: দ্রুত compile হয়, যাচাইয়ে ভরা (যেমন integer overflow-এ panic), debug করা সহজ, আর **optimize করা নয়**। `cargo run --release` বানায় একটা **release** build: compile হতে বেশি সময় নেয়, কিন্তু optimizer আপনার code যত দ্রুত সম্ভব করে নতুন করে লেখে। এই হলো একটা program, দুই ভাবে সময় মাপা:
+
+</Bn>
+
+```rust
+use std::hint::black_box;
+use std::time::Instant;
+
+fn sum_loop(v: &[u64]) -> u64 {
+    let mut total = 0;
+    for i in 0..v.len() {
+        if v[i] % 3 == 0 || v[i] % 5 == 0 {
+            total += v[i];
+        }
+    }
+    total
+}
+
+fn sum_iter(v: &[u64]) -> u64 {
+    v.iter().filter(|&&x| x % 3 == 0 || x % 5 == 0).sum()
+}
+
+fn main() {
+    let data: Vec<u64> = (0..10_000_000).collect();
+
+    let start = Instant::now();
+    let a = sum_loop(black_box(&data));
+    println!("loop:     {a} in {:?}", start.elapsed());
+
+    let start = Instant::now();
+    let b = sum_iter(black_box(&data));
+    println!("iterator: {b} in {:?}", start.elapsed());
+}
+```
+
+```text
+$ cargo run            (debug, one run)
+loop:     23333331666668 in 110.583918ms
+iterator: 23333331666668 in 82.002498ms
+
+$ cargo run --release  (one run)
+loop:     23333331666668 in 35.41004ms
+iterator: 23333331666668 in 35.602715ms
+```
+
+<En>
+
+Three things to notice:
+
+- Release is about **3 times faster** here (on other programs it can be 10 to 100 times). Speed numbers from a debug build tell you nothing.
+- In release mode, the loop and the iterator take **the same time**. In debug mode they differ, because nothing is optimized yet.
+- **`std::hint::black_box`** hides a value from the optimizer. Without it, the optimizer could notice that `data` is known in advance and compute the answer at compile time, and you would be timing nothing.
+
+</En>
+<Bn>
+
+তিনটে জিনিস খেয়াল করুন:
+
+- এখানে release মোটামুটি **3 গুণ দ্রুত** (অন্য program-এ 10 থেকে 100 গুণও হতে পারে)। Debug build-এর গতির সংখ্যা কিছুই বলে না।
+- Release mode-এ loop আর iterator-এ **একই সময়** লাগে। Debug mode-এ আলাদা, কারণ তখনো কিছুই optimize হয়নি।
+- **`std::hint::black_box`** একটা value optimizer-এর চোখ থেকে লুকায়। এটা না থাকলে optimizer লক্ষ করতে পারত যে `data` আগে থেকেই জানা, আর compile time-এই উত্তর হিসাব করে ফেলত, তখন আপনি কিছুই মাপতেন না।
+
+</Bn>
+
+<Note kind="mistake">
+<En>
+
+An earlier version of this example summed the **squares** of numbers up to 10 million. The debug build stopped with `attempt to add with overflow`, but the release build printed a **wrong number silently**: overflow checks are off in release mode, so the sum wrapped around. Test in debug mode (to catch bugs), measure in release mode (to judge speed), and use `checked_add` or a bigger type when overflow is possible.
+
+</En>
+<Bn>
+
+এই উদাহরণের একটা আগের সংস্করণ 1 কোটি পর্যন্ত সংখ্যার **বর্গের** যোগফল বের করত। Debug build `attempt to add with overflow` দিয়ে থেমে গেল, কিন্তু release build **নিঃশব্দে ভুল একটা সংখ্যা** print করল: release mode-এ overflow যাচাই বন্ধ থাকে, তাই যোগফল ঘুরে গেল। Debug mode-এ test করুন (bug ধরতে), release mode-এ মাপুন (গতি বিচার করতে), আর overflow সম্ভব হলে `checked_add` বা বড় type নিন।
+
+</Bn>
+</Note>
+
+<H2 id="bench" en="Real benchmarks with criterion" bn="criterion দিয়ে আসল benchmark" />
+
+<En>
+
+One `Instant` measurement is noisy: other programs, the CPU warming up, and luck all change it. The **criterion** crate runs your code many times, throws out outliers, and reports a range. Put the functions in `src/lib.rs`, then:
+
+</En>
+<Bn>
+
+একটা `Instant` মাপ গোলমেলে: অন্য program, CPU-র গরম হওয়া আর ভাগ্য, সবই এটা বদলায়। **criterion** crate আপনার code অনেকবার চালায়, অস্বাভাবিক মাপগুলো বাদ দেয়, আর একটা পরিসর জানায়। Function-গুলো `src/lib.rs`-এ রাখুন, তারপর:
+
+</Bn>
+
+```bash
+cargo add --dev criterion
+```
+
+```toml
+# add to Cargo.toml
+[[bench]]
+name = "sums"
+harness = false
+```
+
+```rust
+// benches/sums.rs
+// benches/sums.rs
+use std::hint::black_box;
+
+use bench::{sum_iter, sum_loop};
+use criterion::{Criterion, criterion_group, criterion_main};
+
+fn compare(c: &mut Criterion) {
+    let data: Vec<u64> = (0..1_000_000).collect();
+    c.bench_function("loop", |b| b.iter(|| sum_loop(black_box(&data))));
+    c.bench_function("iterator", |b| b.iter(|| sum_iter(black_box(&data))));
+}
+
+criterion_group!(benches, compare);
+criterion_main!(benches);
+```
+
+```text
+$ cargo bench
+loop                    time:   [1.2996 ms 1.3210 ms 1.3424 ms]
+iterator                time:   [1.2692 ms 1.3290 ms 1.3809 ms]
+```
+
+<En>
+
+The three numbers are a low estimate, the best estimate and a high estimate. The two ranges overlap: the same speed. (On a busy machine, separate runs of `cargo bench` can differ by 20% or more, which is exactly why you need many samples, not one stopwatch reading. Tested with criterion 0.8.)
+
+</En>
+<Bn>
+
+তিনটে সংখ্যা হলো একটা নিচের অনুমান, সেরা অনুমান আর একটা ওপরের অনুমান। দুটো পরিসর একে অপরের ওপর পড়ে: একই গতি। (ব্যস্ত একটা machine-এ `cargo bench`-এর আলাদা run 20% বা তারও বেশি আলাদা হতে পারে, আর ঠিক এ কারণেই একটা stopwatch-এর মাপ নয়, অনেক নমুনা লাগে। criterion 0.8 দিয়ে পরীক্ষা করা।)
+
+</Bn>
+
+<H2 id="zero-cost" en="Zero-cost abstractions" bn="Zero-cost abstraction" />
+
+<En>
+
+A **zero-cost abstraction** is a convenient way of writing code that costs nothing extra at run time compared to the hand-written version. Iterator chains are the famous example. Is that true? We can check what the compiler made. Compiling `sum_loop` and `sum_iter` in release mode and printing the generated assembly (`rustc -C opt-level=3 --emit=asm`, or the website Compiler Explorer, godbolt.org) gives:
+
+- 32 machine instructions for the loop and 32 for the iterator,
+- the **same instructions**, with a single one in a different position.
+
+All of `filter`, the closure, and `sum` disappeared: they were **inlined** (copied into the caller) and optimized together into one tight loop. Even the bounds check on `v[i]` in the loop version was removed, because the compiler can prove `i < v.len()`. So write the clear version; it is not slower.
+
+</En>
+<Bn>
+
+একটা **zero-cost abstraction** হলো code লেখার এমন সুবিধাজনক উপায়, যা হাতে লেখা সংস্করণের তুলনায় run time-এ বাড়তি কোনো খরচ করে না। Iterator chain এর বিখ্যাত উদাহরণ। কথাটা কি সত্যি? Compiler কী বানাল দেখে যাচাই করা যায়। Release mode-এ `sum_loop` আর `sum_iter` compile করে তৈরি হওয়া assembly print করলে (`rustc -C opt-level=3 --emit=asm`, বা Compiler Explorer website, godbolt.org) পাওয়া যায়:
+
+- Loop-এর জন্য 32টা machine instruction আর iterator-এর জন্য 32টা,
+- **একই instruction**, শুধু একটা আলাদা জায়গায়।
+
+`filter`, closure আর `sum`, সব উধাও হয়ে গেছে: এদের **inline** করা হয়েছে (caller-এর ভেতরে copy) আর একসাথে optimize করে একটা আঁটসাঁট loop বানানো হয়েছে। Loop সংস্করণে `v[i]`-এর bounds check-ও সরিয়ে দেওয়া হয়েছে, কারণ compiler প্রমাণ করতে পারে `i < v.len()`। তাই পরিষ্কার সংস্করণটাই লিখুন; সেটা ধীর নয়।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+Generics are zero-cost for the same reason: `fn largest<T: PartialOrd>` is compiled into a separate, specialized copy for each type you use it with (lesson 27). A `Box<dyn Trait>` call (lesson 29) is the one abstraction with a small run-time cost: a lookup in the vtable, which also blocks inlining. That cost is tiny, so use trait objects freely when you need them, but prefer generics in the hottest loops.
+
+</En>
+<Bn>
+
+একই কারণে generic-ও zero-cost: `fn largest<T: PartialOrd>` যে প্রতিটা type-এর সাথে ব্যবহার করেন তার জন্য আলাদা, বিশেষায়িত একটা copy-তে compile হয় (lesson 27)। একটা `Box<dyn Trait>` call (lesson 29) হলো একমাত্র abstraction যার সামান্য run-time খরচ আছে: vtable-এ একটা খোঁজ, যা inline করাও আটকায়। খরচটা খুবই ছোট, তাই দরকার হলে trait object নির্দ্বিধায় নিন, কিন্তু সবচেয়ে গরম loop-এ generic পছন্দ করুন।
+
+</Bn>
+</Note>
+
+<H2 id="alloc" en="Allocations: where the time often goes" bn="Allocation: সময় প্রায়ই যেখানে যায়" />
+
+<En>
+
+After choosing a good algorithm, the most common speed-up in real Rust code is **fewer heap allocations**. Start with how a `Vec` grows. Step through it:
+
+</En>
+<Bn>
+
+ভালো algorithm বাছার পরে আসল Rust code-এ সবচেয়ে প্রচলিত গতি-বৃদ্ধি হলো **কম heap allocation**। শুরু করুন `Vec` কীভাবে বাড়ে তা দিয়ে। ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'A Vec grows by allocating a bigger buffer and moving everything over.', bn: 'একটা Vec বড় একটা buffer allocate করে আর সব কিছু সেখানে সরিয়ে বাড়ে।' }} hint={{ en: 'Watch the heap box get replaced when capacity runs out.', bn: 'Capacity ফুরোলে heap-এর বাক্স কীভাবে বদলে যায় দেখুন।' }}>
+<CodeTrace
+  code={growCode}
+  steps={[
+    { line: [2, 3], title: 'Vec::new()', note: { en: 'An empty Vec allocates nothing at all: length 0, capacity 0.', bn: 'একটা খালি Vec কিছুই allocate করে না: length 0, capacity 0।' }, stack: [{ fn: 'main', vars: [{ name: 'v', type: 'Vec<i32>', value: 'len 0, cap 0', state: 'new' }] }], print: 'len 0 cap 0\n' },
+    { line: [4, 5, 6], title: { en: 'First push: allocate 4', bn: 'প্রথম push: 4-এর allocate' }, note: { en: 'Allocation 1. Rust reserves room for 4 i32s at once, guessing more will come.', bn: 'Allocation 1। আরও আসবে আন্দাজ করে Rust একবারে 4টা i32-এর জায়গা রাখে।' }, stack: [{ fn: 'main', vars: [{ name: 'v', type: 'Vec<i32>', value: 'len 1, cap 4', to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'buffer (cap 4)', bn: 'buffer (cap 4)' }, cells: ['1', '_', '_', '_'], state: 'new' }], print: 'len 1 cap 4\n' },
+    { line: [4, 5, 6], title: { en: 'Pushes 2 to 4: free', bn: 'Push 2 থেকে 4: বিনা খরচে' }, tone: 'ok', note: { en: 'The spare room is used. No allocation at all.', bn: 'খালি জায়গা ব্যবহার হয়। কোনো allocation-ই নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'v', type: 'Vec<i32>', value: 'len 4, cap 4', to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'buffer (cap 4)', bn: 'buffer (cap 4)' }, cells: ['1', '2', '3', '4'], state: 'changed' }], print: 'len 2 cap 4\nlen 3 cap 4\nlen 4 cap 4\n' },
+    { line: [4, 5, 6], title: { en: 'Push 5: full, so grow', bn: 'Push 5: ভরা, তাই বাড়ো' }, tone: 'warn', note: { en: 'Allocation 2: a new buffer of double the size (8). The 4 old values are copied over and the old buffer is freed.', bn: 'Allocation 2: দ্বিগুণ আকারের (8) নতুন buffer। পুরোনো 4টা value copy হয় আর পুরোনো buffer ছেড়ে দেওয়া হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'v', type: 'Vec<i32>', value: 'len 5, cap 8', to: 'h2', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'old buffer', bn: 'পুরোনো buffer' }, cells: ['freed'], state: 'dead' }, { id: 'h2', label: { en: 'buffer (cap 8)', bn: 'buffer (cap 8)' }, cells: ['1', '2', '3', '4', '5', '_', '_', '_'], state: 'new' }], print: 'len 5 cap 8\n' },
+    { line: [8, 9, 10, 11, 12], title: 'with_capacity(5)', tone: 'ok', note: { en: 'If you know the size, ask for it up front: one allocation, and the pushes never need to move anything.', bn: 'আকার জানা থাকলে শুরুতেই চেয়ে নিন: একটা allocation, আর push-গুলোর কখনো কিছু সরাতে হয় না।' }, stack: [{ fn: 'main', vars: [{ name: 'v', type: 'Vec<i32>', value: 'len 5, cap 8', to: 'h2' }, { name: 'w', type: 'Vec<i32>', value: 'len 5, cap 5', to: 'h3', state: 'new' }] }], heap: [{ id: 'h2', label: { en: 'v buffer (cap 8)', bn: 'v buffer (cap 8)' }, cells: ['1', '2', '3', '4', '5', '_', '_', '_'] }, { id: 'h3', label: { en: 'w buffer (cap 5)', bn: 'w buffer (cap 5)' }, cells: ['1', '2', '3', '4', '5'], state: 'new' }], print: 'w: len 5 cap 5\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Doubling means a `Vec` that grows to 1000 items allocates only about 9 times, which is fine in most code. But in a loop that runs millions of times, every allocation counts. To **see** them, we can replace Rust's global allocator with one that counts. It uses `unsafe impl` from lesson 48, and simply forwards every request to the normal `System` allocator:
+
+</En>
+<Bn>
+
+দ্বিগুণ হওয়ার মানে 1000 item পর্যন্ত বাড়া একটা `Vec` মাত্র প্রায় 9 বার allocate করে, যা বেশিরভাগ code-এ ঠিক আছে। কিন্তু লাখ লাখ বার চলা loop-এ প্রতিটা allocation গোনায় ধরে। এগুলো **দেখতে** Rust-এর global allocator-কে এমন একটা দিয়ে বদলানো যায় যা গোনে। এটা lesson 48-এর `unsafe impl` ব্যবহার করে, আর প্রতিটা অনুরোধ স্রেফ সাধারণ `System` allocator-এর কাছে পাঠিয়ে দেয়:
+
+</Bn>
+
+```rust
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Counting;
+
+static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+fn allocations() -> usize {
+    ALLOCS.load(Ordering::Relaxed)
+}
+
+fn main() {
+    let before = allocations();
+    let mut v = Vec::new();
+    for i in 0..1000 {
+        v.push(i);
+    }
+    println!("Vec::new + 1000 pushes: allocations = {}", allocations() - before);
+
+    let before = allocations();
+    let mut w = Vec::with_capacity(1000);
+    for i in 0..1000 {
+        w.push(i);
+    }
+    println!("with_capacity(1000):    allocations = {}", allocations() - before);
+    std::hint::black_box((v, w));
+}
+```
+
+```text
+Vec::new + 1000 pushes: allocations = 9
+with_capacity(1000):    allocations = 1
+```
+
+<En>
+
+Capacity went 4, 8, 16, 32, 64, 128, 256, 512, 1024: nine allocations, each also copying everything so far. With `with_capacity`, just one. Four habits avoid most needless allocations:
+
+1. **`with_capacity`** when you know (or can guess) the final size: for `Vec`, `String` and `HashMap`.
+2. **Borrow instead of owning**: take `&str` and `&[T]` parameters, not `String` and `Vec<T>`, and do not `.clone()` just to make the borrow checker quiet.
+3. **Reuse buffers**: call `.clear()` on a `Vec` or `String` and fill it again; the capacity stays.
+4. **Build strings in place** with `push_str` or `write!`, not with `format!` in a loop. And use `Cow` to allocate only when a change is actually needed (exercise 3).
+
+</En>
+<Bn>
+
+Capacity গেল 4, 8, 16, 32, 64, 128, 256, 512, 1024: নয়টা allocation, প্রত্যেকবার এতক্ষণের সব কিছু copy-ও করে। `with_capacity`-তে মাত্র একটা। চারটে অভ্যাস বেশিরভাগ অপ্রয়োজনীয় allocation এড়ায়:
+
+1. শেষ আকার জানা থাকলে (বা আন্দাজ করা গেলে) **`with_capacity`**: `Vec`, `String` আর `HashMap`-এর জন্য।
+2. **মালিক না হয়ে ধার নিন**: `String` আর `Vec<T>` নয়, `&str` আর `&[T]` parameter নিন, আর borrow checker-কে চুপ করাতে `.clone()` করবেন না।
+3. **Buffer আবার ব্যবহার করুন**: একটা `Vec` বা `String`-এ `.clear()` ডেকে আবার ভরুন; capacity থেকে যায়।
+4. **জায়গায় বসেই string বানান** `push_str` বা `write!` দিয়ে, loop-এ `format!` দিয়ে নয়। আর `Cow` নিন, যাতে বদল সত্যিই দরকার হলে তবেই allocate হয় (exercise 3)।
+
+</Bn>
+
+<H2 id="profile" en="Release profile settings" bn="Release profile setting" />
+
+<En>
+
+Cargo's defaults are good. For the last few percent in a finished program, these settings in `Cargo.toml` are common (they make compiling slower, not your program):
+
+</En>
+<Bn>
+
+Cargo-র default ভালো। শেষ হওয়া একটা program-এ শেষ কয়েক শতাংশের জন্য `Cargo.toml`-এ এই setting-গুলো প্রচলিত (এরা compile ধীর করে, আপনার program নয়):
+
+</Bn>
+
+```toml
+[profile.release]
+lto = true          # optimize across all crates together
+codegen-units = 1   # optimize the whole crate as one unit
+panic = "abort"     # smaller binary: no unwinding on panic
+```
+
+<En>
+
+To find hot spots in a big program, use a **profiler**: `cargo flamegraph` (a community tool) draws a picture of where the time goes, so you fix the one function that matters instead of guessing.
+
+</En>
+<Bn>
+
+বড় program-এ গরম জায়গা খুঁজতে একটা **profiler** নিন: `cargo flamegraph` (একটা community tool) সময় কোথায় যায় তার একটা ছবি আঁকে, যাতে আন্দাজ না করে সেই একটা function ঠিক করেন যা আসলে গুরুত্বপূর্ণ।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Measuring a debug build.** Always `--release` for speed.
+- **Optimizing without measuring.** You will speed up the wrong part and make the code harder to read.
+- **Benchmarks the optimizer deletes.** If a result is never used, the work may vanish. Use `black_box`.
+- **Rewriting iterators as loops "for speed".** They compile to the same code; keep the clear version.
+- **`.clone()` and `format!` everywhere in a hot loop.** Borrow, reuse buffers, and write into one `String`.
+
+</En>
+<Bn>
+
+- **Debug build মাপা।** গতির জন্য সবসময় `--release`।
+- **না মেপে optimize করা।** ভুল অংশ দ্রুত করবেন আর code পড়া কঠিন হবে।
+- **যে benchmark optimizer মুছে দেয়।** ফল কখনো ব্যবহার না হলে কাজটাই উধাও হতে পারে। `black_box` নিন।
+- **"গতির জন্য" iterator-কে loop-এ নতুন করে লেখা।** একই code-এ compile হয়; পরিষ্কার সংস্করণটাই রাখুন।
+- **গরম loop-এ সব জায়গায় `.clone()` আর `format!`।** ধার নিন, buffer আবার ব্যবহার করুন, আর একটা `String`-এ লিখুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Find the needless allocations and fix them, without changing what the function returns:
+
+</En>
+<Bn>
+
+অপ্রয়োজনীয় allocation-গুলো খুঁজে ঠিক করুন, function যা ফেরত দেয় তা না বদলে:
+
+</Bn>
+
+```text
+fn shout(name: String) -> String {
+    let copy = name.clone();
+    let upper = copy.to_uppercase();
+    format!("{}!", upper)
+}
+```
+
+<Reveal kind="solution">
+
+```rust
+fn shout(name: &str) -> String {
+    let mut upper = name.to_uppercase();
+    upper.push('!');
+    upper
+}
+
+fn main() {
+    println!("{}", shout("mitu"));
+}
+```
+
+```text
+MITU!
+```
+
+<En>
+
+Three allocations removed: taking `&str` means the caller does not need to give away (or clone) a `String`; the `.clone()` was never needed; and pushing `!` onto the uppercase `String` reuses it instead of building a third string with `format!`. One allocation is left, for the result, which is unavoidable.
+
+</En>
+<Bn>
+
+তিনটে allocation সরানো হলো: `&str` নেওয়ায় caller-কে একটা `String` দিয়ে দিতে (বা clone করতে) হয় না; `.clone()`-এর কখনো দরকারই ছিল না; আর uppercase `String`-এ `!` push করা `format!` দিয়ে তৃতীয় string না বানিয়ে সেটাকেই আবার ব্যবহার করে। ফলের জন্য একটা allocation থেকে যায়, যা এড়ানো যায় না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+With the counting allocator from above at the top of your file, compare two ways to build the line `0,1,2,...,99,` from the numbers 0 to 99: (a) `line = line + &format!("{m},")` in a loop, and (b) one `String::with_capacity(marks.len() * 4)` filled with `write!`. Print both counts and check that the text is the same.
+
+</En>
+<Bn>
+
+ওপরের গণনাকারী allocator file-এর ওপরে রেখে, 0 থেকে 99 সংখ্যা দিয়ে `0,1,2,...,99,` লাইনটা বানানোর দুটো উপায় তুলনা করুন: (a) loop-এ `line = line + &format!("{m},")`, আর (b) `write!` দিয়ে ভরা একটা `String::with_capacity(marks.len() * 4)`। দুটো গণনা print করুন আর যাচাই করুন লেখাটা একই।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+// (the counting allocator and allocations() from above go here)
+
+fn line_slow(marks: &[u32]) -> String {
+    let mut line = String::new();
+    for m in marks {
+        line = line + &format!("{m},");
+    }
+    line
+}
+
+fn line_fast(marks: &[u32]) -> String {
+    use std::fmt::Write;
+    let mut line = String::with_capacity(marks.len() * 4);
+    for m in marks {
+        write!(line, "{m},").unwrap();
+    }
+    line
+}
+
+fn main() {
+    let marks: Vec<u32> = (0..100).collect();
+
+    let before = allocations();
+    let a = line_slow(&marks);
+    println!("slow: allocations = {}", allocations() - before);
+
+    let before = allocations();
+    let b = line_fast(&marks);
+    println!("fast: allocations = {}", allocations() - before);
+
+    println!("same text? {}", a == b);
+}
+```
+
+```text
+slow: allocations = 107
+fast: allocations = 1
+same text? true
+```
+
+<En>
+
+The slow version allocates a new `String` in every `format!` (100 times), and `line` also has to grow several times. The fast one reserves enough room once (each number plus comma is at most 3 bytes here, so 4 per number is plenty) and `write!` formats straight into it. `use std::fmt::Write` brings in the trait that lets `write!` target a `String`. Same text, 107 times fewer allocations.
+
+</En>
+<Bn>
+
+ধীর সংস্করণ প্রতিটা `format!`-এ একটা নতুন `String` allocate করে (100 বার), আর `line`-কেও কয়েকবার বাড়তে হয়। দ্রুতটা একবারেই যথেষ্ট জায়গা রাখে (এখানে প্রতিটা সংখ্যা আর কমা সর্বোচ্চ 3 byte, তাই সংখ্যাপ্রতি 4 যথেষ্টর বেশি) আর `write!` সরাসরি তাতে format করে। `use std::fmt::Write` সেই trait আনে যা `write!`-কে একটা `String`-এ লিখতে দেয়। একই লেখা, 107 গুণ কম allocation।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+In the text analyzer (lesson 43) we lowercased **every** word, but most words are already lowercase. Write `fn normalize(word: &str) -> Cow<'_, str>` that returns the word **borrowed** if it has no uppercase letters, and an **owned** lowercase copy only if it does. Count allocations for `["rust", "Rust", "is", "FAST", "and", "safe"]`, compared with calling `to_lowercase` on every word.
+
+</En>
+<Bn>
+
+Text analyzer-এ (lesson 43) আমরা **প্রতিটা** শব্দ ছোট হাতের করেছিলাম, কিন্তু বেশিরভাগ শব্দ আগে থেকেই ছোট হাতের। লিখুন `fn normalize(word: &str) -> Cow<'_, str>`, যা শব্দে কোনো বড় হাতের অক্ষর না থাকলে শব্দটা **ধার করা** অবস্থায় ফেরত দেয়, আর থাকলে তবেই ছোট হাতের একটা **নিজস্ব** copy। `["rust", "Rust", "is", "FAST", "and", "safe"]`-এর জন্য allocation গুনুন, প্রতিটা শব্দে `to_lowercase` ডাকার সাথে তুলনা করে।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+// (the counting allocator and allocations() from above go here)
+
+use std::borrow::Cow;
+
+fn normalize(word: &str) -> Cow<'_, str> {
+    if word.chars().any(|c| c.is_uppercase()) {
+        Cow::Owned(word.to_lowercase())
+    } else {
+        Cow::Borrowed(word)
+    }
+}
+
+fn main() {
+    let words = ["rust", "Rust", "is", "FAST", "and", "safe"];
+
+    let before = allocations();
+    let all: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    println!("to_lowercase every word: allocations = {}", allocations() - before);
+
+    let before = allocations();
+    let some: Vec<Cow<str>> = words.iter().map(|w| normalize(w)).collect();
+    println!("Cow, only when needed:   allocations = {}", allocations() - before);
+
+    println!("{some:?}");
+    std::hint::black_box(all);
+}
+```
+
+```text
+to_lowercase every word: allocations = 7
+Cow, only when needed:   allocations = 3
+["rust", "rust", "is", "fast", "and", "safe"]
+```
+
+<En>
+
+Both versions allocate once for the `Vec`. Then `to_lowercase` allocates a new `String` for all 6 words, while `normalize` allocates only for `Rust` and `FAST`. `Cow` ("clone on write") holds either a borrow or an owned value, and derefs to `&str` either way, so the rest of the code does not care which one it got. On real text, where most words are already lowercase, this saves most of the allocations.
+
+</En>
+<Bn>
+
+দুটো সংস্করণই `Vec`-এর জন্য একবার allocate করে। তারপর `to_lowercase` 6টা শব্দের সবগুলোর জন্য নতুন `String` allocate করে, আর `normalize` allocate করে শুধু `Rust` আর `FAST`-এর জন্য। `Cow` ("clone on write") হয় একটা ধার, নয় একটা নিজস্ব value ধরে রাখে, আর দুই ক্ষেত্রেই `&str`-এ deref হয়, তাই বাকি code-এর কিছু যায় আসে না কোনটা পেল। আসল লেখায়, যেখানে বেশিরভাগ শব্দ আগে থেকেই ছোট হাতের, এটা বেশিরভাগ allocation বাঁচায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Your program feels slow with cargo run. What should you do first?', bn: 'cargo run-এ আপনার program ধীর লাগছে। প্রথমে কী করবেন?' }}
+  options={[
+    { en: 'Run it with --release and measure', bn: '--release দিয়ে চালিয়ে মাপুন' },
+    { en: 'Rewrite all iterators as for loops', bn: 'সব iterator-কে for loop-এ নতুন করে লিখুন' },
+    { en: 'Add unsafe blocks to skip checks', bn: 'যাচাই এড়াতে unsafe block যোগ করুন' },
+  ]}
+  answer={0}
+  why={{ en: 'Debug builds are unoptimized. Measure the release build first; many "slow" programs are simply fast once optimized.', bn: 'Debug build optimize করা নয়। আগে release build মাপুন; অনেক "ধীর" program optimize হলেই দ্রুত।' }}
+/>
+
+<Quiz
+  q={{ en: 'How many allocations does Vec::new() followed by 5 pushes of i32 make?', bn: 'Vec::new()-এর পরে i32-এর 5টা push কতগুলো allocation করে?' }}
+  options={[
+    { en: '2 (capacity 4, then 8)', bn: '2 (capacity 4, তারপর 8)' },
+    { en: '5, one per push', bn: '5, প্রতি push-এ একটা' },
+    { en: '1', bn: '1' },
+  ]}
+  answer={0}
+  why={{ en: 'The first push allocates room for 4; the fifth finds it full and doubles to 8. Vec::with_capacity(5) would make just 1.', bn: 'প্রথম push 4টার জায়গা allocate করে; পঞ্চমটা ভরা পেয়ে দ্বিগুণ করে 8 বানায়। Vec::with_capacity(5) করত মাত্র 1টা।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does "zero-cost abstraction" mean for iterator chains?', bn: 'Iterator chain-এর জন্য "zero-cost abstraction" মানে কী?' }}
+  options={[
+    { en: 'After optimization they run as fast as the equivalent hand-written loop', bn: 'Optimize হওয়ার পরে এরা সমতুল্য হাতে লেখা loop-এর সমান দ্রুত চলে' },
+    { en: 'They take no time at all', bn: 'এদের কোনো সময়ই লাগে না' },
+    { en: 'They are free to compile', bn: 'এদের compile করতে খরচ নেই' },
+  ]}
+  answer={0}
+  why={{ en: 'In release mode, map, filter, closures and sum are inlined into one loop. We saw the generated assembly: the same instructions as the manual loop.', bn: 'Release mode-এ map, filter, closure আর sum একটা loop-এ inline হয়। তৈরি হওয়া assembly দেখেছি: হাতে লেখা loop-এর একই instruction।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Measure before and after every change, always in **release** mode. Use `black_box` for quick timings and **criterion** for real benchmarks.
+- Debug builds catch overflow; release builds wrap silently. Test in debug, measure in release.
+- Iterators, closures and generics are **zero-cost**: after inlining they compile to the same machine code as hand-written loops. Write the clear version.
+- Heap allocations are a common cost. Use `with_capacity`, borrow (`&str`, `&[T]`) instead of cloning, reuse buffers, write into one `String`, and use `Cow` to allocate only when needed.
+- For the last few percent: `lto`, `codegen-units = 1`, and a profiler such as `cargo flamegraph` to find the real hot spot.
+
+</En>
+<Bn>
+
+- প্রতিটা বদলের আগে আর পরে মাপুন, সবসময় **release** mode-এ। দ্রুত সময় মাপায় `black_box` আর আসল benchmark-এ **criterion** নিন।
+- Debug build overflow ধরে; release build নিঃশব্দে ঘুরে যায়। Debug-এ test, release-এ মাপা।
+- Iterator, closure আর generic **zero-cost**: inline হওয়ার পরে হাতে লেখা loop-এর একই machine code-এ compile হয়। পরিষ্কার সংস্করণটা লিখুন।
+- Heap allocation একটা প্রচলিত খরচ। `with_capacity` নিন, clone না করে ধার নিন (`&str`, `&[T]`), buffer আবার ব্যবহার করুন, একটা `String`-এ লিখুন, আর দরকার হলে তবেই allocate করতে `Cow` নিন।
+- শেষ কয়েক শতাংশের জন্য: `lto`, `codegen-units = 1`, আর আসল গরম জায়গা খুঁজতে `cargo flamegraph`-এর মতো একটা profiler।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** the final lesson. Where to go from here: the books, projects and communities that will take you from "finished the course" to "writing Rust for real".
+
+</En>
+<Bn>
+
+**পরের lesson:** শেষ lesson। এখান থেকে কোথায় যাবেন: সেই বই, project আর community, যা আপনাকে "course শেষ করেছি" থেকে "সত্যিই Rust লিখছি"-তে নিয়ে যাবে।
+
+</Bn>
