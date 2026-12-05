@@ -1,0 +1,594 @@
+---
+title: 'Pattern matching'
+titleBn: 'Pattern matching'
+summary: 'match is one of Rust''s best features. Learn every kind of pattern you will use daily (literals, ranges, or-patterns, _, tuples, structs, enums, guards and @ bindings), why matches must be exhaustive, and the shortcuts if let, let else and while let.'
+summaryBn: 'match হলো Rust-এর সেরা feature-গুলোর একটা। প্রতিদিন যে সব pattern লাগবে সব শিখবেন (literal, range, or-pattern, _, tuple, struct, enum, guard আর @ binding), match কেন exhaustive হতেই হবে, আর সংক্ষিপ্ত রূপ if let, let else ও while let।'
+description: 'Rust pattern matching explained for beginners in English and Bangla: match arms, literals, ranges, or-patterns, wildcard, destructuring tuples, structs and enums, guards, @ bindings, exhaustiveness, if let, let else, while let and matches!, with animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const gradeCode = `fn grade(marks: u32) -> &'static str {
+    match marks {
+        80..=100 => "A+",
+        70..=79 => "A",
+        60..=69 => "A-",
+        50..=59 => "B",
+        40..=49 => "C",
+        33..=39 => "D",
+        0..=32 => "F",
+        _ => "invalid",
+    }
+}
+
+fn main() {
+    println!("{}", grade(72));
+    println!("{}", grade(120));
+}`;
+
+export const pointCode = `fn describe(p: (i32, i32)) -> String {
+    match p {
+        (0, 0) => String::from("origin"),
+        (x, 0) | (0, x) => format!("on an axis at {x}"),
+        (x, y) if x == y => format!("diagonal at {x}"),
+        (x, y) => format!("at ({x}, {y})"),
+    }
+}
+
+fn main() {
+    println!("{}", describe((0, -2)));
+    println!("{}", describe((4, 4)));
+    println!("{}", describe((1, 2)));
+}`;
+
+export const letElseCode = `fn age_next_year(input: &str) -> u32 {
+    let Ok(age) = input.trim().parse::<u32>() else {
+        return 0;
+    };
+    age + 1
+}
+
+fn main() {
+    println!("{}", age_next_year(" 20 "));
+    println!("{}", age_next_year("twenty"));
+}`;
+
+export const quizOrder = `fn main() {
+    let n = 5;
+    let s = match n {
+        _ if n > 3 => "big",
+        5 => "five",
+        _ => "small",
+    };
+    println!("{s}");
+}`;
+
+export const quizWhile = `fn main() {
+    let mut v = vec![1, 2, 3];
+    let mut sum = 0;
+    while let Some(x) = v.pop() {
+        sum = sum * 10 + x;
+    }
+    println!("{sum}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- How `match` tries its **arms** from top to bottom, and runs the first one that fits
+- The patterns you will use every day: **literals**, **ranges**, **or** (`|`), the **wildcard** `_`
+- **Destructuring**: pulling tuples, structs and enums apart into variables
+- **Guards** (`if` on an arm) and **`@` bindings**
+- Why a match must be **exhaustive**, and why that is a feature
+- The shortcuts: **`if let`**, **`let else`**, **`while let`** and `matches!`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- `match` কীভাবে তার **arm**-গুলো ওপর থেকে নিচে চেষ্টা করে, আর প্রথম যেটা মেলে সেটা চালায়
+- রোজকার pattern: **literal**, **range**, **or** (`|`), **wildcard** `_`
+- **Destructuring**: tuple, struct আর enum খুলে variable-এ নেওয়া
+- **Guard** (arm-এর ওপর `if`) আর **`@` binding**
+- Match কেন **exhaustive** হতেই হবে, আর সেটা কেন একটা সুবিধা
+- সংক্ষিপ্ত রূপ: **`if let`**, **`let else`**, **`while let`** আর `matches!`
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 14 used `match` to tell enum variants apart. In fact you have been pattern matching since lesson 4, when `let (name, age) = person;` pulled a tuple apart, and in lesson 7, when `match guess.trim().parse()` handled `Ok` and `Err`. A **pattern** is a shape that a value is compared against. Today you see all the shapes.
+
+</En>
+<Bn>
+
+Lesson 14-এ enum-এর variant আলাদা করতে `match` ব্যবহার করেছিলেন। আসলে pattern matching করছেন lesson 4 থেকেই, যখন `let (name, age) = person;` একটা tuple খুলে নিয়েছিল, আর lesson 7-এ, যখন `match guess.trim().parse()` `Ok` আর `Err` সামলেছিল। **Pattern** হলো একটা আকার, যার সাথে একটা value মিলিয়ে দেখা হয়। আজ সব আকার দেখবেন।
+
+</Bn>
+</Note>
+
+<H2 id="how" en="How match works" bn="match কীভাবে কাজ করে" />
+
+<En>
+
+A `match` has a value and a list of **arms**. Each arm is `pattern => expression`. Rust tries the patterns **from top to bottom**, runs the **first** arm that fits, and ignores the rest. The whole `match` is an expression (lesson 5), so it produces a value, and every arm must produce the same type.
+
+</En>
+<Bn>
+
+একটা `match`-এ থাকে একটা value আর **arm**-এর একটা তালিকা। প্রতিটা arm হলো `pattern => expression`। Rust pattern-গুলো চেষ্টা করে **ওপর থেকে নিচে**, যেটা **প্রথম** মেলে সেই arm চালায়, বাকিগুলো উপেক্ষা করে। পুরো `match` একটা expression (lesson 5), তাই একটা value তৈরি করে, আর প্রতিটা arm-কে একই type-এর value দিতে হয়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`match` is a **coin-sorting machine**. A coin rolls down a ramp past a row of holes, from smallest to largest. It drops into the **first** hole it fits. A last hole at the end catches anything odd (`_`). And the machine is only allowed to ship if every possible coin has *some* hole to fall into.
+
+</En>
+<Bn>
+
+`match` হলো একটা **কয়েন বাছাইয়ের যন্ত্র**। একটা কয়েন ঢাল বেয়ে গড়িয়ে যায় একসারি গর্তের পাশ দিয়ে, ছোট থেকে বড়। যে গর্তে **প্রথম** আঁটে, সেখানেই পড়ে। শেষে একটা গর্ত থাকে, যা অদ্ভুত যেকোনো কিছু ধরে (`_`)। আর যন্ত্রটা বাজারে ছাড়া যায় শুধু তখনই, যখন সম্ভাব্য প্রতিটা কয়েনের পড়ার মতো *কোনো না কোনো* গর্ত আছে।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'SSC-style grades with range patterns. Watch which arm catches 72, and how _ catches the impossible 120.', bn: 'Range pattern দিয়ে SSC ধাঁচের grade। দেখুন 72-কে কোন arm ধরে, আর অসম্ভব 120-কে কীভাবে _ ধরে।' }} hint={{ en: 'The highlighted arm is the one being tried.', bn: 'হাইলাইট করা arm-টাই এখন চেষ্টা করা হচ্ছে।' }}>
+<CodeTrace
+  code={gradeCode}
+  steps={[
+    { line: [15, 2], note: { en: 'grade(72): the match starts with marks = 72.', bn: 'grade(72): marks = 72 নিয়ে match শুরু।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'grade', vars: [{ name: 'marks', type: 'u32', value: '72', state: 'new' }] }] },
+    { line: 3, tone: 'warn', note: { en: 'Is 72 in 80..=100? No. Next arm.', bn: '72 কি 80..=100-এ? না। পরের arm।' } },
+    { line: 4, tone: 'ok', title: { en: 'First fit wins', bn: 'প্রথম যেটা মেলে' }, note: { en: 'Is 72 in 70..=79? Yes. This arm runs, the match produces "A", and the arms below are never looked at.', bn: '72 কি 70..=79-এ? হ্যাঁ। এই arm চলে, match দেয় "A", আর নিচের arm-গুলো দেখাই হয় না।' } },
+    { line: 15, note: { en: 'The match was the function\'s last expression, so "A" is returned.', bn: 'match ছিল function-এর শেষ expression, তাই "A" ফেরত যায়।' }, stack: [{ fn: 'main', vars: [] }], print: 'A\n' },
+    { line: [16, 2, 3, 4, 5, 6, 7, 8, 9], tone: 'warn', note: { en: 'grade(120): none of the ranges contain 120…', bn: 'grade(120): কোনো range-এ 120 নেই…' }, stack: [{ fn: 'main', vars: [] }, { fn: 'grade', vars: [{ name: 'marks', type: 'u32', value: '120', state: 'new' }] }] },
+    { line: 10, tone: 'ok', title: { en: 'The catch-all', bn: 'সব-ধরা arm' }, note: { en: '_ matches anything. Without it, the compiler would refuse: a u32 can be 101 or more, and those values would have no arm.', bn: '_ সবকিছুর সাথে মেলে। এটা না থাকলে compiler রাজি হতো না: u32 ১০১ বা তার বেশি হতে পারে, আর সেসব value-র কোনো arm থাকত না।' }, stack: [{ fn: 'main', vars: [] }], print: 'invalid\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="exhaustive" en="Exhaustive: every case, or no program" bn="Exhaustive: প্রতিটা অবস্থা, নইলে program নেই" />
+
+<En>
+
+A `match` must cover **every possible value**. For an enum, that means every variant. For numbers, every number, which is why you usually end with `_`. If something is missing, the compiler shows exactly what:
+
+```text
+error[E0004]: non-exhaustive patterns: `i32::MIN..=0_i32` and `3_i32..=i32::MAX` not covered
+```
+
+This is one of the main reasons Rust programs have fewer surprises. A forgotten case is a compile error, not a bug report from a user.
+
+</En>
+<Bn>
+
+একটা `match`-কে **সম্ভাব্য প্রতিটা value** ধরতে হয়। Enum-এর ক্ষেত্রে মানে প্রতিটা variant। সংখ্যার ক্ষেত্রে প্রতিটা সংখ্যা, এই কারণেই সাধারণত শেষে `_` থাকে। কিছু বাদ পড়লে compiler ঠিক কী বাদ পড়েছে দেখায়:
+
+```text
+error[E0004]: non-exhaustive patterns: `i32::MIN..=0_i32` and `3_i32..=i32::MAX` not covered
+```
+
+Rust program-এ চমক কম থাকার একটা বড় কারণ এটাই। ভুলে যাওয়া একটা অবস্থা হয়ে যায় compile error, ব্যবহারকারীর পাঠানো bug report নয়।
+
+</Bn>
+
+<Note kind="tip">
+<En>
+
+With enums, prefer listing every variant over a lazy `_`. Then, when someone adds a new variant later, every `match` that forgot about it lights up as an error. A `_` would silently swallow the new case.
+
+</En>
+<Bn>
+
+Enum-এর ক্ষেত্রে অলস একটা `_`-এর বদলে প্রতিটা variant লিখে দেওয়াই ভালো। তাহলে পরে কেউ নতুন variant যোগ করলে, যে `match` সেটা ভুলে গেছে প্রতিটা error হয়ে জ্বলে ওঠে। `_` থাকলে নতুন অবস্থাটা চুপচাপ গিলে ফেলত।
+
+</Bn>
+</Note>
+
+<H2 id="kinds" en="The patterns you will use" bn="যে pattern-গুলো ব্যবহার করবেন" />
+
+<En>
+
+| Pattern | Matches | Example |
+|---|---|---|
+| literal | exactly that value | `0`, `'y'`, `"quit"`, `true` |
+| range | any value in the range | `1..=9`, `'a'..='z'` |
+| or | either pattern | `'y' \| 'Y'` |
+| variable | anything, and names it | `x` |
+| wildcard | anything, and ignores it | `_` |
+| tuple | each part matches | `(0, y)` |
+| struct | named fields match | `Point { x: 0, y }` |
+| enum variant | that variant, unpacking data | `Some(n)`, `Shape::Rect { w, h }` |
+| rest | ignore remaining fields | `Point { x, .. }` |
+
+A pattern with a **variable** in it does two things at once: it tests the shape, and it **binds** the matching part to a new variable you can use in that arm.
+
+</En>
+<Bn>
+
+| Pattern | যার সাথে মেলে | উদাহরণ |
+|---|---|---|
+| literal | ঠিক ওই value | `0`, `'y'`, `"quit"`, `true` |
+| range | range-এর ভেতরের যেকোনো value | `1..=9`, `'a'..='z'` |
+| or | যেকোনো একটা pattern | `'y' \| 'Y'` |
+| variable | যেকোনো কিছু, আর তার নাম দেয় | `x` |
+| wildcard | যেকোনো কিছু, আর উপেক্ষা করে | `_` |
+| tuple | প্রতিটা অংশ মেলে | `(0, y)` |
+| struct | নাম দেওয়া field মেলে | `Point { x: 0, y }` |
+| enum variant | ওই variant, data খুলে নিয়ে | `Some(n)`, `Shape::Rect { w, h }` |
+| rest | বাকি field উপেক্ষা | `Point { x, .. }` |
+
+Pattern-এ একটা **variable** থাকলে সেটা একসাথে দুটো কাজ করে: আকার পরীক্ষা করে, আর মেলা অংশটা নতুন একটা variable-এ **বেঁধে** দেয়, যা ওই arm-এ ব্যবহার করা যায়।
+
+</Bn>
+
+<H2 id="destructure" en="Destructuring, guards and or-patterns" bn="Destructuring, guard আর or-pattern" />
+
+<En>
+
+Here several kinds work together on a point `(x, y)`. Notice the **guard** `if x == y`: an extra condition checked only after the shape matches.
+
+</En>
+<Bn>
+
+এখানে একটা বিন্দু `(x, y)`-এর ওপর কয়েক রকম pattern একসাথে কাজ করছে। **Guard** `if x == y` খেয়াল করুন: আকার মেলার পরেই কেবল যাচাই হওয়া একটা বাড়তি শর্ত।
+
+</Bn>
+
+<Figure caption={{ en: 'Patterns test shape and bind variables. A guard adds a condition on top.', bn: 'Pattern আকার পরীক্ষা করে আর variable বাঁধে। Guard তার ওপর একটা শর্ত যোগ করে।' }}>
+<CodeTrace
+  code={pointCode}
+  steps={[
+    { line: [11, 2, 3], tone: 'warn', note: { en: '(0, -2): is it (0, 0)? The second part is -2, so no.', bn: '(0, -2): এটা কি (0, 0)? দ্বিতীয় অংশ -2, তাই না।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'describe', vars: [{ name: 'p', type: '(i32, i32)', cells: ['0', '-2'] }] }] },
+    { line: 4, tone: 'ok', title: { en: 'Or-pattern', bn: 'Or-pattern' }, note: { en: '(x, 0) does not fit, but (0, x) does, binding x = -2. Both sides of | must bind the same variables.', bn: '(x, 0) মেলে না, কিন্তু (0, x) মেলে, x = -2 বেঁধে। | এর দুই পাশকেই একই variable বাঁধতে হয়।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'describe', vars: [{ name: 'p', type: '(i32, i32)', cells: ['0', '-2'] }, { name: 'x', type: 'i32', value: '-2', state: 'new' }] }], print: 'on an axis at -2\n' },
+    { line: [12, 2, 3, 4, 5], title: { en: 'Guard', bn: 'Guard' }, note: { en: '(4, 4): not the origin, not on an axis. (x, y) fits with x = 4, y = 4, and then the guard x == y is checked: true.', bn: '(4, 4): মূলবিন্দু নয়, অক্ষের ওপরেও নয়। (x, y) মেলে x = 4, y = 4 নিয়ে, তারপর guard x == y যাচাই হয়: true।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'describe', vars: [{ name: 'p', type: '(i32, i32)', cells: ['4', '4'] }, { name: 'x', type: 'i32', value: '4', state: 'new' }, { name: 'y', type: 'i32', value: '4', state: 'new' }] }], print: 'diagonal at 4\n' },
+    { line: [13, 5, 6], tone: 'ok', note: { en: '(1, 2): the shape fits arm 3, but the guard 1 == 2 is false, so matching continues to the last arm, which catches every remaining pair.', bn: '(1, 2): আকার ৩ নম্বর arm-এ মেলে, কিন্তু guard 1 == 2 মিথ্যা, তাই matching চলতে থাকে শেষ arm পর্যন্ত, যা বাকি সব জোড়া ধরে।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'describe', vars: [{ name: 'p', type: '(i32, i32)', cells: ['1', '2'] }, { name: 'x', type: 'i32', value: '1', state: 'new' }, { name: 'y', type: 'i32', value: '2', state: 'new' }] }], print: 'at (1, 2)\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Two more tools for special cases:
+
+- **`@` bindings** test a value *and* keep it: `n @ 13..=19 => println!("teen, {n}")`.
+- **Nested patterns** reach deep in one go: `Some(Shape::Circle(r)) => …`.
+
+</En>
+<Bn>
+
+বিশেষ ক্ষেত্রের জন্য আরও দুটো হাতিয়ার:
+
+- **`@` binding** একটা value পরীক্ষা করে, *আবার* রেখেও দেয়: `n @ 13..=19 => println!("teen, {n}")`।
+- **Nested pattern** এক চালেই গভীরে পৌঁছায়: `Some(Shape::Circle(r)) => …`।
+
+</Bn>
+
+<H2 id="iflet" en="if let, let else, while let" bn="if let, let else, while let" />
+
+<En>
+
+A full `match` is sometimes more than you need. Three shortcuts:
+
+**`if let`**: "if it fits this one pattern, do something".
+
+```rust
+if let Some(n) = find_roll(&class, "Karim") {
+    println!("roll {n}");
+} // None: nothing happens (you may add an else)
+```
+
+**`let else`**: "it *must* fit; otherwise leave now". The `else` block has to exit (with `return`, `break`, `continue` or a panic), and afterwards the variable is available for the rest of the function. It keeps the happy path flat:
+
+</En>
+<Bn>
+
+পুরো একটা `match` কখনো দরকারের চেয়ে বেশি। তিনটে সংক্ষিপ্ত রূপ:
+
+**`if let`**: "এই একটা pattern-এ মিললে কিছু করো"।
+
+```rust
+if let Some(n) = find_roll(&class, "Karim") {
+    println!("roll {n}");
+} // None: কিছুই হয় না (চাইলে else দিতে পারেন)
+```
+
+**`let else`**: "মিলতে *হবেই*; নইলে এখনই বেরিয়ে যাও"। `else` block-কে বেরিয়ে যেতে হয় (`return`, `break`, `continue` বা panic দিয়ে), আর তারপর function-এর বাকি অংশে variable-টা হাতে থাকে। এতে সফল পথটা সোজা থাকে:
+
+</Bn>
+
+<Figure caption={{ en: 'let else: unpack the Ok, or return early.', bn: 'let else: Ok খুলে নাও, নয়তো আগেভাগে ফেরো।' }}>
+<CodeTrace
+  code={letElseCode}
+  steps={[
+    { line: [9, 2], note: { en: '" 20 " is trimmed and parsed: Ok(20). The pattern Ok(age) fits, so age = 20.', bn: '" 20 " trim করে parse: Ok(20)। Ok(age) pattern মেলে, তাই age = 20।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'age_next_year', vars: [{ name: 'input', type: '&str', value: '" 20 "' }, { name: 'age', type: 'u32', value: '20', state: 'new' }] }] },
+    { line: 5, tone: 'ok', note: { en: 'The happy path continues with age.', bn: 'সফল পথ age নিয়ে এগোয়।' }, stack: [{ fn: 'main', vars: [] }], print: '21\n' },
+    { line: [10, 2, 3], tone: 'warn', title: { en: 'The else branch', bn: 'else শাখা' }, note: { en: '"twenty" fails to parse: Err(…). The pattern does not fit, so the else block runs and returns 0. age is never created.', bn: '"twenty" parse হয় না: Err(…)। Pattern মেলে না, তাই else block চলে আর 0 ফেরত দেয়। age কখনো তৈরিই হয় না।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'age_next_year', vars: [{ name: 'input', type: '&str', value: '"twenty"' }] }] },
+    { line: 10, note: { en: 'Done.', bn: 'শেষ।' }, stack: [{ fn: 'main', vars: [] }], print: '0\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+**`while let`**: "keep looping while it fits". `pop` returns `Some(item)` until the Vec is empty, then `None`:
+
+```rust
+let mut stack = vec![1, 2, 3];
+while let Some(top) = stack.pop() {
+    print!("{top} "); // 3 2 1
+}
+```
+
+And for a quick yes/no test, **`matches!`** turns a pattern into a `bool`: `matches!(n, 10..=20)`.
+
+</En>
+<Bn>
+
+**`while let`**: "যতক্ষণ মেলে, loop চালাও"। Vec খালি না হওয়া পর্যন্ত `pop` দেয় `Some(item)`, তারপর `None`:
+
+```rust
+let mut stack = vec![1, 2, 3];
+while let Some(top) = stack.pop() {
+    print!("{top} "); // 3 2 1
+}
+```
+
+আর ঝটপট হ্যাঁ/না পরীক্ষার জন্য **`matches!`** একটা pattern-কে `bool` বানিয়ে দেয়: `matches!(n, 10..=20)`।
+
+</Bn>
+
+<Figure caption={{ en: 'Which tool fits?', bn: 'কোন হাতিয়ার মানানসই?' }}>
+  <DecisionTree start="many" nodes={{
+    many: { q: { en: 'Do you need to handle several different cases, each its own way?', bn: 'কয়েকটা আলাদা অবস্থা, প্রত্যেকটা নিজের মতো করে সামলাতে হবে?' }, yes: 'match', no: 'one' },
+    one: { q: { en: 'If the value does not fit, should the function (or loop round) stop right there?', bn: 'Value না মিললে কি function (বা loop-এর পাক) সেখানেই থামা উচিত?' }, yes: 'letelse', no: 'loop' },
+    loop: { q: { en: 'Do you want to repeat while it keeps fitting?', bn: 'যতক্ষণ মিলতে থাকে, ততক্ষণ কি বারবার চালাতে চান?' }, yes: 'whilelet', no: 'iflet' },
+    match: { answer: 'match', detail: { en: 'Exhaustive, so the compiler checks you covered everything.', bn: 'Exhaustive, তাই সব ধরা হয়েছে কি না compiler যাচাই করে।' }, tone: 'ok' },
+    letelse: { answer: 'let … else', detail: { en: 'Unpack or bail out early; keeps the main path flat.', bn: 'খুলে নাও, নয়তো আগেভাগে বেরোও; মূল পথ সোজা থাকে।' }, tone: 'signal' },
+    whilelet: { answer: 'while let', detail: { en: 'For example, popping items until a stack is empty.', bn: 'যেমন, stack খালি না হওয়া পর্যন্ত জিনিস তোলা।' }, tone: 'signal' },
+    iflet: { answer: 'if let', detail: { en: 'Do something only for the one case you care about.', bn: 'শুধু যে অবস্থা নিয়ে মাথাব্যথা, সেটার জন্য কিছু করো।' }, tone: 'warn' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Putting the catch-all first', bn: 'সব-ধরা arm প্রথমে রাখা' }}>
+<En>
+
+Arms are tried in order, so `_ => …` or a bare `x => …` at the top catches everything, and the arms below can never run. The compiler warns: "unreachable pattern". Put specific patterns first and general ones last.
+
+</En>
+<Bn>
+
+Arm ক্রমানুসারে চেষ্টা হয়, তাই ওপরে `_ => …` বা খালি `x => …` থাকলে সে সবকিছু ধরে ফেলে, আর নিচের arm কখনো চলতে পারে না। Compiler সতর্ক করে: "unreachable pattern"। নির্দিষ্টগুলো আগে, সাধারণগুলো পরে রাখুন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Expecting a variable name to compare', bn: 'ভাবা যে variable-এর নাম তুলনা করবে' }}>
+<En>
+
+```rust
+let target = 5;
+match n {
+    target => println!("hit"), // NOT a comparison with 5!
+    _ => println!("miss"),
+}
+```
+
+A plain name in a pattern always matches and creates a *new* variable (here shadowing `target`). To compare with a variable, use a guard: `x if x == target => …`.
+
+</En>
+<Bn>
+
+```rust
+let target = 5;
+match n {
+    target => println!("hit"), // 5-এর সাথে তুলনা নয়!
+    _ => println!("miss"),
+}
+```
+
+Pattern-এ খালি একটা নাম সবসময় মেলে আর *নতুন* একটা variable বানায় (এখানে `target`-কে shadow করে)। কোনো variable-এর সাথে তুলনা করতে guard ব্যবহার করুন: `x if x == target => …`।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write `fn kind(c: char) -> &'static str` that returns `"vowel"` for a, e, i, o, u (either case), `"digit"` for 0 to 9, `"letter"` for other a to z or A to Z, and `"other"` for anything else.
+
+</En>
+<Bn>
+
+`fn kind(c: char) -> &'static str` লিখুন, যা a, e, i, o, u (ছোট বা বড় হাতের) হলে `"vowel"`, 0 থেকে 9 হলে `"digit"`, অন্য a থেকে z বা A থেকে Z হলে `"letter"`, আর বাকি সবকিছুর জন্য `"other"` ফেরত দেয়।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn kind(c: char) -> &'static str {
+    match c {
+        'a' | 'e' | 'i' | 'o' | 'u' | 'A' | 'E' | 'I' | 'O' | 'U' => "vowel",
+        '0'..='9' => "digit",
+        'a'..='z' | 'A'..='Z' => "letter",
+        _ => "other",
+    }
+}
+
+fn main() {
+    for c in ['e', 'K', '7', '?', 'অ'] {
+        println!("{c}: {}", kind(c));
+    }
+}
+```
+
+<En>
+
+The vowel arm comes before the letter arm, so vowels never reach it. `'অ'` falls through to `"other"`.
+
+</En>
+<Bn>
+
+Vowel-এর arm letter-এর arm-এর আগে, তাই vowel কখনো সেখানে পৌঁছায় না। `'অ'` গড়িয়ে গিয়ে পড়ে `"other"`-এ।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Given `struct Point { x: i32, y: i32 }`, write a `match` that prints `"on the x axis"` when `y` is 0, `"on the y axis"` when `x` is 0, and `"somewhere else"` otherwise. Use struct patterns.
+
+</En>
+<Bn>
+
+`struct Point { x: i32, y: i32 }` দেওয়া আছে। একটা `match` লিখুন, যা `y` 0 হলে `"on the x axis"`, `x` 0 হলে `"on the y axis"`, আর নইলে `"somewhere else"` print করে। Struct pattern ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 0, y: 7 };
+    match p {
+        Point { y: 0, .. } => println!("on the x axis"),
+        Point { x: 0, .. } => println!("on the y axis"),
+        Point { x, y } => println!("somewhere else: {x}, {y}"),
+    }
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Rewrite this with `let else` so there is no nesting:
+
+</En>
+<Bn>
+
+Nesting ছাড়াই এটাকে `let else` দিয়ে আবার লিখুন:
+
+</Bn>
+
+```rust
+fn initial(name: &str) -> char {
+    match name.chars().next() {
+        Some(c) => c.to_ascii_uppercase(),
+        None => '?',
+    }
+}
+
+fn main() {
+    println!("{} {}", initial("rina"), initial(""));
+}
+```
+
+<Reveal kind="solution">
+
+```rust
+fn initial(name: &str) -> char {
+    let Some(c) = name.chars().next() else {
+        return '?';
+    };
+    c.to_ascii_uppercase()
+}
+
+fn main() {
+    println!("{} {}", initial("rina"), initial("")); // R ?
+}
+```
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizOrder}
+  options={['big', 'five', 'small']}
+  answer={0}
+  why={{ en: 'Arms are tried top to bottom. The first arm (_ with the guard n > 3) already fits 5, so "five" is never reached.', bn: 'Arm চেষ্টা হয় ওপর থেকে নিচে। প্রথম arm (guard n > 3-সহ _) 5-এর সাথেই মিলে যায়, তাই "five" পর্যন্ত পৌঁছানোই হয় না।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizWhile}
+  options={['123', '321', '6']}
+  answer={1}
+  why={{ en: 'pop takes from the end: 3, then 2, then 1. sum becomes 3, then 32, then 321. Then pop returns None and the loop stops.', bn: 'pop শেষ থেকে তোলে: 3, তারপর 2, তারপর 1। sum হয় 3, তারপর 32, তারপর 321। তারপর pop দেয় None আর loop থামে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does Rust insist that a match is exhaustive?', bn: 'Rust কেন জোর দেয় যে match exhaustive হতেই হবে?' }}
+  options={[
+    { en: 'To make the code faster', bn: 'Code দ্রুত করতে' },
+    { en: 'So that no possible value is left unhandled; forgotten cases become compile errors', bn: 'যাতে কোনো সম্ভাব্য value না-সামলানো না থাকে; ভুলে যাওয়া অবস্থা compile error হয়ে যায়' },
+    { en: 'Because _ is required in every match', bn: 'কারণ প্রতিটা match-এ _ বাধ্যতামূলক' },
+  ]}
+  answer={1}
+  why={{ en: 'Exhaustiveness turns "I forgot that case" into an error you see before running. _ is just one way to cover the rest.', bn: 'Exhaustiveness "ওই অবস্থাটা ভুলে গিয়েছিলাম"-কে এমন error বানায়, যা চালানোর আগেই দেখতে পান। বাকিটা ধরার একটা উপায় মাত্র _।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `match` tries arms **top to bottom** and runs the **first** that fits. It is an expression: all arms give the same type.
+- A match must be **exhaustive**; `_` catches whatever is left.
+- Patterns: literals, ranges (`1..=9`), or (`|`), variables (bind), `_` (ignore), tuples, structs (`..` for the rest), enum variants.
+- **Guards** (`if …`) add conditions; **`@`** keeps a tested value.
+- Shortcuts: `if let` (one case), `let … else` (must fit or leave), `while let` (loop while it fits), `matches!` (yes/no).
+
+**Part 4 complete.** You can now model your own data with structs and enums, and handle every shape of it safely.
+
+</En>
+<Bn>
+
+- `match` arm চেষ্টা করে **ওপর থেকে নিচে**, আর **প্রথম** যেটা মেলে সেটা চালায়। এটা একটা expression: সব arm একই type দেয়।
+- Match-কে **exhaustive** হতে হবে; বাকি যা থাকে `_` ধরে।
+- Pattern: literal, range (`1..=9`), or (`|`), variable (বাঁধে), `_` (উপেক্ষা), tuple, struct (বাকিটার জন্য `..`), enum variant।
+- **Guard** (`if …`) শর্ত যোগ করে; **`@`** পরীক্ষা করা value রেখে দেয়।
+- সংক্ষিপ্ত রূপ: `if let` (একটা অবস্থা), `let … else` (মিলতেই হবে, নইলে বেরোও), `while let` (মেলা পর্যন্ত loop), `matches!` (হ্যাঁ/না)।
+
+**Part 4 শেষ।** এখন struct আর enum দিয়ে নিজের data মডেল করতে পারেন, আর তার প্রতিটা আকার নিরাপদে সামলাতে পারেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 5, error handling. You will learn when to `panic!`, and how `Result` lets a function report failure so the caller can decide what to do.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 5, error handling। কখন `panic!` করবেন, আর `Result` কীভাবে একটা function-কে ব্যর্থতা জানাতে দেয়, যাতে caller ঠিক করতে পারে কী করবে, শিখবেন।
+
+</Bn>

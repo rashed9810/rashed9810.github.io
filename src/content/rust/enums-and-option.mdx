@@ -1,0 +1,628 @@
+---
+title: 'Enums and Option'
+titleBn: 'Enum আর Option'
+summary: 'A struct says "this and that". An enum says "this or that". Learn to define enums, put data inside their variants, give them methods, and meet Option, the enum that replaces null and makes "maybe missing" impossible to forget.'
+summaryBn: 'Struct বলে "এটা আর ওটা"। Enum বলে "এটা অথবা ওটা"। Enum সংজ্ঞায়িত করা, তার variant-এর ভেতরে data রাখা, method দেওয়া শিখবেন, আর পরিচয় হবে Option-এর সাথে: যে enum null-এর জায়গা নেয়, আর "হয়তো নেই"-কে ভুলে যাওয়া অসম্ভব করে দেয়।'
+description: 'Rust enums and Option explained for beginners in English and Bangla: variants, variants with data, enum methods with match, Option<T> as the replacement for null, Some and None, unwrap and its dangers, unwrap_or, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const shapeCode = `enum Shape {
+    Circle(f64),
+    Rect { w: f64, h: f64 },
+}
+
+impl Shape {
+    fn area(&self) -> f64 {
+        match self {
+            Shape::Circle(r) => 3.14 * r * r,
+            Shape::Rect { w, h } => w * h,
+        }
+    }
+}
+
+fn main() {
+    let a = Shape::Circle(1.0);
+    let b = Shape::Rect { w: 2.0, h: 3.0 };
+    println!("{} {}", a.area(), b.area());
+}`;
+
+export const optionCode = `fn find_roll(names: &[&str], who: &str) -> Option<usize> {
+    for (i, n) in names.iter().enumerate() {
+        if *n == who {
+            return Some(i + 1);
+        }
+    }
+    None
+}
+
+fn main() {
+    let class = ["Rina", "Karim", "Joya"];
+    let a = find_roll(&class, "Karim");
+    let b = find_roll(&class, "Zara");
+    println!("{:?} {:?}", a, b);
+    println!("{}", b.unwrap_or(0));
+}`;
+
+export const addFail = `fn main() {
+    let x: Option<i32> = Some(5);
+    let y = x + 1;
+}`;
+
+export const quizMatch = `enum Light { Red, Yellow, Green }
+
+fn wait(l: Light) -> u32 {
+    match l {
+        Light::Red => 30,
+        Light::Yellow => 3,
+        Light::Green => 0,
+    }
+}
+
+fn main() {
+    println!("{}", wait(Light::Yellow) + wait(Light::Red));
+}`;
+
+<En>
+
+**What you will learn**
+
+- How to define an **enum**: a type that is exactly one of several **variants**
+- How variants can **carry data**, each with its own shape
+- How to give an enum methods and use a first, simple `match`
+- **`Option<T>`**: `Some(value)` or `None`, Rust's replacement for null
+- Why you cannot use an `Option<i32>` as if it were an `i32`
+- Safe ways to get a value out (`unwrap_or`) and the risky one (`unwrap`)
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Enum** কীভাবে সংজ্ঞায়িত করবেন: এমন একটা type, যা কয়েকটা **variant**-এর ঠিক একটা
+- Variant কীভাবে **data বহন** করতে পারে, প্রত্যেকে নিজের আকারে
+- Enum-কে কীভাবে method দেবেন, আর প্রথম, সহজ একটা `match`
+- **`Option<T>`**: `Some(value)` অথবা `None`, null-এর বদলে Rust-এর ব্যবস্থা
+- কেন একটা `Option<i32>`-কে `i32`-এর মতো ব্যবহার করা যায় না
+- ভেতর থেকে value বের করার নিরাপদ উপায় (`unwrap_or`) আর ঝুঁকিরটা (`unwrap`)
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have already used two enums without knowing it. In lesson 7, `cmp` returned an `Ordering`, which is `Less`, `Greater` or `Equal`. And `parse` returned a `Result`, which is `Ok` or `Err`. In lesson 11, `find` returned `Some(i)` or `None`. Today you learn what those really are, and how to make your own.
+
+</En>
+<Bn>
+
+না জেনেই আপনি এর মধ্যে দুটো enum ব্যবহার করেছেন। Lesson 7-এ `cmp` ফেরত দিয়েছিল একটা `Ordering`, যা `Less`, `Greater` অথবা `Equal`। আর `parse` দিয়েছিল একটা `Result`, যা `Ok` অথবা `Err`। Lesson 11-এ `find` দিয়েছিল `Some(i)` অথবা `None`। আজ জানবেন এগুলো আসলে কী, আর নিজের enum কীভাবে বানাবেন।
+
+</Bn>
+</Note>
+
+<H2 id="define" en="An enum: exactly one of several choices" bn="Enum: কয়েকটা পছন্দের ঠিক একটা" />
+
+<En>
+
+Some things are naturally "one of a fixed list": a traffic light is red, yellow or green; a payment is cash, card or bKash. An **enum** (short for *enumeration*) lists the possibilities, called **variants**:
+
+```rust
+enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+
+let now = Light::Red;
+```
+
+A value of type `Light` is **always exactly one** of these. It can never be "purple", and it can never be "nothing". You refer to a variant through the enum's name: `Light::Red`.
+
+</En>
+<Bn>
+
+কিছু জিনিস স্বভাবতই "নির্দিষ্ট একটা তালিকার একটা": ট্রাফিক বাতি লাল, হলুদ বা সবুজ; পেমেন্ট নগদ, কার্ড বা bKash। একটা **enum** (*enumeration*-এর সংক্ষেপ) সম্ভাবনাগুলোর তালিকা দেয়, যাদের বলে **variant**:
+
+```rust
+enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+
+let now = Light::Red;
+```
+
+`Light` type-এর একটা value **সবসময় ঠিক একটা** variant। এটা কখনো "বেগুনি" হতে পারে না, আর কখনো "কিছুই না"-ও হতে পারে না। Variant-কে ডাকা হয় enum-এর নাম দিয়ে: `Light::Red`।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A struct is a **form** where you fill in *every* box. An enum is a **multiple-choice question** where you tick *exactly one* box. And in Rust, some answer boxes come with a blank line to write details on: "Card: ____ (last 4 digits)". That is a variant with data.
+
+</En>
+<Bn>
+
+Struct হলো এমন **ফর্ম**, যার *প্রতিটা* ঘর পূরণ করতে হয়। Enum হলো **বহুনির্বাচনী প্রশ্ন**, যেখানে *ঠিক একটা* ঘরে টিক দিতে হয়। আর Rust-এ কিছু উত্তরের ঘরের পাশে বিস্তারিত লেখার ফাঁকা লাইন থাকে: "কার্ড: ____ (শেষ ৪ অঙ্ক)"। সেটাই data-ওয়ালা variant।
+
+</Bn>
+</Note>
+
+<H2 id="data" en="Variants that carry data" bn="Data বহন করা variant" />
+
+<En>
+
+This is where Rust's enums become far more powerful than in most languages. Each variant can hold its **own** data, of its own shape:
+
+```rust
+enum Payment {
+    Cash,                          // no data
+    Card(u16),                     // last 4 digits
+    Mobile { app: String, number: String }, // named fields
+}
+```
+
+A `Payment::Card(4821)` carries a number; a `Payment::Cash` carries nothing. One type, several shapes, and the compiler always knows which shape you have, because you must check before you can reach inside. That checking is done with **`match`**:
+
+</En>
+<Bn>
+
+এখানেই Rust-এর enum বেশিরভাগ ভাষার চেয়ে অনেক বেশি শক্তিশালী হয়ে ওঠে। প্রতিটা variant রাখতে পারে তার **নিজের** data, নিজের আকারে:
+
+```rust
+enum Payment {
+    Cash,                          // কোনো data নেই
+    Card(u16),                     // শেষ ৪ অঙ্ক
+    Mobile { app: String, number: String }, // নাম দেওয়া field
+}
+```
+
+একটা `Payment::Card(4821)` একটা সংখ্যা বহন করে; `Payment::Cash` কিছুই না। একটাই type, কয়েকটা আকার, আর আপনার হাতে কোন আকার আছে compiler সবসময় জানে, কারণ ভেতরে হাত দেওয়ার আগে যাচাই করতেই হবে। সেই যাচাই হয় **`match`** দিয়ে:
+
+</Bn>
+
+<Figure caption={{ en: 'One type, two shapes. match checks which variant it is and unpacks the data inside.', bn: 'একটা type, দুটো আকার। match দেখে এটা কোন variant, আর ভেতরের data খুলে নেয়।' }} hint={{ en: 'Look at which arm runs for each shape.', bn: 'কোন আকারের জন্য কোন arm চলে দেখুন।' }}>
+<CodeTrace
+  code={shapeCode}
+  steps={[
+    { line: [1, 2, 3, 4], title: { en: 'Two variants', bn: 'দুটো variant' }, note: { en: 'A Circle carries one f64 (the radius). A Rect carries two named f64s.', bn: 'Circle বহন করে একটা f64 (ব্যাসার্ধ)। Rect বহন করে নাম দেওয়া দুটো f64।' } },
+    { line: [16, 17], note: { en: 'a and b have the same type, Shape, but different variants. Every Shape takes the same space: room for the largest variant plus a small tag saying which variant it is.', bn: 'a আর b-এর type একই, Shape, কিন্তু variant আলাদা। প্রতিটা Shape একই জায়গা নেয়: সবচেয়ে বড় variant-এর জায়গা, আর কোন variant সেটা বলা ছোট্ট একটা tag।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Shape', value: 'Circle(1.0)', state: 'new' }, { name: 'b', type: 'Shape', value: 'Rect { w: 2, h: 3 }', state: 'new' }] }] },
+    { line: [18, 7, 8, 9], title: { en: 'match picks the arm', bn: 'match arm বাছে' }, note: { en: 'For a, self is a Circle. The first arm matches, and r is bound to the radius inside: 3.14 × 1 × 1.', bn: 'a-এর ক্ষেত্রে self হলো Circle। প্রথম arm মেলে, আর ভেতরের ব্যাসার্ধ r-এ বাঁধা হয়: 3.14 × 1 × 1।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Shape', value: 'Circle(1.0)', state: 'borrowed' }, { name: 'b', type: 'Shape', value: 'Rect { w: 2, h: 3 }' }] }, { fn: 'area', vars: [{ name: 'self', type: '&Shape', ref: 'a' }, { name: 'r', type: '&f64', value: '1.0', state: 'new' }] }] },
+    { line: [18, 7, 8, 10], note: { en: 'For b, the second arm matches, and w and h are unpacked: 2 × 3.', bn: 'b-এর ক্ষেত্রে দ্বিতীয় arm মেলে, আর w ও h খুলে নেওয়া হয়: 2 × 3।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Shape', value: 'Circle(1.0)' }, { name: 'b', type: 'Shape', value: 'Rect { w: 2, h: 3 }', state: 'borrowed' }] }, { fn: 'area', vars: [{ name: 'self', type: '&Shape', ref: 'b' }, { name: 'w', type: '&f64', value: '2.0', state: 'new' }, { name: 'h', type: '&f64', value: '3.0', state: 'new' }] }] },
+    { line: 18, tone: 'ok', note: { en: 'Both areas printed. Each Shape knew how to compute its own.', bn: 'দুটো ক্ষেত্রফলই print হলো। প্রতিটা Shape নিজেরটা হিসাব করতে জানত।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Shape', value: 'Circle(1.0)' }, { name: 'b', type: 'Shape', value: 'Rect { w: 2, h: 3 }' }] }], print: '3.14 6\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+`match` is like the `if`/`else if` chain from lesson 6, but for shapes instead of conditions. One rule matters already: **a `match` must cover every variant.** Forget one, and the compiler names exactly which one is missing:
+
+```text
+error[E0004]: non-exhaustive patterns: `Light::Yellow` not covered
+```
+
+That is a gift. When you add a new variant months later, the compiler shows you every `match` that needs updating. Lesson 15 covers `match` in full.
+
+</En>
+<Bn>
+
+`match` হলো lesson 6-এর `if`/`else if` শিকলের মতো, তবে শর্তের বদলে আকারের জন্য। একটা নিয়ম এখনই জরুরি: **`match`-কে প্রতিটা variant ধরতেই হবে।** একটা ভুলে গেলে compiler ঠিক কোনটা বাদ পড়েছে, তার নাম বলে দেয়:
+
+```text
+error[E0004]: non-exhaustive patterns: `Light::Yellow` not covered
+```
+
+এটা একটা উপহার। মাসখানেক পরে নতুন variant যোগ করলে compiler দেখিয়ে দেয় কোন কোন `match` হালনাগাদ করতে হবে। `match` পুরোটা আসছে lesson 15-এ।
+
+</Bn>
+
+<H2 id="null" en="The problem with null" bn="Null-এর সমস্যা" />
+
+<En>
+
+Many languages have a special value, **null**, meaning "nothing here". Any variable might secretly be null, and if you forget to check, the program crashes: `NullPointerException` in Java, `TypeError: cannot read properties of null` in JavaScript, a segfault in C. Tony Hoare, who invented null in 1965, later called it his **"billion-dollar mistake"**.
+
+The real problem is not that "nothing" exists. Values really can be missing: a search finds no student, a form field is empty. The problem is that the **type does not say so**, so nothing reminds you to check.
+
+</En>
+<Bn>
+
+অনেক ভাষায় একটা বিশেষ value আছে, **null**, মানে "এখানে কিছু নেই"। যেকোনো variable গোপনে null হতে পারে, আর যাচাই করতে ভুলে গেলে program crash করে: Java-তে `NullPointerException`, JavaScript-এ `TypeError: cannot read properties of null`, C-তে segfault। ১৯৬৫ সালে null-এর উদ্ভাবক Tony Hoare পরে একে বলেছিলেন তাঁর **"billion-dollar mistake"**।
+
+আসল সমস্যা এটা নয় যে "কিছু না" বলে কিছু আছে। Value সত্যিই অনুপস্থিত হতে পারে: খুঁজে কোনো ছাত্র পাওয়া গেল না, ফর্মের ঘর ফাঁকা। সমস্যা হলো **type সেটা বলে না**, তাই যাচাই করার কথা কিছুই মনে করিয়ে দেয় না।
+
+</Bn>
+
+<H2 id="option" en="Option: maybe a value" bn="Option: হয়তো একটা value" />
+
+<En>
+
+Rust has no null. Instead, the standard library has this small enum:
+
+```rust
+enum Option<T> {
+    Some(T), // there is a value of type T
+    None,    // there is no value
+}
+```
+
+The `<T>` means "of any type" (generics, lesson 27): `Option<i32>`, `Option<String>`, `Option<usize>`. It is so common that `Some` and `None` can be written without the `Option::` prefix.
+
+The key point: **an `Option<i32>` is not an `i32`.** If a function might not find a value, its return type says `Option<…>`, and you cannot use the result as a number until you have dealt with the `None` case.
+
+</En>
+<Bn>
+
+Rust-এ null নেই। তার বদলে standard library-তে আছে এই ছোট্ট enum:
+
+```rust
+enum Option<T> {
+    Some(T), // T type-এর একটা value আছে
+    None,    // কোনো value নেই
+}
+```
+
+`<T>` মানে "যেকোনো type-এর" (generics, lesson 27): `Option<i32>`, `Option<String>`, `Option<usize>`। এটা এত বেশি ব্যবহৃত যে `Some` আর `None` লেখা যায় `Option::` ছাড়াই।
+
+মূল কথা: **একটা `Option<i32>` কোনো `i32` নয়।** কোনো function যদি value খুঁজে না-ও পায়, তার return type বলে `Option<…>`, আর `None`-এর ব্যাপারটা সামলানোর আগে ফলটাকে সংখ্যা হিসেবে ব্যবহার করা যায় না।
+
+</Bn>
+
+<Figure caption={{ en: 'find_roll returns Some(roll) when it finds the name and None when it does not. The caller must deal with both.', bn: 'নাম পেলে find_roll ফেরত দেয় Some(roll), না পেলে None। Caller-কে দুটোই সামলাতে হয়।' }}>
+<CodeTrace
+  code={optionCode}
+  steps={[
+    { line: 11, note: { en: 'A class list (an array of &str).', bn: 'একটা ক্লাসের তালিকা (&str-এর array)।' }, stack: [{ fn: 'main', vars: [{ name: 'class', type: '[&str; 3]', cells: ['Rina', 'Karim', 'Joya'], state: 'new' }] }] },
+    { line: [12, 2, 3, 4], title: { en: 'Found', bn: 'পাওয়া গেছে' }, note: { en: 'enumerate gives each item with its index. Karim is at index 1, so the function returns Some(2): roll numbers start at 1.', bn: 'enumerate প্রতিটা জিনিস তার index-সহ দেয়। Karim আছে index 1-এ, তাই function ফেরত দেয় Some(2): রোল নম্বর শুরু 1 থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'class', type: '[&str; 3]', cells: ['Rina', 'Karim', 'Joya'] }, { name: 'a', type: 'Option<usize>', value: 'Some(2)', state: 'new' }] }] },
+    { line: [13, 7], title: { en: 'Not found', bn: 'পাওয়া যায়নি' }, tone: 'warn', note: { en: 'Zara is not in the list. The loop finishes, and the function returns None. No crash, no magic -1, no null.', bn: 'Zara তালিকায় নেই। Loop শেষ হয়, আর function ফেরত দেয় None। কোনো crash নেই, জাদুকরী -1 নেই, null নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'class', type: '[&str; 3]', cells: ['Rina', 'Karim', 'Joya'] }, { name: 'a', type: 'Option<usize>', value: 'Some(2)' }, { name: 'b', type: 'Option<usize>', value: 'None', state: 'new' }] }] },
+    { line: 14, note: { en: 'Debug-printing shows the variants.', bn: 'Debug print variant-গুলো দেখায়।' }, print: 'Some(2) None\n' },
+    { line: 15, tone: 'ok', title: { en: 'A safe default', bn: 'নিরাপদ একটা default' }, note: { en: 'unwrap_or(0) means: the value inside if there is one, otherwise 0.', bn: 'unwrap_or(0) মানে: ভেতরে value থাকলে সেটা, নইলে 0।' }, print: '0\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Try to treat an `Option` as a number and the compiler stops you, because the `None` case has not been handled:
+
+```text
+error[E0369]: cannot add `{integer}` to `Option<i32>`
+ --> src/main.rs:3:15
+  |
+3 |     let y = x + 1;
+  |             - ^ - {integer}
+  |             |
+  |             Option<i32>
+```
+
+</En>
+<Bn>
+
+`Option`-কে সংখ্যার মতো ব্যবহার করতে গেলে compiler আটকায়, কারণ `None`-এর ব্যাপারটা সামলানো হয়নি:
+
+```text
+error[E0369]: cannot add `{integer}` to `Option<i32>`
+ --> src/main.rs:3:15
+  |
+3 |     let y = x + 1;
+  |             - ^ - {integer}
+  |             |
+  |             Option<i32>
+```
+
+</Bn>
+
+<Figure caption={{ en: 'Same situation, two designs.', bn: 'একই পরিস্থিতি, দুটো নকশা।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'null (other languages)', bn: 'null (অন্য ভাষা)' },
+      tone: 'bad',
+      flow: [{ en: 'find() returns a name or null', bn: 'find() দেয় নাম, নয়তো null' }, { en: 'you forget to check', bn: 'যাচাই করতে ভুলে গেলেন' }, { en: 'crash at run time', bn: 'চলার সময় crash' }],
+      points: [
+        { en: 'Any value might be null; the type does not say', bn: 'যেকোনো value null হতে পারে; type বলে না' },
+        { en: 'Bugs appear in production, for users', bn: 'Bug দেখা দেয় production-এ, ব্যবহারকারীর সামনে' },
+      ],
+    },
+    {
+      title: 'Option',
+      tone: 'good',
+      flow: [{ en: 'find() returns Option<…>', bn: 'find() দেয় Option<…>' }, { en: 'you must handle None', bn: 'None সামলাতেই হবে' }, { en: 'compiles only when safe', bn: 'নিরাপদ হলেই compile হয়' }],
+      points: [
+        { en: 'The type tells you a value may be missing', bn: 'Type-ই বলে দেয় value না-ও থাকতে পারে' },
+        { en: 'Plain i32 or String can never be "nothing"', bn: 'সাধারণ i32 বা String কখনো "কিছু না" হতে পারে না' },
+        { en: 'No run-time cost: Option<&T> is the same size as &T', bn: 'চলার সময় কোনো খরচ নেই: Option<&T> আর &T-এর মাপ এক' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="getting" en="Getting the value out" bn="ভেতর থেকে value বের করা" />
+
+<En>
+
+There are many ways to handle an `Option`. The three you need today:
+
+| Code | If `Some(v)` | If `None` |
+|---|---|---|
+| `x.unwrap_or(d)` | `v` | the default `d` |
+| `match x { Some(v) => …, None => … }` | runs the first arm | runs the second arm |
+| `x.unwrap()` | `v` | **panics**: "called `Option::unwrap()` on a `None` value" |
+
+`unwrap` is fine in quick experiments and when you have *proved* the value is there. In real programs prefer `unwrap_or` or `match`. You will learn many more helpers (`map`, `if let`, `?`) in lessons 15 to 17.
+
+</En>
+<Bn>
+
+`Option` সামলানোর অনেক উপায় আছে। আজ যে তিনটে দরকার:
+
+| Code | `Some(v)` হলে | `None` হলে |
+|---|---|---|
+| `x.unwrap_or(d)` | `v` | default `d` |
+| `match x { Some(v) => …, None => … }` | প্রথম arm চলে | দ্বিতীয় arm চলে |
+| `x.unwrap()` | `v` | **panic**: "called `Option::unwrap()` on a `None` value" |
+
+ঝটপট পরীক্ষায়, আর value যে আছে তা *প্রমাণ* করা থাকলে `unwrap` ঠিক আছে। আসল program-এ `unwrap_or` বা `match` বেছে নিন। আরও অনেক সহায়ক (`map`, `if let`, `?`) শিখবেন lesson 15 থেকে 17-এ।
+
+</Bn>
+
+<Note kind="story">
+<En>
+
+You already met an `Option` from the standard library without the name: `v.get(9)` on a 2-item `Vec` returns `None` instead of crashing, while `v[9]` panics. Rust usually offers both: a panicking shortcut, and a version that returns `Option` so you can decide.
+
+</En>
+<Bn>
+
+Standard library-র একটা `Option`-এর সাথে নাম না জেনেই দেখা হয়েছে: ২টা জিনিসের একটা `Vec`-এ `v.get(9)` crash না করে `None` দেয়, অথচ `v[9]` panic করে। Rust সাধারণত দুটোই দেয়: panic করা একটা shortcut, আর `Option` ফেরত দেওয়া একটা রূপ, যাতে সিদ্ধান্তটা আপনি নিতে পারেন।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'unwrap() everywhere', bn: 'সব জায়গায় unwrap()' }}>
+<En>
+
+Every `unwrap()` is a place your program can crash. Treat it like a note to yourself: "I am sure this is `Some`". If you are not sure, handle `None`.
+
+</En>
+<Bn>
+
+প্রতিটা `unwrap()` এমন একটা জায়গা, যেখানে program crash করতে পারে। একে নিজের জন্য একটা চিরকুট ভাবুন: "আমি নিশ্চিত এটা `Some`"। নিশ্চিত না হলে `None` সামলান।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Using "magic values" instead', bn: 'এর বদলে "জাদুকরী value" ব্যবহার' }}>
+<En>
+
+Returning `-1` or `0` or `""` to mean "not found" is the null mistake in disguise: callers can forget to check, and `0` might be a real answer. Return `Option` and let the type speak.
+
+</En>
+<Bn>
+
+"পাওয়া যায়নি" বোঝাতে `-1`, `0` বা `""` ফেরত দেওয়া হলো ছদ্মবেশে সেই null-এর ভুল: caller যাচাই করতে ভুলে যেতে পারে, আর `0` হয়তো আসল একটা উত্তর। `Option` ফেরত দিন, type-কেই কথা বলতে দিন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Define `enum Coin { Poisha50, Taka1, Taka2, Taka5 }` and a function `value_in_poisha(c: Coin) -> u32` using `match` (1 taka = 100 poisha).
+
+</En>
+<Bn>
+
+`enum Coin { Poisha50, Taka1, Taka2, Taka5 }` সংজ্ঞায়িত করুন, আর `match` দিয়ে একটা function `value_in_poisha(c: Coin) -> u32` লিখুন (১ টাকা = ১০০ পয়সা)।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+enum Coin {
+    Poisha50,
+    Taka1,
+    Taka2,
+    Taka5,
+}
+
+fn value_in_poisha(c: Coin) -> u32 {
+    match c {
+        Coin::Poisha50 => 50,
+        Coin::Taka1 => 100,
+        Coin::Taka2 => 200,
+        Coin::Taka5 => 500,
+    }
+}
+
+fn main() {
+    println!("{}", value_in_poisha(Coin::Taka2) + value_in_poisha(Coin::Poisha50)); // 250
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn first_even(nums: &[i32]) -> Option<i32>`. Test it on `[1, 3, 8, 5]` and `[1, 3]`, and print the results with `{:?}` and with `unwrap_or(-1)`.
+
+</En>
+<Bn>
+
+`fn first_even(nums: &[i32]) -> Option<i32>` লিখুন। `[1, 3, 8, 5]` আর `[1, 3]` দিয়ে পরীক্ষা করুন, আর ফলগুলো `{:?}` দিয়ে এবং `unwrap_or(-1)` দিয়ে print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn first_even(nums: &[i32]) -> Option<i32> {
+    for &n in nums {
+        if n % 2 == 0 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn main() {
+    println!("{:?}", first_even(&[1, 3, 8, 5]));          // Some(8)
+    println!("{:?}", first_even(&[1, 3]));                // None
+    println!("{}", first_even(&[1, 3]).unwrap_or(-1));    // -1
+}
+```
+
+<En>
+
+`for &n in nums` unpacks each `&i32` into a plain `i32` (a pattern, more in lesson 15).
+
+</En>
+<Bn>
+
+`for &n in nums` প্রতিটা `&i32`-কে খুলে সাধারণ `i32` বানায় (একটা pattern, বিস্তারিত lesson 15-এ)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Model a message in a chat app: it is either `Text(String)`, `Image { url: String, width: u32 }`, or `Deleted`. Write a method `preview(&self) -> String` that returns the text, `"[image 640px]"`, or `"(message deleted)"`.
+
+</En>
+<Bn>
+
+একটা chat app-এর বার্তা মডেল করুন: এটা হয় `Text(String)`, নয় `Image { url: String, width: u32 }`, নয়তো `Deleted`। একটা method `preview(&self) -> String` লিখুন, যা ফেরত দেয় লেখাটা, `"[image 640px]"`, অথবা `"(message deleted)"`।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+enum Message {
+    Text(String),
+    Image { url: String, width: u32 },
+    Deleted,
+}
+
+impl Message {
+    fn preview(&self) -> String {
+        match self {
+            Message::Text(t) => t.clone(),
+            Message::Image { width, .. } => format!("[image {width}px]"),
+            Message::Deleted => String::from("(message deleted)"),
+        }
+    }
+}
+
+fn main() {
+    let inbox = [
+        Message::Text(String::from("Kemon acho?")),
+        Message::Image { url: String::from("a.png"), width: 640 },
+        Message::Deleted,
+    ];
+    for m in &inbox {
+        println!("{}", m.preview());
+    }
+}
+```
+
+<En>
+
+`..` in `Image { width, .. }` means "ignore the other fields". `format!` works like `println!` but returns a `String` instead of printing.
+
+</En>
+<Bn>
+
+`Image { width, .. }`-এ `..` মানে "বাকি field-গুলো উপেক্ষা করো"। `format!` কাজ করে `println!`-এর মতো, তবে print না করে একটা `String` ফেরত দেয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizMatch}
+  options={['33', '3', '30']}
+  answer={0}
+  why={{ en: 'wait(Yellow) is 3 and wait(Red) is 30.', bn: 'wait(Yellow) হলো 3 আর wait(Red) হলো 30।' }}
+/>
+
+<Quiz
+  q={{ en: 'A function returns Option<String>. What does that tell you?', bn: 'একটা function Option<String> ফেরত দেয়। এটা আপনাকে কী বলে?' }}
+  options={[
+    { en: 'It always returns a String', bn: 'এটা সবসময় একটা String দেয়' },
+    { en: 'It might return no String, and you must handle that case', bn: 'এটা হয়তো কোনো String দেবে না, আর সেই অবস্থা আপনাকে সামলাতে হবে' },
+    { en: 'It returns a String or null', bn: 'এটা একটা String অথবা null দেয়' },
+  ]}
+  answer={1}
+  why={{ en: 'Option makes "maybe missing" part of the type. Rust has no null.', bn: 'Option "হয়তো নেই"-কে type-এর অংশ বানিয়ে দেয়। Rust-এ null নেই।' }}
+/>
+
+<Quiz
+  q={{ en: 'What happens if you call .unwrap() on None?', bn: 'None-এর ওপর .unwrap() ডাকলে কী হয়?' }}
+  options={[
+    { en: 'It returns 0', bn: '0 ফেরত দেয়' },
+    { en: 'Compile error', bn: 'Compile error' },
+    { en: 'The program panics', bn: 'Program panic করে' },
+  ]}
+  answer={2}
+  why={{ en: 'unwrap compiles fine, but panics at run time with "called Option::unwrap() on a None value". Use unwrap_or or match when None is possible.', bn: 'unwrap ঠিকঠাক compile হয়, কিন্তু চলার সময় "called Option::unwrap() on a None value" বলে panic করে। None সম্ভব হলে unwrap_or বা match ব্যবহার করুন।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- An **enum** is a type that is exactly one of a fixed set of **variants**: `Light::Red`.
+- Variants can **carry data**, each its own shape: `Card(u16)`, `Rect { w, h }`.
+- `match` checks which variant you have and unpacks its data, and it must cover **every** variant.
+- **`Option<T>`** is `Some(value)` or `None`. Rust has no null; "maybe missing" is written in the type.
+- You cannot use an `Option<i32>` as an `i32`; handle `None` first (`unwrap_or`, `match`).
+- `unwrap()` panics on `None`: use it only when you are certain.
+
+</En>
+<Bn>
+
+- **Enum** হলো এমন type, যা নির্দিষ্ট কয়েকটা **variant**-এর ঠিক একটা: `Light::Red`।
+- Variant **data বহন** করতে পারে, প্রত্যেকে নিজের আকারে: `Card(u16)`, `Rect { w, h }`।
+- `match` দেখে আপনার হাতে কোন variant, আর তার data খুলে নেয়, আর তাকে **প্রতিটা** variant ধরতে হয়।
+- **`Option<T>`** হলো `Some(value)` অথবা `None`। Rust-এ null নেই; "হয়তো নেই" লেখা থাকে type-এই।
+- `Option<i32>`-কে `i32` হিসেবে ব্যবহার করা যায় না; আগে `None` সামলান (`unwrap_or`, `match`)।
+- `None`-এর ওপর `unwrap()` panic করে: শুধু নিশ্চিত হলেই ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** pattern matching. You will learn everything `match` can do (ranges, guards, `_`, nested patterns), plus `if let` and `let else`.
+
+</En>
+<Bn>
+
+**পরের lesson:** pattern matching। `match` যা যা পারে সব শিখবেন (range, guard, `_`, nested pattern), সাথে `if let` আর `let else`।
+
+</Bn>
