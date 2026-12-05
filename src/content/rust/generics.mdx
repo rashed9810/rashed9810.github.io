@@ -1,0 +1,690 @@
+---
+title: 'Generics'
+titleBn: 'Generic'
+summary: 'Generics let you write one function or one type that works for many types, without copying code and without slowing anything down. Learn type parameters, trait bounds that say what a type must be able to do, generic structs and impl blocks, the turbofish, and monomorphization: how the compiler turns generic code into fast, specific code.'
+summaryBn: 'Generic দিয়ে এমন একটা function বা type লেখা যায়, যা অনেক type-এর জন্য কাজ করে, code নকল না করে আর কিছু ধীর না করে। Type parameter, type কী করতে পারতে হবে তা বলা trait bound, generic struct আর impl block, turbofish, আর monomorphization শিখবেন: compiler কীভাবে generic code-কে দ্রুত, নির্দিষ্ট code-এ বদলে দেয়।'
+description: 'Rust generics for beginners in English and Bangla: type parameters <T>, trait bounds like T: PartialOrd + Copy, generic structs Point<T>, impl<T>, methods for one concrete type, Option<T> and Result<T, E> revisited, the turbofish ::<>, and monomorphization, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const largestCode = `fn largest<T: PartialOrd + Copy>(list: &[T]) -> T {
+    let mut big = list[0];
+    for &item in list {
+        if item > big {
+            big = item;
+        }
+    }
+    big
+}
+
+fn main() {
+    let marks = [72, 91, 85];
+    let temps = [31.5, 29.0, 33.2];
+    println!("{}", largest(&marks));
+    println!("{}", largest(&temps));
+}`;
+
+export const pointCode = `struct Point<T> {
+    x: T,
+    y: T,
+}
+
+impl<T> Point<T> {
+    fn x(&self) -> &T {
+        &self.x
+    }
+}
+
+impl Point<f64> {
+    fn distance(&self) -> f64 {
+        (self.x * self.x + self.y * self.y).sqrt()
+    }
+}
+
+fn main() {
+    let a = Point { x: 3, y: 4 };
+    let b = Point { x: 3.0, y: 4.0 };
+    println!("{} {}", a.x(), b.x());
+    println!("{}", b.distance());
+}`;
+
+export const quizPointFail = `struct Point<T> {
+    x: T,
+    y: T,
+}
+
+fn main() {
+    let p = Point { x: 5, y: 4.0 };
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why copying a function for each type is a problem, and how a **type parameter** `<T>` solves it
+- **Trait bounds** like `T: PartialOrd + Copy`: telling Rust what `T` must be able to do
+- Generic **structs** and **enums**, and `impl<T>` blocks
+- Methods that exist only for **one concrete type**
+- The **turbofish** `::<>` for when Rust cannot guess the type
+- **Monomorphization**: why generics cost nothing when the program runs
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- প্রতিটা type-এর জন্য function নকল করা কেন সমস্যা, আর **type parameter** `<T>` কীভাবে তার সমাধান করে
+- `T: PartialOrd + Copy`-এর মতো **trait bound**: `T`-কে কী করতে পারতে হবে, তা Rust-কে বলা
+- Generic **struct** আর **enum**, আর `impl<T>` block
+- এমন method, যা আছে শুধু **একটা নির্দিষ্ট type**-এর জন্য
+- Rust type আন্দাজ করতে না পারলে **turbofish** `::<>`
+- **Monomorphization**: program চলার সময় generic কেন কোনো খরচ করে না
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have been **using** generics since lesson 14: `Option<T>`, `Result<T, E>`, `Vec<T>` and `HashMap<K, V>` are all generic types. The `T` is a blank that gets filled with a real type: `Vec<u32>`, `Option<String>`. Now you will write your own.
+
+</En>
+<Bn>
+
+Lesson 14 থেকেই আপনি generic **ব্যবহার করছেন**: `Option<T>`, `Result<T, E>`, `Vec<T>` আর `HashMap<K, V>` সবই generic type। `T` হলো একটা ফাঁকা ঘর, যা একটা আসল type দিয়ে পূরণ হয়: `Vec<u32>`, `Option<String>`। এবার নিজেরটা লিখবেন।
+
+</Bn>
+</Note>
+
+<H2 id="problem" en="The problem: the same code, twice" bn="সমস্যা: একই code, দুবার" />
+
+<En>
+
+Suppose you need the largest of some marks (`u32`) and the largest of some temperatures (`f64`). Without generics, you write two functions that are **identical** except for the type:
+
+```rust
+fn largest_u32(list: &[u32]) -> u32 {
+    let mut big = list[0];
+    for &item in list {
+        if item > big {
+            big = item;
+        }
+    }
+    big
+}
+
+fn largest_f64(list: &[f64]) -> f64 {
+    let mut big = list[0];
+    for &item in list {
+        if item > big {
+            big = item;
+        }
+    }
+    big
+}
+
+fn main() {
+    println!("{}", largest_u32(&[72, 91, 85]));
+    println!("{}", largest_f64(&[31.5, 29.0, 33.2]));
+}
+```
+
+Copies are dangerous: fix a bug in one, and you must remember to fix every other copy too.
+
+</En>
+<Bn>
+
+ধরুন কিছু নম্বরের (`u32`) মধ্যে সবচেয়ে বড়টা লাগবে, আর কিছু তাপমাত্রার (`f64`) মধ্যে সবচেয়ে বড়টা। Generic ছাড়া আপনি দুটো function লেখেন, যেগুলো type ছাড়া বাকি সবকিছুতে **হুবহু এক**:
+
+```rust
+fn largest_u32(list: &[u32]) -> u32 {
+    let mut big = list[0];
+    for &item in list {
+        if item > big {
+            big = item;
+        }
+    }
+    big
+}
+
+fn largest_f64(list: &[f64]) -> f64 {
+    let mut big = list[0];
+    for &item in list {
+        if item > big {
+            big = item;
+        }
+    }
+    big
+}
+
+fn main() {
+    println!("{}", largest_u32(&[72, 91, 85]));
+    println!("{}", largest_f64(&[31.5, 29.0, 33.2]));
+}
+```
+
+নকল বিপজ্জনক: একটায় bug ঠিক করলে বাকি প্রতিটা নকলেও ঠিক করার কথা মনে রাখতে হয়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A generic function is a **cookie cutter**. The cutter (the code) has one shape. You can press it into chocolate dough, vanilla dough or ginger dough (the types) and get the same shape every time. You make the cutter once.
+
+</En>
+<Bn>
+
+Generic function হলো একটা **বিস্কুট কাটার ছাঁচ**। ছাঁচের (code-এর) আকার একটাই। চকলেটের ময়দা, ভ্যানিলার ময়দা বা আদার ময়দায় (type-গুলোতে) চাপ দিলে প্রতিবার একই আকার পাবেন। ছাঁচ বানাতে হয় একবারই।
+
+</Bn>
+</Note>
+
+<H2 id="bounds" en="Type parameters and trait bounds" bn="Type parameter আর trait bound" />
+
+<En>
+
+Write the type as a **parameter**: `fn largest<T>(list: &[T]) -> T`. The `<T>` after the name says "this function has a type parameter called `T`", and inside, `T` stands for whatever type the caller uses. Try to compile it and Rust objects:
+
+```text
+error[E0369]: binary operation `>` cannot be applied to type `T`
+ --> src/main.rs:4:17
+  |
+4 |         if item > big {
+  |            ---- ^ --- T
+  |            |
+  |            T
+  |
+help: consider restricting type parameter `T` with trait `PartialOrd`
+```
+
+This is the key idea of Rust generics. `T` could be **any** type, including types that cannot be compared with `>`. Rust checks the generic function **once**, for every possible `T`, so you must promise what `T` can do. That promise is a **trait bound**: `T: PartialOrd` means "`T` must support `<` and `>`". Fix that and a second error appears, the move error from lesson 9: `list[0]` copies an item out of the slice, which only works if `T` is `Copy`. So we need two bounds, joined with `+`:
+
+</En>
+<Bn>
+
+Type-টাকে একটা **parameter** হিসেবে লিখুন: `fn largest<T>(list: &[T]) -> T`। নামের পরের `<T>` বলে "এই function-এর `T` নামে একটা type parameter আছে", আর ভেতরে `T` মানে caller যে type ব্যবহার করে, সেটাই। Compile করতে গেলে Rust আপত্তি করে:
+
+```text
+error[E0369]: binary operation `>` cannot be applied to type `T`
+ --> src/main.rs:4:17
+  |
+4 |         if item > big {
+  |            ---- ^ --- T
+  |            |
+  |            T
+  |
+help: consider restricting type parameter `T` with trait `PartialOrd`
+```
+
+Rust generic-এর মূল ধারণা এটাই। `T` হতে পারে **যেকোনো** type, এমন type-ও, যা `>` দিয়ে তুলনা করা যায় না। Rust generic function **একবার** যাচাই করে, সম্ভাব্য প্রতিটা `T`-এর জন্য, তাই আপনাকে কথা দিতে হয় `T` কী কী পারে। সেই কথাটাই **trait bound**: `T: PartialOrd` মানে "`T`-কে `<` আর `>` মানতে হবে"। সেটা ঠিক করলে দ্বিতীয় একটা error আসে, lesson 9-এর move error: `list[0]` slice থেকে একটা item copy করে বের করে, যা কাজ করে শুধু `T` যদি `Copy` হয়। তাই দুটো bound লাগে, `+` দিয়ে জোড়া:
+
+</Bn>
+
+<Figure caption={{ en: 'One generic function, used with two different types.', bn: 'একটাই generic function, দুটো আলাদা type-এ ব্যবহার।' }} hint={{ en: 'Watch what T becomes in each call.', bn: 'প্রতিটা call-এ T কী হয়, খেয়াল করুন।' }}>
+<CodeTrace
+  code={largestCode}
+  steps={[
+    { line: 1, title: { en: 'The signature', bn: 'Signature' }, note: { en: 'T is a placeholder. T: PartialOrd + Copy is the promise: whatever T is, it can be compared with > and copied. Anything else is rejected at compile time.', bn: 'T একটা ফাঁকা ঘর। T: PartialOrd + Copy হলো কথা দেওয়া: T যা-ই হোক, তাকে > দিয়ে তুলনা আর copy করা যায়। অন্য যেকোনো type compile-এর সময়ই বাতিল।' } },
+    { line: [12, 14], title: 'T = i32', note: { en: 'Rust sees &[i32] and fills in T = i32. Integer literals default to i32 (lesson 4).', bn: 'Rust দেখে &[i32] আর T = i32 বসিয়ে দেয়। Integer literal-এর default হলো i32 (lesson 4)।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '91', '85'] }, { name: 'temps', type: '[f64; 3]', cells: ['31.5', '29.0', '33.2'] }] }, { fn: 'largest::<i32>', vars: [{ name: 'list', type: '&[i32]', value: '&marks', state: 'new' }] }] },
+    { line: [2, 3, 4, 5], note: { en: 'Same loop as before: 72, then 91 beats it, 85 does not.', bn: 'আগের মতোই loop: 72, তারপর 91 তাকে হারায়, 85 পারে না।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '91', '85'] }, { name: 'temps', type: '[f64; 3]', cells: ['31.5', '29.0', '33.2'] }] }, { fn: 'largest::<i32>', vars: [{ name: 'list', type: '&[i32]', value: '&marks' }, { name: 'big', type: 'i32', value: '91', mut: true, state: 'changed' }] }] },
+    { line: [8, 14], tone: 'ok', note: { en: 'Returns 91.', bn: '91 ফেরত দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '91', '85'] }, { name: 'temps', type: '[f64; 3]', cells: ['31.5', '29.0', '33.2'] }] }], print: '91\n' },
+    { line: [15, 2, 3, 4, 5], title: 'T = f64', note: { en: 'The same function, now with T = f64. Same code, different type.', bn: 'একই function, এবার T = f64। একই code, ভিন্ন type।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '91', '85'] }, { name: 'temps', type: '[f64; 3]', cells: ['31.5', '29.0', '33.2'] }] }, { fn: 'largest::<f64>', vars: [{ name: 'list', type: '&[f64]', value: '&temps', state: 'new' }, { name: 'big', type: 'f64', value: '33.2', mut: true, state: 'changed' }] }] },
+    { line: 15, tone: 'ok', note: { en: 'Returns 33.2. One function served two types.', bn: '33.2 ফেরত দেয়। একটা function দুটো type-এর কাজ করল।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '91', '85'] }, { name: 'temps', type: '[f64; 3]', cells: ['31.5', '29.0', '33.2'] }] }], print: '33.2\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="why">
+<En>
+
+In Python or JavaScript, a function happily accepts anything, and you find out at run time that `>` does not work on your value. Rust asks for the bound **up front**, so the mistake is caught on your computer instead of your user's. The bound is also documentation: the signature alone tells a reader what the function needs. You will learn to write your own traits, and bounds with them, in the next lesson.
+
+</En>
+<Bn>
+
+Python বা JavaScript-এ function খুশিমনে যেকোনো কিছু নেয়, আর run time-এ গিয়ে টের পান যে আপনার value-তে `>` কাজ করে না। Rust bound চায় **আগেভাগেই**, তাই ভুলটা ধরা পড়ে আপনার computer-এ, আপনার user-এর নয়। Bound documentation-ও: শুধু signature দেখেই পাঠক বোঝেন function-টার কী লাগে। নিজের trait, আর তা দিয়ে bound লেখা শিখবেন পরের lesson-এ।
+
+</Bn>
+</Note>
+
+<Note kind="tip">
+<En>
+
+Want `largest` to work for `String` too? A `String` is not `Copy`. Return a **reference** instead and drop the `Copy` bound: `fn largest<T: PartialOrd>(list: &[T]) -> &T`. Nothing gets copied, so any comparable type works.
+
+</En>
+<Bn>
+
+`largest`-কে `String`-এর জন্যও চালাতে চান? `String` তো `Copy` নয়। তার বদলে একটা **reference** ফেরত দিন আর `Copy` bound বাদ দিন: `fn largest<T: PartialOrd>(list: &[T]) -> &T`। কিছুই copy হয় না, তাই তুলনা করা যায় এমন যেকোনো type চলে।
+
+</Bn>
+</Note>
+
+<H2 id="structs" en="Generic structs and impl blocks" bn="Generic struct আর impl block" />
+
+<En>
+
+Types can have type parameters too. A `Point<T>` stores two values of the **same** type `T`. Methods go in an `impl<T> Point<T>` block: the first `<T>` declares the parameter, just like after a function name. You can also write an `impl` for **one specific type**, giving methods that only exist there.
+
+</En>
+<Bn>
+
+Type-এরও type parameter থাকতে পারে। একটা `Point<T>` একই type `T`-এর দুটো value রাখে। Method যায় `impl<T> Point<T>` block-এ: প্রথম `<T>` parameter-টা ঘোষণা করে, ঠিক function-এর নামের পরের মতো। আপনি **একটা নির্দিষ্ট type**-এর জন্যও `impl` লিখতে পারেন, তাতে এমন method পাওয়া যায়, যা শুধু ওখানেই আছে।
+
+</Bn>
+
+<Figure caption={{ en: 'Point<T> for every T, plus an extra method only for Point<f64>.', bn: 'প্রতিটা T-এর জন্য Point<T>, সাথে শুধু Point<f64>-এর জন্য বাড়তি একটা method।' }}>
+<CodeTrace
+  code={pointCode}
+  steps={[
+    { line: [1, 2, 3, 4], title: 'struct Point<T>', note: { en: 'x and y share one type T. Point<i32> and Point<f64> are two different types made from one definition.', bn: 'x আর y একই type T-এর। Point<i32> আর Point<f64> একটা সংজ্ঞা থেকে তৈরি দুটো আলাদা type।' } },
+    { line: [6, 7, 8, 9, 10], title: 'impl<T>', note: { en: 'Read it as "for every type T, Point<T> has these methods". x() works on any Point.', bn: 'পড়ুন "প্রতিটা type T-এর জন্য Point<T>-এর এই method-গুলো আছে"। x() যেকোনো Point-এ চলে।' } },
+    { line: [12, 13, 14, 15, 16], title: 'impl Point<f64>', tone: 'warn', note: { en: 'No <T> here: this block is only for Point<f64>. sqrt exists for f64, not for every T, so distance is offered only where it makes sense.', bn: 'এখানে <T> নেই: এই block শুধু Point<f64>-এর জন্য। sqrt আছে f64-এর, প্রতিটা T-এর নয়, তাই distance দেওয়া হয় শুধু যেখানে এর মানে হয়।' } },
+    { line: [19, 20], note: { en: 'a is a Point<i32>, b is a Point<f64>.', bn: 'a হলো Point<i32>, b হলো Point<f64>।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point<i32>', value: '{ x: 3, y: 4 }', state: 'new' }, { name: 'b', type: 'Point<f64>', value: '{ x: 3.0, y: 4.0 }', state: 'new' }] }] },
+    { line: 21, note: { en: 'Both have x(). An f64 that is a whole number prints without ".0" with {}.', bn: 'দুটোরই x() আছে। পূর্ণসংখ্যার মতো একটা f64 {} দিয়ে print হয় ".0" ছাড়া।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point<i32>', value: '{ x: 3, y: 4 }' }, { name: 'b', type: 'Point<f64>', value: '{ x: 3.0, y: 4.0 }' }] }], print: '3 3\n' },
+    { line: 22, tone: 'ok', note: { en: 'Only b has distance(): the square root of 9 + 16 is 5. Calling a.distance() would be a compile error.', bn: 'distance() আছে শুধু b-এর: 9 + 16-এর বর্গমূল 5। a.distance() ডাকলে compile error হতো।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Point<i32>', value: '{ x: 3, y: 4 }' }, { name: 'b', type: 'Point<f64>', value: '{ x: 3.0, y: 4.0 }' }] }], print: '5\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+If x and y should be allowed to differ, use two parameters: `struct Point<T, U> { x: T, y: U }`. And now `Option` and `Result` hold no mystery. They are ordinary generic enums from the standard library:
+
+```rust
+enum Option<T> {
+    Some(T),
+    None,
+}
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+```
+
+</En>
+<Bn>
+
+x আর y আলাদা type হওয়ার অনুমতি দিতে চাইলে দুটো parameter নিন: `struct Point<T, U> { x: T, y: U }`। আর এখন `Option` আর `Result`-এ কোনো রহস্য নেই। এরা standard library-র সাধারণ generic enum:
+
+```rust
+enum Option<T> {
+    Some(T),
+    None,
+}
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+```
+
+</Bn>
+
+<H2 id="turbofish" en="The turbofish" bn="Turbofish" />
+
+<En>
+
+Usually Rust works out `T` from your values. Sometimes it cannot, because nothing tells it which type you want. Then you can either annotate the variable or name the type in the call with `::<>`, nicknamed the **turbofish** (it looks like a fish: `::<>`):
+
+```rust
+fn main() {
+    let a: u32 = "42".parse().unwrap();
+    let b = "42".parse::<u32>().unwrap();
+    let c = (1..=4).map(|n| n * n).collect::<Vec<i32>>();
+    println!("{a} {b} {c:?}");
+}
+```
+
+This prints `42 42 [1, 4, 9, 16]`. Both styles mean the same thing; use whichever reads better.
+
+</En>
+<Bn>
+
+সাধারণত Rust আপনার value দেখে `T` বের করে ফেলে। কখনো পারে না, কারণ কিছুই তাকে বলে না আপনি কোন type চান। তখন হয় variable-এ type লিখে দিন, নয়তো call-এর ভেতরে `::<>` দিয়ে type-এর নাম বলুন, যার ডাকনাম **turbofish** (দেখতে মাছের মতো: `::<>`):
+
+```rust
+fn main() {
+    let a: u32 = "42".parse().unwrap();
+    let b = "42".parse::<u32>().unwrap();
+    let c = (1..=4).map(|n| n * n).collect::<Vec<i32>>();
+    println!("{a} {b} {c:?}");
+}
+```
+
+এটা print করে `42 42 [1, 4, 9, 16]`। দুটো ধরনের মানে একই; যেটা পড়তে ভালো লাগে, সেটা নিন।
+
+</Bn>
+
+<H2 id="mono" en="Monomorphization: generics are free" bn="Monomorphization: generic বিনা খরচে" />
+
+<En>
+
+How does one `largest` work for `i32` and `f64`, which have different sizes and different comparison instructions? At compile time, Rust looks at every type you actually use and writes a **separate copy** of the function for each one. This is called **monomorphization** ("making single-shaped"). The program that runs contains `largest::<i32>` and `largest::<f64>`, each as fast as if you had written it by hand.
+
+</En>
+<Bn>
+
+একটাই `largest` কীভাবে `i32` আর `f64` দুটোতে কাজ করে, যাদের আকার আর তুলনার instruction আলাদা? Compile-এর সময় Rust দেখে আপনি আসলে কোন কোন type ব্যবহার করেছেন, আর প্রতিটার জন্য function-এর একটা **আলাদা copy** লিখে নেয়। একে বলে **monomorphization** ("এক-আকার বানানো")। যে program চলে, তাতে থাকে `largest::<i32>` আর `largest::<f64>`, প্রতিটা এমন দ্রুত, যেন আপনি নিজের হাতে লিখেছেন।
+
+</Bn>
+
+<Figure caption={{ en: 'You write it once; the compiler makes the copies.', bn: 'আপনি লেখেন একবার; copy বানায় compiler।' }}>
+  <StepFlow steps={[
+    { title: { en: 'You write', bn: 'আপনি লেখেন' }, sub: 'largest<T>', note: { en: 'One generic function in your source code.', bn: 'আপনার source code-এ একটা generic function।' } },
+    { title: { en: 'Compiler finds uses', bn: 'Compiler ব্যবহার খোঁজে' }, sub: 'i32, f64', note: { en: 'It scans your program: largest is called with i32 and with f64.', bn: 'Program ঘেঁটে দেখে: largest ডাকা হয়েছে i32 দিয়ে আর f64 দিয়ে।' } },
+    { title: { en: 'Copies made', bn: 'Copy তৈরি' }, sub: 'largest::<i32>, largest::<f64>', tone: 'ok', note: { en: 'One specialized version per type, each optimized separately.', bn: 'প্রতিটা type-এর জন্য একটা বিশেষ version, প্রতিটা আলাদাভাবে optimize করা।' } },
+    { title: { en: 'Run time', bn: 'Run time' }, sub: { en: 'no extra cost', bn: 'বাড়তি খরচ নেই' }, tone: 'ok', note: { en: 'No type checks while running; the program does not even know generics existed.', bn: 'চলার সময় কোনো type যাচাই নেই; program জানেই না যে generic ছিল।' } },
+  ]} />
+</Figure>
+
+<Note kind="model">
+<En>
+
+Generics are a **zero-cost abstraction**: you get the convenience of writing code once, and pay nothing at run time. The price is paid at compile time instead: more copies mean slightly longer builds and a slightly bigger program. In lesson 29 you will meet the other option, trait objects, which make the opposite trade.
+
+</En>
+<Bn>
+
+Generic হলো একটা **zero-cost abstraction**: একবার code লেখার সুবিধা পান, আর run time-এ কিছুই খরচ করেন না। দামটা দিতে হয় compile time-এ: বেশি copy মানে একটু বেশি build-এর সময় আর একটু বড় program। Lesson 29-এ দেখবেন অন্য পথটা, trait object, যা উল্টো বিনিময় করে।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting a bound.** Using `>`, `+`, `{}` or `.clone()` on a `T` needs the matching bound (`PartialOrd`, `Add`, `Display`, `Clone`). Read the `help:` line: the compiler names the missing trait.
+- **Expecting one `T` to hold two types.** In `Point<T>`, `Point { x: 5, y: 4.0 }` fails: x makes `T` an integer, then y is a float. Use `Point<T, U>` if they should differ.
+- **Forgetting `<T>` after `impl`.** Write `impl<T> Point<T>`. Without the first `<T>`, Rust thinks `T` is the name of a real type and reports that it cannot find it.
+- **Making everything generic.** If a function is only ever used with `u32`, just write `u32`. Generics are for real reuse.
+
+</En>
+<Bn>
+
+- **Bound ভুলে যাওয়া।** একটা `T`-এ `>`, `+`, `{}` বা `.clone()` ব্যবহার করতে মানানসই bound লাগে (`PartialOrd`, `Add`, `Display`, `Clone`)। `help:` লাইন পড়ুন: যে trait নেই, compiler তার নাম বলে দেয়।
+- **এক `T`-তে দুই type আশা করা।** `Point<T>`-এ `Point { x: 5, y: 4.0 }` ব্যর্থ হয়: x `T`-কে integer বানায়, তারপর y হলো float। আলাদা হওয়ার কথা হলে `Point<T, U>` নিন।
+- **`impl`-এর পরে `<T>` ভুলে যাওয়া।** লিখুন `impl<T> Point<T>`। প্রথম `<T>` না থাকলে Rust ভাবে `T` কোনো আসল type-এর নাম, আর জানায় যে সেটা খুঁজে পাচ্ছে না।
+- **সবকিছু generic বানানো।** কোনো function যদি সবসময় শুধু `u32` দিয়েই চলে, তাহলে শুধু `u32` লিখুন। Generic আসল পুনর্ব্যবহারের জন্য।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Fill in the generic function `first_last`: it takes a slice and returns a tuple of its first and last items. It should work for both calls below and print `(3, 9) ('a', 'c')`. The starter compiles thanks to `todo!()`, but as soon as you write the body, Rust will ask for a bound. Which one?
+
+```rust
+fn first_last<T>(list: &[T]) -> (T, T) {
+    todo!()
+}
+
+fn main() {
+    println!("{:?} {:?}", first_last(&[3, 5, 9]), first_last(&['a', 'b', 'c']));
+}
+```
+
+</En>
+<Bn>
+
+Generic function `first_last` পূরণ করুন: এটা একটা slice নিয়ে তার প্রথম আর শেষ item-এর একটা tuple ফেরত দেয়। নিচের দুটো call-এই কাজ করা উচিত আর print করা উচিত `(3, 9) ('a', 'c')`। শুরুর code-টা `todo!()`-এর জোরে compile হয়, কিন্তু body লিখলেই Rust একটা bound চাইবে। কোনটা?
+
+```rust
+fn first_last<T>(list: &[T]) -> (T, T) {
+    todo!()
+}
+
+fn main() {
+    println!("{:?} {:?}", first_last(&[3, 5, 9]), first_last(&['a', 'b', 'c']));
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+fn first_last<T: Copy>(list: &[T]) -> (T, T) {
+    (list[0], list[list.len() - 1])
+}
+
+fn main() {
+    println!("{:?} {:?}", first_last(&[3, 5, 9]), first_last(&['a', 'b', 'c']));
+}
+```
+
+Only `Copy` is needed, because the items are copied out of the slice. No comparison happens, so no `PartialOrd`. Printing with `{:?}` happens in `main`, where the real types are known, so the function itself needs no `Debug` bound.
+
+</En>
+<Bn>
+
+```rust
+fn first_last<T: Copy>(list: &[T]) -> (T, T) {
+    (list[0], list[list.len() - 1])
+}
+
+fn main() {
+    println!("{:?} {:?}", first_last(&[3, 5, 9]), first_last(&['a', 'b', 'c']));
+}
+```
+
+লাগে শুধু `Copy`, কারণ item-গুলো slice থেকে copy করে বের করা হয়। কোনো তুলনা হয় না, তাই `PartialOrd` লাগে না। `{:?}` দিয়ে print হয় `main`-এ, যেখানে আসল type জানা, তাই function-এর নিজের কোনো `Debug` bound লাগে না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write a generic `struct Pair<T>` holding `a` and `b`, with a method `swap(self) -> Pair<T>` that returns a new pair with the two swapped. Then add a method `larger(&self) -> &T` that exists only when `T: PartialOrd`. Test it with numbers and with `String`s.
+
+</En>
+<Bn>
+
+`a` আর `b` রাখে এমন একটা generic `struct Pair<T>` লিখুন, সাথে একটা method `swap(self) -> Pair<T>`, যা দুটো অদলবদল করা নতুন একটা pair ফেরত দেয়। তারপর একটা method `larger(&self) -> &T` যোগ করুন, যা থাকবে শুধু `T: PartialOrd` হলে। সংখ্যা আর `String` দিয়ে পরীক্ষা করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+impl<T> Pair<T> {
+    fn swap(self) -> Pair<T> {
+        Pair { a: self.b, b: self.a }
+    }
+}
+
+impl<T: PartialOrd> Pair<T> {
+    fn larger(&self) -> &T {
+        if self.a >= self.b { &self.a } else { &self.b }
+    }
+}
+
+fn main() {
+    let p = Pair { a: 1, b: 2 }.swap();
+    println!("{} {}", p.a, p.b);
+    let names = Pair { a: String::from("Rahim"), b: String::from("Karim") };
+    println!("{}", names.larger());
+}
+```
+
+This prints `2 1` and `Rahim` ("R" comes after "K"). `swap` takes `self` by value, so it can move the fields out without copying; that is why it works even for `String`. The second `impl` has a bound, so `larger` only exists for pairs whose type can be compared: this is called a **conditional** method.
+
+</En>
+<Bn>
+
+```rust
+struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+impl<T> Pair<T> {
+    fn swap(self) -> Pair<T> {
+        Pair { a: self.b, b: self.a }
+    }
+}
+
+impl<T: PartialOrd> Pair<T> {
+    fn larger(&self) -> &T {
+        if self.a >= self.b { &self.a } else { &self.b }
+    }
+}
+
+fn main() {
+    let p = Pair { a: 1, b: 2 }.swap();
+    println!("{} {}", p.a, p.b);
+    let names = Pair { a: String::from("Rahim"), b: String::from("Karim") };
+    println!("{}", names.larger());
+}
+```
+
+এটা print করে `2 1` আর `Rahim` ("K"-এর পরে আসে "R")। `swap` `self`-কে value হিসেবে নেয়, তাই field-গুলো copy ছাড়াই move করে বের করতে পারে; এজন্যই এটা `String`-এর জন্যও কাজ করে। দ্বিতীয় `impl`-এ bound আছে, তাই `larger` আছে শুধু সেই pair-এর, যার type তুলনা করা যায়: একে বলে **শর্তসাপেক্ষ** method।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write `count_matching<T: PartialEq>(list: &[T], target: &T) -> usize`, which counts how many items equal `target`. Use an iterator, not an index loop. Call it with a slice of grades `["A+", "B", "A+", "C"]` and target `"A+"` (expected `2`), and with numbers.
+
+</En>
+<Bn>
+
+`count_matching<T: PartialEq>(list: &[T], target: &T) -> usize` লিখুন, যা গোনে কতগুলো item `target`-এর সমান। Index loop নয়, iterator ব্যবহার করুন। Grade-এর একটা slice `["A+", "B", "A+", "C"]` আর target `"A+"` দিয়ে ডাকুন (প্রত্যাশিত `2`), আর সংখ্যা দিয়েও।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+fn count_matching<T: PartialEq>(list: &[T], target: &T) -> usize {
+    list.iter().filter(|item| *item == target).count()
+}
+
+fn main() {
+    let grades = ["A+", "B", "A+", "C"];
+    println!("{}", count_matching(&grades, &"A+"));
+    println!("{}", count_matching(&[1, 0, 1, 1], &1));
+}
+```
+
+This prints `2` and `3`. `PartialEq` is the trait behind `==`. Inside `filter`, `item` is a `&&T`, so `*item` is a `&T`, the same type as `target`, and two references compare by the values they point to. Here `T` is `&str` in the first call and `i32` in the second: two copies, made by monomorphization.
+
+</En>
+<Bn>
+
+```rust
+fn count_matching<T: PartialEq>(list: &[T], target: &T) -> usize {
+    list.iter().filter(|item| *item == target).count()
+}
+
+fn main() {
+    let grades = ["A+", "B", "A+", "C"];
+    println!("{}", count_matching(&grades, &"A+"));
+    println!("{}", count_matching(&[1, 0, 1, 1], &1));
+}
+```
+
+এটা print করে `2` আর `3`। `PartialEq` হলো `==`-এর পেছনের trait। `filter`-এর ভেতরে `item` হলো `&&T`, তাই `*item` হলো `&T`, `target`-এর একই type, আর দুটো reference তুলনা হয় তারা যে value দেখায়, সেটা দিয়ে। এখানে প্রথম call-এ `T` হলো `&str` আর দ্বিতীয়টায় `i32`: monomorphization-এ বানানো দুটো copy।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does fn largest<T>(list: &[T]) -> T fail to compile when it uses item > big?', bn: 'fn largest<T>(list: &[T]) -> T-তে item > big ব্যবহার করলে compile হয় না কেন?' }}
+  options={[
+    { en: 'T could be a type that cannot be compared, so Rust needs the bound T: PartialOrd', bn: 'T এমন type হতে পারে, যা তুলনা করা যায় না, তাই Rust-এর লাগে bound T: PartialOrd' },
+    { en: 'Generic functions cannot use operators', bn: 'Generic function operator ব্যবহার করতে পারে না' },
+    { en: 'Slices of T are not allowed', bn: 'T-এর slice নিষিদ্ধ' },
+  ]}
+  answer={0}
+  why={{ en: 'Rust checks a generic function once for every possible T. The bound is your promise about what T can do.', bn: 'Rust generic function একবার যাচাই করে সম্ভাব্য প্রতিটা T-এর জন্য। Bound হলো T কী পারে, সে বিষয়ে আপনার কথা দেওয়া।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizPointFail}
+  options={[
+    { en: 'x and y must have the same type T, but 5 is an integer and 4.0 a float', bn: 'x আর y-এর type একই T হতে হবে, কিন্তু 5 integer আর 4.0 float' },
+    { en: 'p is never used', bn: 'p কখনো ব্যবহার হয়নি' },
+    { en: 'Structs cannot be generic', bn: 'Struct generic হতে পারে না' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0308: expected integer, found floating-point number. An unused variable is only a warning. Use Point<T, U> to allow two types.', bn: 'Error E0308: expected integer, found floating-point number। অব্যবহৃত variable শুধু একটা সতর্কবার্তা। দুটো type চাইলে Point<T, U> নিন।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does monomorphization mean for a running program?', bn: 'চলন্ত program-এর জন্য monomorphization মানে কী?' }}
+  options={[
+    { en: 'Each type used gets its own compiled copy, so there is no extra cost at run time', bn: 'ব্যবহৃত প্রতিটা type পায় নিজের compile করা copy, তাই run time-এ বাড়তি খরচ নেই' },
+    { en: 'Types are checked while the program runs', bn: 'Program চলার সময় type যাচাই হয়' },
+    { en: 'Generic code runs slower than normal code', bn: 'Generic code সাধারণ code-এর চেয়ে ধীরে চলে' },
+  ]}
+  answer={0}
+  why={{ en: 'The cost moves to compile time: slightly longer builds and a bigger program, but full speed when running.', bn: 'খরচটা চলে যায় compile time-এ: একটু বেশি build-এর সময় আর একটু বড় program, কিন্তু চলার সময় পুরো গতি।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `fn name<T>(…)` declares a type parameter; the caller's types fill it in.
+- Bounds (`T: PartialOrd + Copy`) say what `T` must be able to do. Rust checks the generic code once, for every possible `T`.
+- Structs and enums can be generic (`Point<T>`, `Option<T>`); methods go in `impl<T> Point<T>`, and `impl Point<f64>` adds methods for one type only.
+- When Rust cannot infer the type, annotate the variable or use the turbofish: `parse::<u32>()`.
+- Monomorphization makes a copy per type: zero run-time cost, a little more compile time.
+
+</En>
+<Bn>
+
+- `fn name<T>(…)` একটা type parameter ঘোষণা করে; caller-এর type দিয়ে তা পূরণ হয়।
+- Bound (`T: PartialOrd + Copy`) বলে `T`-কে কী পারতে হবে। Rust generic code একবার যাচাই করে, সম্ভাব্য প্রতিটা `T`-এর জন্য।
+- Struct আর enum generic হতে পারে (`Point<T>`, `Option<T>`); method যায় `impl<T> Point<T>`-এ, আর `impl Point<f64>` শুধু একটা type-এর জন্য method যোগ করে।
+- Rust type আন্দাজ করতে না পারলে variable-এ type লিখুন বা turbofish নিন: `parse::<u32>()`।
+- Monomorphization প্রতিটা type-এর জন্য একটা copy বানায়: run time-এ শূন্য খরচ, compile time-এ একটু বেশি।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** traits. `PartialOrd` and `Copy` are traits written by the standard library. Next you will define your own traits, implement them for your types, and use them as bounds.
+
+</En>
+<Bn>
+
+**পরের lesson:** trait। `PartialOrd` আর `Copy` হলো standard library-র লেখা trait। এরপর আপনি নিজের trait বানাবেন, নিজের type-এর জন্য implement করবেন, আর bound হিসেবে ব্যবহার করবেন।
+
+</Bn>

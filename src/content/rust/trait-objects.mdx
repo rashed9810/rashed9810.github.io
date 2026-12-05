@@ -1,0 +1,726 @@
+---
+title: 'Trait objects and dyn'
+titleBn: 'Trait object আর dyn'
+summary: 'Generics pick one type at compile time. Sometimes you need many types at once: circles and rectangles in one list, or a type chosen while the program runs. Learn trait objects (Box<dyn Trait> and &dyn Trait), how a fat pointer and a vtable make dynamic dispatch work, what makes a trait dyn compatible, and how to choose between generics, trait objects and enums.'
+summaryBn: 'Generic compile time-এ একটা type বেছে নেয়। কখনো একসাথে অনেক type লাগে: একই তালিকায় বৃত্ত আর আয়তক্ষেত্র, বা program চলার সময় বাছাই করা type। Trait object (Box<dyn Trait> আর &dyn Trait), fat pointer আর vtable কীভাবে dynamic dispatch চালায়, trait-কে কী dyn compatible বানায়, আর generic, trait object ও enum-এর মধ্যে কীভাবে বাছবেন, সব শিখবেন।'
+description: 'Rust trait objects for beginners in English and Bangla: Vec<Box<dyn Trait>>, &dyn Trait, fat pointers and vtables, static vs dynamic dispatch, returning Box<dyn Trait>, boxed closures, dyn compatibility (E0038), why Vec<dyn Trait> fails (E0277), and choosing generics, dyn or an enum, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const shapesCode = `use std::f64::consts::PI;
+
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+impl Area for Circle {
+    fn area(&self) -> f64 {
+        PI * self.r * self.r
+    }
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+fn main() {
+    let shapes: Vec<Box<dyn Area>> = vec![
+        Box::new(Circle { r: 1.0 }),
+        Box::new(Rect { w: 2.0, h: 3.0 }),
+    ];
+    let mut total = 0.0;
+    for s in &shapes {
+        total += s.area();
+    }
+    println!("{total:.2}");
+}`;
+
+export const quizVecFail = `trait Area {
+    fn area(&self) -> f64;
+}
+
+fn main() {
+    let v: Vec<dyn Area> = Vec::new();
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why generics cannot put a `Circle` and a `Rect` in one `Vec`, and how **`Box<dyn Trait>`** can
+- What a **trait object** is in memory: a **fat pointer** with a **vtable**
+- **Static** versus **dynamic dispatch**, and what each costs
+- `&dyn Trait` parameters, returning `Box<dyn Trait>`, and boxed closures
+- **Dyn compatibility**: which traits can become trait objects
+- How to choose between **generics**, **trait objects** and an **enum**
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Generic কেন একটা `Circle` আর একটা `Rect` এক `Vec`-এ রাখতে পারে না, আর **`Box<dyn Trait>`** কীভাবে পারে
+- Memory-তে **trait object** কী: একটা **vtable**-সহ **fat pointer**
+- **Static** বনাম **dynamic dispatch**, আর কোনটার কী খরচ
+- `&dyn Trait` parameter, `Box<dyn Trait>` ফেরত দেওয়া, আর box করা closure
+- **Dyn compatibility**: কোন trait trait object হতে পারে
+- **Generic**, **trait object** আর **enum**-এর মধ্যে কীভাবে বাছবেন
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 28 ended with two open problems. Exercise 2: a slice of `T: Area` cannot hold a `Circle` **and** a `Rect`. And `-> impl Describe` cannot return a `Student` in one branch and a `Book` in another; the compiler itself suggested `Box<dyn Describe>`. Both have the same answer. You will also use the heap knowledge from lesson 8: a `Box` is a pointer on the stack to a value on the heap.
+
+</En>
+<Bn>
+
+Lesson 28 শেষ হয়েছিল দুটো খোলা সমস্যা দিয়ে। Exercise 2: `T: Area`-এর একটা slice একটা `Circle` **আর** একটা `Rect` রাখতে পারে না। আর `-> impl Describe` এক branch-এ `Student` আর অন্যটায় `Book` ফেরত দিতে পারে না; compiler নিজেই প্রস্তাব করেছিল `Box<dyn Describe>`। দুটোরই উত্তর একই। Lesson 8-এর heap-এর জ্ঞানও কাজে লাগবে: একটা `Box` হলো stack-এ রাখা একটা pointer, যা heap-এর একটা value দেখায়।
+
+</Bn>
+</Note>
+
+<H2 id="problem" en="Different types, one list" bn="আলাদা type, একটা তালিকা" />
+
+<En>
+
+A `Vec` stores its items side by side, so every item must have the **same size**. A `Circle` holds one `f64` (8 bytes) and a `Rect` holds two (16 bytes). They cannot sit in the same row of boxes.
+
+The trick: don't store the shapes in the `Vec`. Put each shape in its own heap **`Box`**, and store only the **pointers** in the `Vec`. All pointers have the same size. The type of each item becomes `Box<dyn Area>`: "a box holding **some** type that implements `Area`". The `dyn` keyword means "which type exactly will be found out at run time (dynamically)".
+
+</En>
+<Bn>
+
+একটা `Vec` তার item-গুলো পাশাপাশি রাখে, তাই প্রতিটা item-এর **আকার একই** হতে হয়। একটা `Circle` রাখে একটা `f64` (8 byte) আর একটা `Rect` রাখে দুটো (16 byte)। এরা একই সারির খোপে বসতে পারে না।
+
+কৌশলটা হলো: shape-গুলো `Vec`-এ রাখবেন না। প্রতিটা shape নিজের heap **`Box`**-এ রাখুন, আর `Vec`-এ রাখুন শুধু **pointer**-গুলো। সব pointer-এর আকার একই। প্রতিটা item-এর type হয় `Box<dyn Area>`: "একটা box, যাতে আছে `Area` implement করা **কোনো একটা** type"। `dyn` শব্দের মানে "ঠিক কোন type, তা জানা যাবে run time-এ (dynamically)"।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of a **school notice board with a row of hooks**. Every hook is the same size, but you can hang anything on it: a small card, a big poster. On each hook there is also a little tag that says "for details, ask Mr. Karim" or "ask Ms. Selina". The hook is the pointer to the item, and the tag is the pointer to the **vtable**: the list of people who know how to deal with that kind of item.
+
+</En>
+<Bn>
+
+একটা **স্কুলের নোটিশ বোর্ড ভাবুন, যাতে এক সারি হুক**। প্রতিটা হুক একই আকারের, কিন্তু তাতে যেকোনো কিছু ঝোলানো যায়: ছোট একটা কার্ড, বড় একটা পোস্টার। প্রতিটা হুকে একটা ছোট্ট ট্যাগও আছে, যাতে লেখা "বিস্তারিত জানতে করিম স্যারকে জিজ্ঞেস করুন" বা "সেলিনা ম্যাডামকে"। হুক হলো জিনিসটার pointer, আর ট্যাগ হলো **vtable**-এর pointer: যাঁরা ওই রকম জিনিস সামলাতে জানেন, তাঁদের তালিকা।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'A Vec of Box<dyn Area>: same-size fat pointers in the Vec, the shapes themselves on the heap.', bn: 'Box<dyn Area>-এর একটা Vec: Vec-এ একই আকারের fat pointer, shape-গুলো নিজেরা heap-এ।' }} hint={{ en: 'Each call to area() looks up the right function in the shape\'s vtable.', bn: 'প্রতিবার area() ডাকলে shape-এর vtable থেকে ঠিক function-টা খোঁজা হয়।' }}>
+<CodeTrace
+  code={shapesCode}
+  steps={[
+    { line: [3, 4, 5], title: { en: 'The shared ability', bn: 'ভাগ করা সামর্থ্য' }, note: { en: 'The same Area trait as in lesson 28, implemented by Circle and Rect below.', bn: 'Lesson 28-এর সেই Area trait, নিচে Circle আর Rect implement করেছে।' } },
+    { line: [29, 30, 31, 32], title: 'Vec<Box<dyn Area>>', note: { en: 'Box::new puts each shape on the heap. Box<Circle> and Box<Rect> both turn into Box<dyn Area>, so they fit in one Vec.', bn: 'Box::new প্রতিটা shape heap-এ রাখে। Box<Circle> আর Box<Rect> দুটোই Box<dyn Area>-এ বদলে যায়, তাই এক Vec-এ আঁটে।' }, stack: [{ fn: 'main', vars: [{ name: 'shapes', type: 'Vec<Box<dyn Area>>', value: 'len 2', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Vec buffer: fat pointers', bn: 'Vec buffer: fat pointer' }, cells: ['→ Circle | vtable', '→ Rect | vtable'], state: 'new' }, { id: 'h2', label: 'Circle', cells: ['r 1.0'], state: 'new' }, { id: 'h3', label: 'Rect', cells: ['w 2.0', 'h 3.0'], state: 'new' }] },
+    { line: 33, note: { en: 'A running total, starting at 0.0.', bn: 'একটা চলমান যোগফল, শুরু 0.0 থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'shapes', type: 'Vec<Box<dyn Area>>', value: 'len 2', to: 'h1' }, { name: 'total', type: 'f64', value: '0.0', mut: true, state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Vec buffer: fat pointers', bn: 'Vec buffer: fat pointer' }, cells: ['→ Circle | vtable', '→ Rect | vtable'] }, { id: 'h2', label: 'Circle', cells: ['r 1.0'] }, { id: 'h3', label: 'Rect', cells: ['w 2.0', 'h 3.0'] }] },
+    { line: [34, 35, 16, 17, 18], title: { en: 'Dynamic dispatch: Circle', bn: 'Dynamic dispatch: Circle' }, tone: 'ok', note: { en: 'The loop does not know the type. It follows the vtable pointer, finds Circle\'s area, and calls it: π × 1 × 1.', bn: 'Loop type জানে না। সে vtable pointer ধরে যায়, Circle-এর area খুঁজে পায় আর ডাকে: π × 1 × 1।' }, stack: [{ fn: 'main', vars: [{ name: 'shapes', type: 'Vec<Box<dyn Area>>', value: 'len 2', to: 'h1' }, { name: 'total', type: 'f64', value: '3.14159…', mut: true, state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'Vec buffer: fat pointers', bn: 'Vec buffer: fat pointer' }, cells: ['→ Circle | vtable', '→ Rect | vtable'] }, { id: 'h2', label: 'Circle', cells: ['r 1.0'], state: 'changed' }, { id: 'h3', label: 'Rect', cells: ['w 2.0', 'h 3.0'] }] },
+    { line: [34, 35, 22, 23, 24], title: { en: 'Dynamic dispatch: Rect', bn: 'Dynamic dispatch: Rect' }, tone: 'ok', note: { en: 'Same line of code, s.area(), but this time the vtable leads to Rect\'s area: 2 × 3 = 6.', bn: 'একই লাইনের code, s.area(), কিন্তু এবার vtable নিয়ে যায় Rect-এর area-তে: 2 × 3 = 6।' }, stack: [{ fn: 'main', vars: [{ name: 'shapes', type: 'Vec<Box<dyn Area>>', value: 'len 2', to: 'h1' }, { name: 'total', type: 'f64', value: '9.14159…', mut: true, state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'Vec buffer: fat pointers', bn: 'Vec buffer: fat pointer' }, cells: ['→ Circle | vtable', '→ Rect | vtable'] }, { id: 'h2', label: 'Circle', cells: ['r 1.0'] }, { id: 'h3', label: 'Rect', cells: ['w 2.0', 'h 3.0'], state: 'changed' }] },
+    { line: [37, 38], title: { en: 'Print, then drop', bn: 'Print, তারপর drop' }, tone: 'ok', note: { en: 'At the end of main, the Vec is dropped, which drops each Box, which frees each shape (lesson 9). Every vtable also knows how to drop its type.', bn: 'main শেষে Vec drop হয়, তাতে প্রতিটা Box drop হয়, তাতে প্রতিটা shape-এর memory মুক্ত হয় (lesson 9)। প্রতিটা vtable তার type কীভাবে drop করতে হয়, তাও জানে।' }, stack: [{ fn: 'main', vars: [{ name: 'shapes', type: 'Vec<Box<dyn Area>>', value: 'len 2', to: 'h1' }, { name: 'total', type: 'f64', value: '9.14159…', mut: true }] }], heap: [{ id: 'h1', label: { en: 'Vec buffer: fat pointers', bn: 'Vec buffer: fat pointer' }, cells: ['→ Circle | vtable', '→ Rect | vtable'] }, { id: 'h2', label: 'Circle', cells: ['r 1.0'] }, { id: 'h3', label: 'Rect', cells: ['w 2.0', 'h 3.0'] }], print: '9.14\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="fat" en="Fat pointers and vtables" bn="Fat pointer আর vtable" />
+
+<En>
+
+A normal reference like `&u8` is one address: 8 bytes on a 64-bit computer. A `Box<dyn Area>` or `&dyn Area` is a **fat pointer**, 16 bytes, made of two addresses:
+
+1. a pointer to the **data** (the `Circle` itself), and
+2. a pointer to the **vtable** ("virtual table"): a small table, made by the compiler once per type, listing that type's `area` function, its size, and how to drop it.
+
+Calling `s.area()` means: read the vtable pointer, look up `area` in the table, jump there. This is **dynamic dispatch**. With generics (lesson 27), the compiler knew the type and wrote a direct call: **static dispatch**.
+
+</En>
+<Bn>
+
+`&u8`-এর মতো সাধারণ একটা reference হলো একটা ঠিকানা: 64-bit computer-এ 8 byte। একটা `Box<dyn Area>` বা `&dyn Area` হলো একটা **fat pointer**, 16 byte, দুটো ঠিকানা দিয়ে তৈরি:
+
+1. **Data**-র একটা pointer (`Circle`-টা নিজে), আর
+2. **Vtable**-এর একটা pointer ("virtual table"): compiler-এর বানানো ছোট্ট একটা টেবিল, প্রতিটা type-এর জন্য একবার, যাতে লেখা ওই type-এর `area` function, তার আকার, আর তাকে কীভাবে drop করতে হয়।
+
+`s.area()` ডাকা মানে: vtable pointer পড়ো, টেবিলে `area` খোঁজো, সেখানে লাফ দাও। এটাই **dynamic dispatch**। Generic-এ (lesson 27) compiler type জানত আর সরাসরি একটা call লিখে দিত: **static dispatch**।
+
+</Bn>
+
+<Figure caption={{ en: 'Two ways to call a trait method.', bn: 'Trait method ডাকার দুই উপায়।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Static dispatch (generics)', bn: 'Static dispatch (generic)' },
+      tag: 'T: Area',
+      tone: 'good',
+      flow: [{ en: 'type known at compile time', bn: 'compile time-এ type জানা' }, { en: 'one copy per type', bn: 'প্রতি type-এ একটা copy' }, { en: 'direct call', bn: 'সরাসরি call' }],
+      points: [
+        { en: 'Fastest; the compiler can inline the call', bn: 'সবচেয়ে দ্রুত; compiler call-টা inline করতে পারে' },
+        { en: 'One type per T: no mixing', bn: 'প্রতি T-তে একটা type: মেশানো যায় না' },
+        { en: 'Bigger program, longer builds', bn: 'বড় program, বেশি build-এর সময়' },
+      ],
+    },
+    {
+      title: { en: 'Dynamic dispatch (trait objects)', bn: 'Dynamic dispatch (trait object)' },
+      tag: 'dyn Area',
+      tone: 'good',
+      flow: [{ en: 'type found at run time', bn: 'run time-এ type খোঁজা' }, { en: 'one shared copy', bn: 'একটাই ভাগ করা copy' }, { en: 'call through the vtable', bn: 'vtable হয়ে call' }],
+      points: [
+        { en: 'Mix many types in one collection', bn: 'এক collection-এ অনেক type মেশানো যায়' },
+        { en: 'Choose the type while running', bn: 'চলার সময় type বাছাই' },
+        { en: 'A tiny cost per call, and usually a heap Box', bn: 'প্রতি call-এ সামান্য খরচ, আর সাধারণত একটা heap Box' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="tip">
+<En>
+
+The cost of dynamic dispatch is small: one extra lookup per call. For most programs it does not matter at all. Choose what makes the code clear, and measure before worrying about speed (lesson 49).
+
+</En>
+<Bn>
+
+Dynamic dispatch-এর খরচ সামান্য: প্রতি call-এ একটা বাড়তি খোঁজ। বেশিরভাগ program-এ এতে কিছুই যায় আসে না। যেটায় code পরিষ্কার হয়, সেটা বাছুন, আর গতি নিয়ে দুশ্চিন্তার আগে মেপে দেখুন (lesson 49)।
+
+</Bn>
+</Note>
+
+<H2 id="forms" en="Other forms of trait objects" bn="Trait object-এর অন্য রূপ" />
+
+<En>
+
+**Borrowed: `&dyn Trait`.** No `Box` and no heap are needed if you only borrow. This function accepts a reference to any shape:
+
+```rust
+fn show(shape: &dyn Area) {
+    println!("area = {:.1}", shape.area());
+}
+```
+
+**Returning one of several types.** This fixes lesson 28's `pick`:
+
+```rust
+fn pick(student: bool) -> Box<dyn Describe> {
+    if student {
+        Box::new(Student { name: String::from("Rahim"), class: 8 })
+    } else {
+        Box::new(Book { title: String::from("Gitanjali") })
+    }
+}
+```
+
+**Closures.** Every closure has its own unique type, so a list of different closures needs trait objects too: `Vec<Box<dyn Fn(u32) -> u32>>`. You will build one in exercise 3.
+
+</En>
+<Bn>
+
+**ধার করা: `&dyn Trait`।** শুধু ধার করলে কোনো `Box` বা heap লাগে না। এই function যেকোনো shape-এর একটা reference নেয়:
+
+```rust
+fn show(shape: &dyn Area) {
+    println!("area = {:.1}", shape.area());
+}
+```
+
+**কয়েকটা type-এর একটা ফেরত দেওয়া।** এটা lesson 28-এর `pick` ঠিক করে:
+
+```rust
+fn pick(student: bool) -> Box<dyn Describe> {
+    if student {
+        Box::new(Student { name: String::from("Rahim"), class: 8 })
+    } else {
+        Box::new(Book { title: String::from("Gitanjali") })
+    }
+}
+```
+
+**Closure।** প্রতিটা closure-এর নিজস্ব অনন্য type আছে, তাই আলাদা আলাদা closure-এর তালিকাতেও trait object লাগে: `Vec<Box<dyn Fn(u32) -> u32>>`। Exercise 3-এ একটা বানাবেন।
+
+</Bn>
+
+<H2 id="compat" en="Dyn compatibility" bn="Dyn compatibility" />
+
+<En>
+
+Not every trait can become a trait object. The vtable needs one fixed function for each method, so a trait is **dyn compatible** only if its methods do not need to know the real type. The two common blockers:
+
+- a method that **returns `Self`** (how big is `Self`? the caller of a `dyn` cannot know), and
+- a method with its own **generic parameters** (there would be infinitely many copies to put in the vtable).
+
+```text
+error[E0038]: the trait `Shape` is not dyn compatible
+ --> src/main.rs:5:24
+  |
+5 | fn total(shapes: &[Box<dyn Shape>]) -> f64 {
+  |                        ^^^^^^^^^ `Shape` is not dyn compatible
+...
+3 |     fn grow(&self) -> Self;
+  |                       ^^^^ ...because method `grow` references the `Self` type in its return type
+  = help: consider moving `grow` to another trait
+```
+
+This is why `Clone` (whose `clone` returns `Self`) cannot be used as `dyn Clone`. You will see this rule's older name, "object safety", in many books and posts.
+
+</En>
+<Bn>
+
+সব trait trait object হতে পারে না। Vtable-এ প্রতিটা method-এর জন্য একটা নির্দিষ্ট function লাগে, তাই একটা trait **dyn compatible** হয় শুধু যদি তার method-গুলোর আসল type জানার দরকার না হয়। দুটো সাধারণ বাধা:
+
+- এমন method, যা **`Self` ফেরত দেয়** (`Self` কত বড়? `dyn`-এর caller জানতে পারে না), আর
+- এমন method, যার নিজের **generic parameter** আছে (vtable-এ রাখার মতো অসীম সংখ্যক copy লাগত)।
+
+```text
+error[E0038]: the trait `Shape` is not dyn compatible
+ --> src/main.rs:5:24
+  |
+5 | fn total(shapes: &[Box<dyn Shape>]) -> f64 {
+  |                        ^^^^^^^^^ `Shape` is not dyn compatible
+...
+3 |     fn grow(&self) -> Self;
+  |                       ^^^^ ...because method `grow` references the `Self` type in its return type
+  = help: consider moving `grow` to another trait
+```
+
+এজন্যই `Clone` (যার `clone` ফেরত দেয় `Self`) `dyn Clone` হিসেবে ব্যবহার করা যায় না। অনেক বই আর লেখায় এই নিয়মের পুরোনো নাম দেখবেন, "object safety"।
+
+</Bn>
+
+<H2 id="choose" en="Generics, dyn, or an enum?" bn="Generic, dyn, নাকি enum?" />
+
+<En>
+
+There is a third option you already know: an **enum** (lesson 14). If you know every possible kind today, `enum Shape { Circle(f64), Rect(f64, f64) }` with a `match` is often the simplest of all, and needs no heap. Trait objects shine when the list is **open**: other people, or other parts of the program, can add new types later without changing your code.
+
+</En>
+<Bn>
+
+তৃতীয় একটা পথ আপনি আগেই জানেন: একটা **enum** (lesson 14)। সম্ভাব্য সব রকম যদি আজই জানা থাকে, তাহলে `match`-সহ `enum Shape { Circle(f64), Rect(f64, f64) }` প্রায়ই সবচেয়ে সহজ, আর heap-ও লাগে না। Trait object উজ্জ্বল হয়, যখন তালিকা **খোলা**: অন্য মানুষ বা program-এর অন্য অংশ পরে আপনার code না বদলেই নতুন type যোগ করতে পারে।
+
+</Bn>
+
+<Figure caption={{ en: 'A quick way to choose.', bn: 'ঝটপট বাছাইয়ের একটা উপায়।' }}>
+  <DecisionTree start="closed" nodes={{
+    closed: { q: { en: 'Do you know every possible kind right now, and is the list short (say Circle, Rect, Triangle)?', bn: 'সম্ভাব্য সব রকম কি এখনই জানেন, আর তালিকা কি ছোট (ধরুন Circle, Rect, Triangle)?' }, yes: 'enum', no: 'mixed' },
+    mixed: { q: { en: 'Do you need different types together in one collection, or pick the type while the program runs?', bn: 'এক collection-এ আলাদা type একসাথে লাগবে, নাকি program চলার সময় type বাছাই করবেন?' }, yes: 'dyn', no: 'generic' },
+    enum: { answer: { en: 'An enum + match', bn: 'একটা enum + match' }, detail: { en: 'Simple, no heap, and the compiler checks that every kind is handled.', bn: 'সহজ, heap নেই, আর compiler যাচাই করে প্রতিটা রকম সামলানো হয়েছে কি না।' }, tone: 'ok' },
+    dyn: { answer: { en: 'Trait objects: Box<dyn Trait> or &dyn Trait', bn: 'Trait object: Box<dyn Trait> বা &dyn Trait' }, detail: { en: 'Open to new types later; a tiny cost per call.', bn: 'পরে নতুন type-এর জন্য খোলা; প্রতি call-এ সামান্য খরচ।' }, tone: 'ok' },
+    generic: { answer: { en: 'Generics: T: Trait or impl Trait', bn: 'Generic: T: Trait বা impl Trait' }, detail: { en: 'The default choice: zero cost, one type at a time.', bn: 'স্বাভাবিক পছন্দ: শূন্য খরচ, একবারে একটা type।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **`Vec<dyn Area>`** without a pointer. Error E0277: "the size for values of type `dyn Area` cannot be known at compilation time". A `dyn Trait` must always sit behind a pointer: `Box`, `&`, or (lesson 33) `Rc`.
+- **Forgetting `dyn`.** `Box<Area>` was allowed in very old Rust; today it is error E0782 "expected a type, found a trait", with the help "you can add the `dyn` keyword".
+- **Reaching for `dyn` by habit.** If one type at a time is enough, generics are simpler and faster. If the kinds are fixed, an enum is simpler still.
+- **Expecting to get the original type back.** Through a `dyn Area` you can call only `Area`'s methods. A `Circle`'s other fields are hidden.
+
+</En>
+<Bn>
+
+- **Pointer ছাড়া `Vec<dyn Area>`।** Error E0277: "the size for values of type `dyn Area` cannot be known at compilation time"। একটা `dyn Trait`-কে সবসময় একটা pointer-এর পেছনে থাকতে হয়: `Box`, `&`, বা (lesson 33) `Rc`।
+- **`dyn` ভুলে যাওয়া।** খুব পুরোনো Rust-এ `Box<Area>` চলত; আজ এটা error E0782 "expected a type, found a trait", সাথে help "you can add the `dyn` keyword"।
+- **অভ্যাসবশে `dyn` ধরা।** একবারে একটা type যথেষ্ট হলে generic আরও সহজ আর দ্রুত। রকমগুলো নির্দিষ্ট হলে enum আরও সহজ।
+- **আসল type ফেরত পাওয়ার আশা।** একটা `dyn Area` দিয়ে শুধু `Area`-র method ডাকা যায়। `Circle`-এর অন্য field লুকানো থাকে।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Add a third shape, `Triangle { base: f64, height: f64 }` (area = half of base × height), to the program at the top of the lesson. Put a triangle with base 4 and height 3 into the `Vec`. What does it print now? Which lines did you **not** have to change?
+
+</En>
+<Bn>
+
+পাঠের শুরুর program-এ তৃতীয় একটা shape যোগ করুন, `Triangle { base: f64, height: f64 }` (ক্ষেত্রফল = base × height-এর অর্ধেক)। ভূমি 4 আর উচ্চতা 3-এর একটা ত্রিভুজ `Vec`-এ রাখুন। এখন কী print হয়? কোন লাইনগুলো বদলাতে **হয়নি**?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+Add the struct and its `impl`, plus one line in the `vec!`. The whole program:
+
+```rust
+use std::f64::consts::PI;
+
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+struct Triangle {
+    base: f64,
+    height: f64,
+}
+
+impl Area for Circle {
+    fn area(&self) -> f64 {
+        PI * self.r * self.r
+    }
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+impl Area for Triangle {
+    fn area(&self) -> f64 {
+        0.5 * self.base * self.height
+    }
+}
+
+fn main() {
+    let shapes: Vec<Box<dyn Area>> = vec![
+        Box::new(Circle { r: 1.0 }),
+        Box::new(Rect { w: 2.0, h: 3.0 }),
+        Box::new(Triangle { base: 4.0, height: 3.0 }),
+    ];
+    let mut total = 0.0;
+    for s in &shapes {
+        total += s.area();
+    }
+    println!("{total:.2}");
+}
+```
+
+It prints `15.14` (3.14 + 6 + 6). The loop did not change at all: it only knows about `Area`, so new shapes just work. That is the "open" design.
+
+</En>
+<Bn>
+
+Struct আর তার `impl` যোগ করুন, সাথে `vec!`-এ একটা লাইন। পুরো program:
+
+```rust
+use std::f64::consts::PI;
+
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+struct Triangle {
+    base: f64,
+    height: f64,
+}
+
+impl Area for Circle {
+    fn area(&self) -> f64 {
+        PI * self.r * self.r
+    }
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+impl Area for Triangle {
+    fn area(&self) -> f64 {
+        0.5 * self.base * self.height
+    }
+}
+
+fn main() {
+    let shapes: Vec<Box<dyn Area>> = vec![
+        Box::new(Circle { r: 1.0 }),
+        Box::new(Rect { w: 2.0, h: 3.0 }),
+        Box::new(Triangle { base: 4.0, height: 3.0 }),
+    ];
+    let mut total = 0.0;
+    for s in &shapes {
+        total += s.area();
+    }
+    println!("{total:.2}");
+}
+```
+
+এটা print করে `15.14` (3.14 + 6 + 6)। Loop একটুও বদলায়নি: সে শুধু `Area` চেনে, তাই নতুন shape এমনিই কাজ করে। এটাই "খোলা" design।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Finish lesson 28's `pick`: write `fn pick(student: bool) -> Box<dyn Describe>`, and in `main` print `pick(true).describe()` and `pick(false).describe()`. Use the `Describe`, `Student` and `Book` from lesson 28.
+
+</En>
+<Bn>
+
+Lesson 28-এর `pick` শেষ করুন: লিখুন `fn pick(student: bool) -> Box<dyn Describe>`, আর `main`-এ print করুন `pick(true).describe()` আর `pick(false).describe()`। Lesson 28-এর `Describe`, `Student` আর `Book` ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+trait Describe {
+    fn name(&self) -> String;
+    fn describe(&self) -> String {
+        format!("This is {}.", self.name())
+    }
+}
+
+struct Student {
+    name: String,
+    class: u8,
+}
+
+struct Book {
+    title: String,
+}
+
+impl Describe for Student {
+    fn name(&self) -> String {
+        format!("{} (class {})", self.name, self.class)
+    }
+}
+
+impl Describe for Book {
+    fn name(&self) -> String {
+        self.title.clone()
+    }
+}
+
+fn pick(student: bool) -> Box<dyn Describe> {
+    if student {
+        Box::new(Student { name: String::from("Rahim"), class: 8 })
+    } else {
+        Box::new(Book { title: String::from("Gitanjali") })
+    }
+}
+
+fn main() {
+    println!("{}", pick(true).describe());
+    println!("{}", pick(false).describe());
+}
+```
+
+This prints `This is Rahim (class 8).` and `This is Gitanjali.`. Both branches now return the same type, `Box<dyn Describe>`, so the `if` is happy. The default method `describe` works through the vtable too.
+
+</En>
+<Bn>
+
+```rust
+trait Describe {
+    fn name(&self) -> String;
+    fn describe(&self) -> String {
+        format!("This is {}.", self.name())
+    }
+}
+
+struct Student {
+    name: String,
+    class: u8,
+}
+
+struct Book {
+    title: String,
+}
+
+impl Describe for Student {
+    fn name(&self) -> String {
+        format!("{} (class {})", self.name, self.class)
+    }
+}
+
+impl Describe for Book {
+    fn name(&self) -> String {
+        self.title.clone()
+    }
+}
+
+fn pick(student: bool) -> Box<dyn Describe> {
+    if student {
+        Box::new(Student { name: String::from("Rahim"), class: 8 })
+    } else {
+        Box::new(Book { title: String::from("Gitanjali") })
+    }
+}
+
+fn main() {
+    println!("{}", pick(true).describe());
+    println!("{}", pick(false).describe());
+}
+```
+
+এটা print করে `This is Rahim (class 8).` আর `This is Gitanjali.`। দুটো branch এখন একই type ফেরত দেয়, `Box<dyn Describe>`, তাই `if` খুশি। Default method `describe`-ও vtable হয়েই কাজ করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+A school processes exam marks in steps: first add 5 grace marks, then cap the result at 100. Store the steps as closures in a `Vec<Box<dyn Fn(u32) -> u32>>`, and run each mark through all steps with `fold` (lesson 22). For 97 and 20 it should print `97 -> 100` and `20 -> 25`.
+
+</En>
+<Bn>
+
+একটা স্কুল পরীক্ষার নম্বর কয়েক ধাপে প্রক্রিয়া করে: প্রথমে 5 grace mark যোগ, তারপর ফলকে 100-এ সীমিত করা। ধাপগুলো closure হিসেবে একটা `Vec<Box<dyn Fn(u32) -> u32>>`-এ রাখুন, আর `fold` দিয়ে (lesson 22) প্রতিটা নম্বর সব ধাপের ভেতর দিয়ে চালান। 97 আর 20-এর জন্য print হওয়া উচিত `97 -> 100` আর `20 -> 25`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+fn main() {
+    let steps: Vec<Box<dyn Fn(u32) -> u32>> = vec![
+        Box::new(|m| m + 5),
+        Box::new(|m| m.min(100)),
+    ];
+    for marks in [97, 20] {
+        let fin = steps.iter().fold(marks, |m, step| step(m));
+        println!("{marks} -> {fin}");
+    }
+}
+```
+
+Each closure has its own secret type, so without `Box<dyn Fn…>` they could not share a `Vec`. `fold` starts with the original marks and feeds the result of each step into the next. Adding a new rule later is one more line in the `vec!`.
+
+</En>
+<Bn>
+
+```rust
+fn main() {
+    let steps: Vec<Box<dyn Fn(u32) -> u32>> = vec![
+        Box::new(|m| m + 5),
+        Box::new(|m| m.min(100)),
+    ];
+    for marks in [97, 20] {
+        let fin = steps.iter().fold(marks, |m, step| step(m));
+        println!("{marks} -> {fin}");
+    }
+}
+```
+
+প্রতিটা closure-এর নিজের গোপন type আছে, তাই `Box<dyn Fn…>` ছাড়া এরা একটা `Vec` ভাগ করতে পারত না। `fold` শুরু করে আসল নম্বর দিয়ে, আর প্রতিটা ধাপের ফল পরের ধাপে পাঠায়। পরে নতুন নিয়ম যোগ করা মানে `vec!`-এ আরেকটা লাইন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizVecFail}
+  options={[
+    { en: 'dyn Area has no size known at compile time; it must be behind a pointer like Box', bn: 'dyn Area-এর আকার compile time-এ জানা নেই; একে Box-এর মতো একটা pointer-এর পেছনে থাকতে হবে' },
+    { en: 'Traits cannot be used inside a Vec at all', bn: 'Vec-এর ভেতরে trait ব্যবহারই করা যায় না' },
+    { en: 'The Vec is empty', bn: 'Vec-টা খালি' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0277: the size for values of type `dyn Area` cannot be known at compilation time. Vec<Box<dyn Area>> works.', bn: 'Error E0277: the size for values of type `dyn Area` cannot be known at compilation time। Vec<Box<dyn Area>> কাজ করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What are the two parts of a fat pointer like &dyn Area?', bn: '&dyn Area-এর মতো একটা fat pointer-এর দুটো অংশ কী?' }}
+  options={[
+    { en: 'A pointer to the data and a pointer to the vtable', bn: 'Data-র একটা pointer আর vtable-এর একটা pointer' },
+    { en: 'A pointer and a length', bn: 'একটা pointer আর একটা length' },
+    { en: 'Two copies of the data', bn: 'Data-র দুটো copy' },
+  ]}
+  answer={0}
+  why={{ en: 'The vtable lists the methods of the real type. (A pointer plus a length is the other kind of fat pointer: a slice, lesson 11.)', bn: 'Vtable আসল type-এর method-গুলোর তালিকা রাখে। (Pointer আর length হলো আরেক রকম fat pointer: slice, lesson 11।)' }}
+/>
+
+<Quiz
+  q={{ en: 'You have exactly three kinds of shapes and will never add more. What is usually simplest?', bn: 'আপনার ঠিক তিন রকম shape আছে, আর কখনো বাড়বে না। সাধারণত সবচেয়ে সহজ কী?' }}
+  options={[
+    { en: 'An enum with a match', bn: 'match-সহ একটা enum' },
+    { en: 'Vec<Box<dyn Shape>>', bn: 'Vec<Box<dyn Shape>>' },
+    { en: 'Three separate Vecs', bn: 'তিনটে আলাদা Vec' },
+  ]}
+  answer={0}
+  why={{ en: 'A closed set of kinds is exactly what enums are for: no heap, and match checks that every kind is handled. Trait objects are for open sets.', bn: 'রকমের একটা বন্ধ সেটের জন্যই enum: heap নেই, আর match যাচাই করে প্রতিটা রকম সামলানো হয়েছে কি না। Trait object খোলা সেটের জন্য।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `dyn Trait` means "some type that implements `Trait`, found out at run time". It always lives behind a pointer: `Box<dyn Trait>`, `&dyn Trait`.
+- A trait object is a fat pointer: data pointer + vtable pointer. Calls go through the vtable (dynamic dispatch).
+- Use it to mix types in one collection, to return one of several types, or to store different closures.
+- A trait is dyn compatible only if no method returns `Self` or has its own generic parameters (E0038).
+- Default to generics; use `dyn` for open sets of types; use an enum for a closed set.
+
+</En>
+<Bn>
+
+- `dyn Trait` মানে "`Trait` implement করা কোনো একটা type, run time-এ জানা যায়"। এটা সবসময় একটা pointer-এর পেছনে থাকে: `Box<dyn Trait>`, `&dyn Trait`।
+- Trait object হলো fat pointer: data pointer + vtable pointer। Call যায় vtable হয়ে (dynamic dispatch)।
+- এক collection-এ type মেশাতে, কয়েকটা type-এর একটা ফেরত দিতে, বা আলাদা closure রাখতে এটা ব্যবহার করুন।
+- Trait dyn compatible হয় শুধু যদি কোনো method `Self` ফেরত না দেয় বা নিজের generic parameter না রাখে (E0038)।
+- স্বাভাবিকভাবে generic; খোলা type-সেটের জন্য `dyn`; বন্ধ সেটের জন্য enum।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** the everyday standard traits. `Debug`, `Display`, `Clone`, `Copy`, `PartialEq`, `Default`, `From` and `Into`: the traits you will implement or derive on almost every type you write.
+
+</En>
+<Bn>
+
+**পরের lesson:** রোজকার standard trait। `Debug`, `Display`, `Clone`, `Copy`, `PartialEq`, `Default`, `From` আর `Into`: যে trait-গুলো আপনি প্রায় প্রতিটা নিজের type-এ implement বা derive করবেন।
+
+</Bn>

@@ -1,0 +1,727 @@
+---
+title: 'Traits: shared behaviour'
+titleBn: 'Trait: একই রকম আচরণ'
+summary: 'A trait is a list of abilities that many different types can share. Learn to define a trait, implement it for your own types, give it default methods, accept "anything with this ability" using impl Trait and trait bounds, return impl Trait, and understand the orphan rule and why a trait must be in scope to use its methods.'
+summaryBn: 'Trait হলো কিছু সামর্থ্যের তালিকা, যা অনেক আলাদা type ভাগ করে নিতে পারে। Trait বানানো, নিজের type-এর জন্য implement করা, default method দেওয়া, impl Trait আর trait bound দিয়ে "এই সামর্থ্য আছে এমন যেকোনো কিছু" নেওয়া, impl Trait ফেরত দেওয়া, আর orphan rule ও trait-এর method ব্যবহারে কেন trait scope-এ থাকতে হয়, সব শিখবেন।'
+description: 'Rust traits for beginners in English and Bangla: defining a trait, impl Trait for Type, default methods, &impl Trait parameters, trait bounds, multiple bounds and where clauses, returning impl Trait, the orphan rule (E0117), missing items (E0046) and traits not in scope (E0599), with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const traitCode = `trait Describe {
+    fn name(&self) -> String;
+    fn describe(&self) -> String {
+        format!("This is {}.", self.name())
+    }
+}
+
+struct Student {
+    name: String,
+    class: u8,
+}
+
+struct Book {
+    title: String,
+}
+
+impl Describe for Student {
+    fn name(&self) -> String {
+        format!("{} (class {})", self.name, self.class)
+    }
+}
+
+impl Describe for Book {
+    fn name(&self) -> String {
+        self.title.clone()
+    }
+    fn describe(&self) -> String {
+        format!("A book called {}.", self.title)
+    }
+}
+
+fn main() {
+    let s = Student { name: String::from("Rahim"), class: 8 };
+    let b = Book { title: String::from("Gitanjali") };
+    println!("{}", s.describe());
+    println!("{}", b.describe());
+}`;
+
+export const quizPickFail = `fn pick(student: bool) -> impl Describe {
+    if student { Student } else { Book }
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **trait** is: a named set of methods that many types can share
+- **Defining** a trait and **implementing** it with `impl Trait for Type`
+- **Default methods**, which implementors get for free or can replace
+- Accepting "any type with this ability": `&impl Trait`, trait bounds, `+` and `where`
+- Returning **`impl Trait`**
+- The **orphan rule**, and why a trait must be **in scope** to call its methods
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Trait** কী: method-এর একটা নামওয়ালা সেট, যা অনেক type ভাগ করে নিতে পারে
+- Trait **বানানো** আর `impl Trait for Type` দিয়ে **implement** করা
+- **Default method**, যা implement-কারীরা বিনা খরচে পায় বা বদলে নিতে পারে
+- "এই সামর্থ্য আছে এমন যেকোনো type" নেওয়া: `&impl Trait`, trait bound, `+` আর `where`
+- **`impl Trait`** ফেরত দেওয়া
+- **Orphan rule**, আর trait-এর method ডাকতে কেন trait **scope-এ** থাকতে হয়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 27 you wrote `T: PartialOrd + Copy`. Those are traits from the standard library, and the bound meant "any `T` that has these abilities". You also called `.iter()`, `.map()` and `.sum()`: those come from the `Iterator` trait (lesson 22). Now you will make your own traits, so that your functions can say "give me anything that can be described" or "anything with an area".
+
+</En>
+<Bn>
+
+Lesson 27-এ লিখেছিলেন `T: PartialOrd + Copy`। ওগুলো standard library-র trait, আর bound-টার মানে ছিল "এই সামর্থ্যগুলো আছে এমন যেকোনো `T`"। আপনি `.iter()`, `.map()` আর `.sum()`-ও ডেকেছেন: ওগুলো আসে `Iterator` trait থেকে (lesson 22)। এবার নিজের trait বানাবেন, যাতে আপনার function বলতে পারে "বর্ণনা করা যায় এমন যেকোনো কিছু দাও" বা "ক্ষেত্রফল আছে এমন যেকোনো কিছু"।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="A trait is a promise of abilities" bn="Trait হলো সামর্থ্যের প্রতিশ্রুতি" />
+
+<Note kind="analogy">
+<En>
+
+Think of a **driving licence**. It does not care whether you are a teacher or a farmer, tall or short. It only promises one thing: "this person can drive". A trait is the same: a type that implements `Describe` promises "I can describe myself", whatever else it is. And a function that needs a driver asks for "anyone with a licence", not for a specific person.
+
+</En>
+<Bn>
+
+একটা **driving licence**-এর কথা ভাবুন। আপনি শিক্ষক না কৃষক, লম্বা না খাটো, তাতে তার কিছু যায় আসে না। সে শুধু একটা কথা দেয়: "এই মানুষটা গাড়ি চালাতে পারে"। Trait-ও তেমন: যে type `Describe` implement করে, সে কথা দেয় "আমি নিজের বর্ণনা দিতে পারি", সে আর যা-ই হোক। আর যে function-এর একজন চালক লাগে, সে চায় "licence আছে এমন যে কেউ", নির্দিষ্ট কাউকে নয়।
+
+</Bn>
+</Note>
+
+<En>
+
+A trait lists method **signatures** (what you can call) and may give some **default** bodies. Each type then writes an `impl Describe for TheType` block with its own bodies. Step through it:
+
+</En>
+<Bn>
+
+Trait method-এর **signature**-এর তালিকা দেয় (কী ডাকা যায়), আর কিছু method-এর **default** body-ও দিতে পারে। তারপর প্রতিটা type নিজের body দিয়ে একটা `impl Describe for TheType` block লেখে। ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'One trait, two types, each with its own way of describing itself.', bn: 'একটা trait, দুটো type, প্রত্যেকের নিজের বর্ণনার ধরন।' }} hint={{ en: 'Watch which describe() runs for each value.', bn: 'প্রতিটা value-এর জন্য কোন describe() চলে, খেয়াল করুন।' }}>
+<CodeTrace
+  code={traitCode}
+  steps={[
+    { line: [1, 2], title: { en: 'Required method', bn: 'আবশ্যিক method' }, note: { en: 'name has a signature and a semicolon, no body. Every type that implements Describe must write it.', bn: 'name-এর আছে signature আর একটা semicolon, body নেই। Describe implement করা প্রতিটা type-কে এটা লিখতেই হবে।' } },
+    { line: [3, 4, 5], title: { en: 'Default method', bn: 'Default method' }, tone: 'ok', note: { en: 'describe has a body. It may call other trait methods, like self.name(), even though it does not know which type it is running for.', bn: 'describe-এর body আছে। এটা অন্য trait method ডাকতে পারে, যেমন self.name(), যদিও জানে না কোন type-এর জন্য চলছে।' } },
+    { line: [17, 18, 19, 20, 21], title: 'impl Describe for Student', note: { en: 'Student writes only name and keeps the default describe.', bn: 'Student লেখে শুধু name, আর default describe রেখে দেয়।' } },
+    { line: [23, 24, 25, 26, 27, 28, 29, 30], title: 'impl Describe for Book', note: { en: 'Book writes name and also replaces (overrides) describe with its own version.', bn: 'Book লেখে name, আর describe-কেও নিজের version দিয়ে বদলে দেয় (override)।' } },
+    { line: [33, 34], note: { en: 'Two different types, both with the Describe ability.', bn: 'দুটো আলাদা type, দুটোরই Describe সামর্থ্য আছে।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'Student', value: '{ "Rahim", 8 }', state: 'new' }, { name: 'b', type: 'Book', value: '{ "Gitanjali" }', state: 'new' }] }] },
+    { line: [35, 3, 4, 18, 19], title: { en: 'Default runs', bn: 'Default চলে' }, tone: 'ok', note: { en: 'Student has no describe of its own, so the default runs, and its self.name() calls Student\'s name.', bn: 'Student-এর নিজের describe নেই, তাই default চলে, আর তার self.name() ডাকে Student-এর name।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'Student', value: '{ "Rahim", 8 }' }, { name: 'b', type: 'Book', value: '{ "Gitanjali" }' }] }], print: 'This is Rahim (class 8).\n' },
+    { line: [36, 27, 28], title: { en: 'Override runs', bn: 'Override চলে' }, tone: 'ok', note: { en: 'Book has its own describe, so that one runs instead.', bn: 'Book-এর নিজের describe আছে, তাই সেটাই চলে।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'Student', value: '{ "Rahim", 8 }' }, { name: 'b', type: 'Book', value: '{ "Gitanjali" }' }] }], print: 'A book called Gitanjali.\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="params" en="Accepting anything with the ability" bn="সামর্থ্য আছে এমন যেকোনো কিছু নেওয়া" />
+
+<En>
+
+Now a function can ask for "anything that implements `Describe`". The short way is `&impl Describe`. It is exactly the same as a generic with a trait bound, from lesson 27, just shorter to write:
+
+```rust
+fn print_card(item: &impl Describe) {
+    println!("[card] {}", item.describe());
+}
+
+// the same function, written as a generic:
+fn print_card2<T: Describe>(item: &T) {
+    println!("[card] {}", item.describe());
+}
+```
+
+Both work with `print_card(&s)` and `print_card(&b)`, and both are monomorphized: the compiler makes one copy for `Student` and one for `Book`.
+
+When you need **several abilities**, join them with `+`. When the bounds get long, move them into a **`where` clause** after the signature, which reads more easily:
+
+```rust
+use std::fmt::Display;
+
+fn report<T, U>(a: &T, b: &U) -> String
+where
+    T: Describe + Display,
+    U: Describe,
+{
+    format!("{a}: {} / {}", a.describe(), b.describe())
+}
+```
+
+</En>
+<Bn>
+
+এখন একটা function চাইতে পারে "যা কিছু `Describe` implement করে"। ছোট উপায় হলো `&impl Describe`। এটা lesson 27-এর trait bound-ওয়ালা generic-এর হুবহু একই, শুধু লিখতে ছোট:
+
+```rust
+fn print_card(item: &impl Describe) {
+    println!("[card] {}", item.describe());
+}
+
+// the same function, written as a generic:
+fn print_card2<T: Describe>(item: &T) {
+    println!("[card] {}", item.describe());
+}
+```
+
+দুটোই `print_card(&s)` আর `print_card(&b)`-এ কাজ করে, আর দুটোই monomorphize হয়: compiler একটা copy বানায় `Student`-এর জন্য, একটা `Book`-এর জন্য।
+
+**কয়েকটা সামর্থ্য** লাগলে `+` দিয়ে জুড়ুন। Bound লম্বা হয়ে গেলে signature-এর পরে একটা **`where` clause**-এ সরিয়ে দিন, তাতে পড়তে সহজ হয়:
+
+```rust
+use std::fmt::Display;
+
+fn report<T, U>(a: &T, b: &U) -> String
+where
+    T: Describe + Display,
+    U: Describe,
+{
+    format!("{a}: {} / {}", a.describe(), b.describe())
+}
+```
+
+</Bn>
+
+<Figure caption={{ en: 'Three ways to write the same bound. Pick the one that reads best.', bn: 'একই bound লেখার তিন উপায়। যেটা পড়তে সবচেয়ে ভালো, সেটা নিন।' }}>
+  <Compare sides={[
+    {
+      title: '&impl Describe',
+      tag: { en: 'short', bn: 'ছোট' },
+      tone: 'good',
+      points: [
+        { en: 'Best for one simple parameter', bn: 'একটা সাধারণ parameter-এর জন্য সেরা' },
+        { en: 'Cannot force two parameters to be the same type', bn: 'দুটো parameter-কে একই type হতে বাধ্য করা যায় না' },
+      ],
+    },
+    {
+      title: '<T: Describe>',
+      tag: { en: 'generic', bn: 'generic' },
+      tone: 'good',
+      points: [
+        { en: 'fn f<T: Describe>(a: &T, b: &T): both must be the same T', bn: 'fn f<T: Describe>(a: &T, b: &T): দুটোকেই একই T হতে হবে' },
+        { en: 'Lets you use the turbofish', bn: 'Turbofish ব্যবহার করা যায়' },
+      ],
+    },
+    {
+      title: 'where T: …',
+      tag: { en: 'tidy', bn: 'পরিপাটি' },
+      tone: 'good',
+      points: [
+        { en: 'Same meaning, bounds moved below the signature', bn: 'একই মানে, bound সরানো signature-এর নিচে' },
+        { en: 'Best when there are many bounds', bn: 'অনেক bound থাকলে সেরা' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="return" en="Returning impl Trait" bn="impl Trait ফেরত দেওয়া" />
+
+<En>
+
+You can also say "this function returns **some** type with this ability, I won't tell you which". This is how functions return iterators and closures, whose real types are long and unnameable:
+
+```rust
+fn evens(limit: u32) -> impl Iterator<Item = u32> {
+    (0..=limit).filter(|n| n % 2 == 0)
+}
+
+fn main() {
+    let v: Vec<u32> = evens(10).collect();
+    println!("{v:?}");
+}
+```
+
+This prints `[0, 2, 4, 6, 8, 10]`. The real return type is something like `Filter<RangeInclusive<u32>, {closure}>`; `impl Iterator<Item = u32>` hides that detail.
+
+One rule: the function must return **one** concrete type. It cannot return a `Student` in one branch and a `Book` in another. For that you need trait objects, the next lesson.
+
+</En>
+<Bn>
+
+আপনি এটাও বলতে পারেন "এই function **কোনো একটা** type ফেরত দেয়, যার এই সামর্থ্য আছে, কোনটা তা বলছি না"। Function এভাবেই iterator আর closure ফেরত দেয়, যাদের আসল type লম্বা আর নাম দেওয়া যায় না:
+
+```rust
+fn evens(limit: u32) -> impl Iterator<Item = u32> {
+    (0..=limit).filter(|n| n % 2 == 0)
+}
+
+fn main() {
+    let v: Vec<u32> = evens(10).collect();
+    println!("{v:?}");
+}
+```
+
+এটা print করে `[0, 2, 4, 6, 8, 10]`। আসল return type অনেকটা `Filter<RangeInclusive<u32>, {closure}>`-এর মতো; `impl Iterator<Item = u32>` সেই খুঁটিনাটি লুকিয়ে রাখে।
+
+একটা নিয়ম: function-কে **একটাই** নির্দিষ্ট type ফেরত দিতে হবে। এক branch-এ `Student` আর অন্যটায় `Book` ফেরত দিতে পারে না। তার জন্য লাগে trait object, পরের lesson।
+
+</Bn>
+
+<H2 id="rules" en="Two rules about where traits work" bn="Trait কোথায় কাজ করে, তার দুটো নিয়ম" />
+
+<En>
+
+**1. The orphan rule.** You may implement a trait for a type only if **the trait or the type is yours** (defined in your crate). `impl Describe for Vec<u32>` is fine (your trait). `impl Describe for Student` is fine (both yours). But implementing the standard library's `Display` for the standard library's `Vec` is refused:
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src/main.rs:2:1
+  |
+2 | impl fmt::Display for Vec<u32> {
+  | ^^^^^^^^^^^^^^^^^^^^^^--------
+  |                       |
+  |                       `Vec` is not defined in the current crate
+```
+
+Without this rule, two crates could both implement `Display for Vec<u32>` differently, and Rust would not know which to use. The usual way around it is a **newtype**: wrap it in your own struct, `struct Marks(Vec<u32>);`, and implement the trait for `Marks`.
+
+**2. A trait must be in scope.** Trait methods can only be called when the trait itself is imported. If `Area` lives in a module `shapes`, then `square.area()` fails until you write `use shapes::Area;`. The compiler tells you exactly that:
+
+```text
+error[E0599]: no method named `area` found for struct `Square` in the current scope
+  = help: items from traits can only be used if the trait is in scope
+help: trait `Area` which provides `area` is implemented but not in scope; perhaps you want to import it
+  |
+1 + use crate::shapes::Area;
+```
+
+This is why you sometimes write `use std::io::Write;` or `use std::fmt::Write;` before methods like `write!` on a file or a `String` start working.
+
+</En>
+<Bn>
+
+**১. Orphan rule।** একটা type-এর জন্য একটা trait implement করতে পারবেন শুধু যদি **trait অথবা type আপনার** হয় (আপনার crate-এ বানানো)। `impl Describe for Vec<u32>` ঠিক আছে (trait আপনার)। `impl Describe for Student` ঠিক আছে (দুটোই আপনার)। কিন্তু standard library-র `Vec`-এর জন্য standard library-র `Display` implement করা বাতিল:
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src/main.rs:2:1
+  |
+2 | impl fmt::Display for Vec<u32> {
+  | ^^^^^^^^^^^^^^^^^^^^^^--------
+  |                       |
+  |                       `Vec` is not defined in the current crate
+```
+
+এই নিয়ম না থাকলে দুটো crate দুইভাবে `Display for Vec<u32>` implement করতে পারত, আর Rust জানত না কোনটা ব্যবহার করবে। সাধারণ উপায় হলো একটা **newtype**: নিজের একটা struct-এ মুড়ে নিন, `struct Marks(Vec<u32>);`, আর trait implement করুন `Marks`-এর জন্য।
+
+**২. Trait-কে scope-এ থাকতে হবে।** Trait-এর method ডাকা যায় শুধু তখন, যখন trait-টা নিজে import করা থাকে। `Area` যদি `shapes` module-এ থাকে, তাহলে `use shapes::Area;` না লেখা পর্যন্ত `square.area()` ব্যর্থ হয়। Compiler ঠিক এটাই বলে:
+
+```text
+error[E0599]: no method named `area` found for struct `Square` in the current scope
+  = help: items from traits can only be used if the trait is in scope
+help: trait `Area` which provides `area` is implemented but not in scope; perhaps you want to import it
+  |
+1 + use crate::shapes::Area;
+```
+
+এজন্যই মাঝে মাঝে `use std::io::Write;` বা `use std::fmt::Write;` লিখতে হয়, তবেই file বা `String`-এ `write!`-এর মতো method কাজ শুরু করে।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+Data and behaviour are **separate** in Rust. A `struct` says what a type **has** (its fields). Traits say what it **can do**. One type can have many traits (a `String` is `Display`, `Clone`, `PartialEq`, `Debug`…), and one trait can belong to many types. There is no inheritance tree like in Java or C++: you mix in exactly the abilities you need.
+
+</En>
+<Bn>
+
+Rust-এ data আর আচরণ **আলাদা**। একটা `struct` বলে type-এর কী **আছে** (তার field)। Trait বলে সে কী **পারে**। একটা type-এর অনেক trait থাকতে পারে (`String` হলো `Display`, `Clone`, `PartialEq`, `Debug`…), আর একটা trait অনেক type-এর হতে পারে। Java বা C++-এর মতো কোনো উত্তরাধিকার-গাছ নেই: ঠিক যে সামর্থ্যগুলো লাগে, সেগুলোই জুড়ে নেন।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Leaving out a required method.** `impl Describe for Book {}` fails with E0046: "not all trait items implemented, missing: `name`". Default methods may be skipped; required ones may not.
+- **Forgetting to import the trait.** "no method named … found" for a method you are sure exists usually means a missing `use`. Read the `help:` line.
+- **Returning two types from `-> impl Trait`.** Error E0308: "`if` and `else` have incompatible types". Use `Box<dyn Trait>` (lesson 29).
+- **Changing the signature in the impl.** The method in the `impl` must match the trait exactly: same name, same parameters (`&self` vs `self`), same return type.
+
+</En>
+<Bn>
+
+- **আবশ্যিক method বাদ দেওয়া।** `impl Describe for Book {}` ব্যর্থ হয় E0046 দিয়ে: "not all trait items implemented, missing: `name`"। Default method বাদ দেওয়া যায়; আবশ্যিকগুলো নয়।
+- **Trait import করতে ভুলে যাওয়া।** যে method আছে বলে নিশ্চিত, তার জন্য "no method named … found" মানে সাধারণত একটা `use` বাদ পড়েছে। `help:` লাইন পড়ুন।
+- **`-> impl Trait` থেকে দুই type ফেরত দেওয়া।** Error E0308: "`if` and `else` have incompatible types"। `Box<dyn Trait>` ব্যবহার করুন (lesson 29)।
+- **impl-এ signature বদলে ফেলা।** `impl`-এর method-কে trait-এর সাথে হুবহু মিলতে হবে: একই নাম, একই parameter (`&self` বনাম `self`), একই return type।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Define a trait `Area` with one method `fn area(&self) -> f64`. Implement it for `Circle { r: f64 }` (use `std::f64::consts::PI`) and `Rect { w: f64, h: f64 }`. A circle with `r: 1.0` and a 2 by 3 rectangle should print `3.14 6.00` with `{:.2}`.
+
+</En>
+<Bn>
+
+`fn area(&self) -> f64` method-ওয়ালা একটা trait `Area` বানান। এটা implement করুন `Circle { r: f64 }`-এর জন্য (`std::f64::consts::PI` ব্যবহার করুন) আর `Rect { w: f64, h: f64 }`-এর জন্য। `r: 1.0`-এর একটা বৃত্ত আর ২ বাই ৩-এর একটা আয়তক্ষেত্র `{:.2}` দিয়ে print করবে `3.14 6.00`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::f64::consts::PI;
+
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+impl Area for Circle {
+    fn area(&self) -> f64 {
+        PI * self.r * self.r
+    }
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+fn main() {
+    let c = Circle { r: 1.0 };
+    let r = Rect { w: 2.0, h: 3.0 };
+    println!("{:.2} {:.2}", c.area(), r.area());
+}
+```
+
+</En>
+<Bn>
+
+```rust
+use std::f64::consts::PI;
+
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Circle {
+    r: f64,
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+impl Area for Circle {
+    fn area(&self) -> f64 {
+        PI * self.r * self.r
+    }
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+fn main() {
+    let c = Circle { r: 1.0 };
+    let r = Rect { w: 2.0, h: 3.0 };
+    println!("{:.2} {:.2}", c.area(), r.area());
+}
+```
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Using your `Area` trait, write `fn total_area<T: Area>(shapes: &[T]) -> f64` with an iterator. Two rooms of 4 × 3 and 5 × 2.5 should give `24.5`. Then think: can you pass a slice that holds a `Circle` **and** a `Rect`? Why or why not?
+
+</En>
+<Bn>
+
+আপনার `Area` trait দিয়ে iterator ব্যবহার করে লিখুন `fn total_area<T: Area>(shapes: &[T]) -> f64`। ৪ × ৩ আর ৫ × ২.৫-এর দুটো ঘর দিলে আসা উচিত `24.5`। তারপর ভাবুন: এমন একটা slice কি দিতে পারবেন, যাতে একটা `Circle` **আর** একটা `Rect` দুটোই আছে? কেন পারবেন বা পারবেন না?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+fn total_area<T: Area>(shapes: &[T]) -> f64 {
+    shapes.iter().map(|s| s.area()).sum()
+}
+
+fn main() {
+    let rooms = [Rect { w: 4.0, h: 3.0 }, Rect { w: 5.0, h: 2.5 }];
+    println!("{:.1}", total_area(&rooms));
+}
+```
+
+No, you cannot mix them. A slice or `Vec` holds items of **one** type, all the same size, and `T` is one type chosen at compile time. A `Circle` and a `Rect` are different types with different sizes. Mixing them is exactly what **trait objects** solve in the next lesson.
+
+</En>
+<Bn>
+
+```rust
+trait Area {
+    fn area(&self) -> f64;
+}
+
+struct Rect {
+    w: f64,
+    h: f64,
+}
+
+impl Area for Rect {
+    fn area(&self) -> f64 {
+        self.w * self.h
+    }
+}
+
+fn total_area<T: Area>(shapes: &[T]) -> f64 {
+    shapes.iter().map(|s| s.area()).sum()
+}
+
+fn main() {
+    let rooms = [Rect { w: 4.0, h: 3.0 }, Rect { w: 5.0, h: 2.5 }];
+    println!("{:.1}", total_area(&rooms));
+}
+```
+
+না, মেশানো যায় না। একটা slice বা `Vec` রাখে **একটাই** type-এর item, সবগুলো একই আকারের, আর `T` হলো compile time-এ বাছাই করা একটা type। `Circle` আর `Rect` আলাদা আকারের আলাদা type। এদের মেশানোর সমস্যাটাই পরের lesson-এ **trait object** সমাধান করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Make a trait `Scored` with a required `fn score(&self) -> u32` and a default `fn passed(&self) -> bool` (true when the score is 33 or more). Implement it for `Student { marks: u32 }` and for `Team { marks: Vec<u32> }`, where a team's score is the average of its members. Then write `count_passed` using a `where` clause. Students 85, 20, 40 and teams [30, 40], [10, 50] should print `2 1`.
+
+</En>
+<Bn>
+
+একটা trait `Scored` বানান, যাতে আবশ্যিক `fn score(&self) -> u32` আর default `fn passed(&self) -> bool` (score 33 বা তার বেশি হলে true)। এটা implement করুন `Student { marks: u32 }`-এর জন্য আর `Team { marks: Vec<u32> }`-এর জন্য, যেখানে team-এর score হলো সদস্যদের গড়। তারপর `where` clause দিয়ে `count_passed` লিখুন। ছাত্র 85, 20, 40 আর team [30, 40], [10, 50] দিলে print হবে `2 1`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+trait Scored {
+    fn score(&self) -> u32;
+    fn passed(&self) -> bool {
+        self.score() >= 33
+    }
+}
+
+struct Student {
+    marks: u32,
+}
+
+struct Team {
+    marks: Vec<u32>,
+}
+
+impl Scored for Student {
+    fn score(&self) -> u32 {
+        self.marks
+    }
+}
+
+impl Scored for Team {
+    fn score(&self) -> u32 {
+        self.marks.iter().sum::<u32>() / self.marks.len() as u32
+    }
+}
+
+fn count_passed<T>(items: &[T]) -> usize
+where
+    T: Scored,
+{
+    items.iter().filter(|x| x.passed()).count()
+}
+
+fn main() {
+    let students = [Student { marks: 85 }, Student { marks: 20 }, Student { marks: 40 }];
+    let teams = [Team { marks: vec![30, 40] }, Team { marks: vec![10, 50] }];
+    println!("{} {}", count_passed(&students), count_passed(&teams));
+}
+```
+
+Neither type writes `passed`; both get it from the default, which calls their own `score`. The first team averages 35 (passed), the second 30 (failed).
+
+</En>
+<Bn>
+
+```rust
+trait Scored {
+    fn score(&self) -> u32;
+    fn passed(&self) -> bool {
+        self.score() >= 33
+    }
+}
+
+struct Student {
+    marks: u32,
+}
+
+struct Team {
+    marks: Vec<u32>,
+}
+
+impl Scored for Student {
+    fn score(&self) -> u32 {
+        self.marks
+    }
+}
+
+impl Scored for Team {
+    fn score(&self) -> u32 {
+        self.marks.iter().sum::<u32>() / self.marks.len() as u32
+    }
+}
+
+fn count_passed<T>(items: &[T]) -> usize
+where
+    T: Scored,
+{
+    items.iter().filter(|x| x.passed()).count()
+}
+
+fn main() {
+    let students = [Student { marks: 85 }, Student { marks: 20 }, Student { marks: 40 }];
+    let teams = [Team { marks: vec![30, 40] }, Team { marks: vec![10, 50] }];
+    println!("{} {}", count_passed(&students), count_passed(&teams));
+}
+```
+
+কোনো type-ই `passed` লেখেনি; দুজনেই default থেকে পেয়েছে, যা তাদের নিজের `score` ডাকে। প্রথম team-এর গড় 35 (পাস), দ্বিতীয়টার 30 (ফেল)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'A trait has a required name() and a default describe(). What must impl Describe for Book contain?', bn: 'একটা trait-এ আছে আবশ্যিক name() আর default describe()। impl Describe for Book-এ কী থাকতেই হবে?' }}
+  options={[
+    { en: 'name(); describe() is optional', bn: 'name(); describe() ঐচ্ছিক' },
+    { en: 'Both name() and describe()', bn: 'name() আর describe() দুটোই' },
+    { en: 'Nothing, both are optional', bn: 'কিছুই না, দুটোই ঐচ্ছিক' },
+  ]}
+  answer={0}
+  why={{ en: 'Required methods have no body in the trait, so each type must write them (or get E0046). Defaults may be kept or overridden.', bn: 'আবশ্যিক method-এর trait-এ body নেই, তাই প্রতিটা type-কে লিখতেই হয় (নইলে E0046)। Default রেখে দেওয়া বা override করা যায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizPickFail}
+  options={[
+    { en: '-> impl Describe must be one concrete type, but the branches return Student and Book', bn: '-> impl Describe-কে একটাই নির্দিষ্ট type হতে হবে, কিন্তু branch দুটো ফেরত দেয় Student আর Book' },
+    { en: 'impl cannot be used in a return type', bn: 'Return type-এ impl ব্যবহার করা যায় না' },
+    { en: 'Student and Book do not implement Describe', bn: 'Student আর Book Describe implement করে না' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0308: `if` and `else` have incompatible types. The compiler even suggests Box<dyn Describe>, which is lesson 29.', bn: 'Error E0308: `if` and `else` have incompatible types। Compiler নিজেই Box<dyn Describe> প্রস্তাব করে, যা lesson 29।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which impl is allowed by the orphan rule in your own crate?', bn: 'আপনার নিজের crate-এ orphan rule কোন impl-এর অনুমতি দেয়?' }}
+  options={[
+    { en: 'impl Describe for Vec<u32> (Describe is your trait)', bn: 'impl Describe for Vec<u32> (Describe আপনার trait)' },
+    { en: 'impl Display for Vec<u32>', bn: 'impl Display for Vec<u32>' },
+    { en: 'impl Clone for String', bn: 'impl Clone for String' },
+  ]}
+  answer={0}
+  why={{ en: 'At least one of the trait or the type must be defined in your crate. Display, Clone, Vec and String all come from the standard library.', bn: 'Trait আর type-এর অন্তত একটাকে আপনার crate-এ বানানো হতে হবে। Display, Clone, Vec আর String সবই standard library থেকে আসে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A trait is a named set of methods: required ones (signature only) and default ones (with a body).
+- `impl Trait for Type` gives a type that ability; defaults can be kept or overridden.
+- `&impl Trait`, `<T: Trait>` and `where T: Trait` all mean "any type with this ability"; combine traits with `+`.
+- `-> impl Trait` returns one hidden concrete type (great for iterators and closures).
+- Orphan rule: the trait or the type must be yours. To call a trait's methods, the trait must be in scope (`use`).
+
+</En>
+<Bn>
+
+- Trait হলো method-এর একটা নামওয়ালা সেট: আবশ্যিক (শুধু signature) আর default (body-সহ)।
+- `impl Trait for Type` একটা type-কে সেই সামর্থ্য দেয়; default রেখে দেওয়া বা override করা যায়।
+- `&impl Trait`, `<T: Trait>` আর `where T: Trait` সবগুলোর মানে "এই সামর্থ্য আছে এমন যেকোনো type"; `+` দিয়ে trait জুড়ুন।
+- `-> impl Trait` একটা লুকানো নির্দিষ্ট type ফেরত দেয় (iterator আর closure-এর জন্য দারুণ)।
+- Orphan rule: trait বা type আপনার হতে হবে। Trait-এর method ডাকতে trait-কে scope-এ থাকতে হবে (`use`)।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** trait objects. How do you keep a `Circle` and a `Rect` in the same `Vec`, or return a `Student` or a `Book` depending on input? With `Box<dyn Trait>` and dynamic dispatch.
+
+</En>
+<Bn>
+
+**পরের lesson:** trait object। একটা `Circle` আর একটা `Rect` একই `Vec`-এ কীভাবে রাখবেন, বা ইনপুট অনুযায়ী `Student` বা `Book` ফেরত দেবেন? `Box<dyn Trait>` আর dynamic dispatch দিয়ে।
+
+</Bn>
