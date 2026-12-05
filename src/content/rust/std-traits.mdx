@@ -1,0 +1,692 @@
+---
+title: 'The everyday standard traits'
+titleBn: 'রোজকার standard trait'
+summary: 'A small set of standard library traits shows up on almost every type you write. Learn what Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, From and Into each give you, which ones #[derive] can write for you, which ones you write by hand, and the rules that connect them.'
+summaryBn: 'Standard library-র ছোট একদল trait প্রায় প্রতিটা নিজের type-এ দেখা যায়। Debug, Display, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, From আর Into প্রত্যেকে কী দেয়, কোনগুলো #[derive] আপনার হয়ে লিখে দিতে পারে, কোনগুলো হাতে লিখতে হয়, আর এদের জোড়া দেওয়া নিয়মগুলো শিখবেন।'
+description: 'Rust standard traits for beginners in English and Bangla: #[derive], Debug and {:?}, implementing Display with write!, Clone vs Copy (E0204), PartialEq and Eq, PartialOrd and Ord, Hash for HashMap keys, Default, and From and Into conversions, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const studentCode = `use std::fmt;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Student {
+    name: String,
+    marks: u32,
+}
+
+impl fmt::Display for Student {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} ({} marks)", self.name, self.marks)
+    }
+}
+
+impl From<&str> for Student {
+    fn from(name: &str) -> Self {
+        Student { name: name.to_string(), marks: 0 }
+    }
+}
+
+fn main() {
+    let a = Student { name: String::from("Rahim"), marks: 85 };
+    let b = a.clone();
+    println!("{a}");
+    println!("{a:?}");
+    println!("{}", a == b);
+    let c = Student::default();
+    println!("{c:?}");
+    let d: Student = "Karim".into();
+    println!("{d}");
+}`;
+
+export const gradeCode = `#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
+enum Grade {
+    F,
+    D,
+    C,
+    B,
+    A,
+}
+
+fn main() {
+    let mut gs = vec![Grade::B, Grade::A, Grade::F, Grade::C];
+    gs.sort();
+    println!("{gs:?}");
+    println!("{}", Grade::A > Grade::B);
+    println!("{:?}", gs.iter().max());
+}`;
+
+export const quizCopyFail = `#[derive(Clone, Copy)]
+struct Student {
+    name: String,
+    marks: u32,
+}`;
+
+<En>
+
+**What you will learn**
+
+- What **`#[derive]`** does, and which traits it can write for you
+- **`Debug`** (for programmers) versus **`Display`** (for users), and how to implement `Display`
+- **`Clone`** versus **`Copy`**, and why a `String` field forbids `Copy`
+- Comparing: **`PartialEq`**, **`Eq`**, **`PartialOrd`**, **`Ord`**, and **`Hash`** for `HashMap` keys
+- **`Default`** for starting values
+- Converting between types with **`From`** and **`Into`**
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`#[derive]`** কী করে, আর কোন trait-গুলো এটা আপনার হয়ে লিখে দিতে পারে
+- **`Debug`** (programmer-দের জন্য) বনাম **`Display`** (user-দের জন্য), আর `Display` কীভাবে implement করবেন
+- **`Clone`** বনাম **`Copy`**, আর `String` field থাকলে কেন `Copy` নিষেধ
+- তুলনা: **`PartialEq`**, **`Eq`**, **`PartialOrd`**, **`Ord`**, আর `HashMap` key-র জন্য **`Hash`**
+- শুরুর value-র জন্য **`Default`**
+- **`From`** আর **`Into`** দিয়ে এক type থেকে আরেক type-এ রূপান্তর
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have met all of these already without their full story: `#[derive(Debug)]` in lesson 13 so `{:?}` works, `Copy` versus move in lesson 9, `.clone()` in lesson 9, `PartialEq` behind `==` and `assert_eq!` (lessons 25 and 27), and `From` behind `?` turning one error into another (lesson 17). Now that you know what a trait is (lesson 28), they all fit together.
+
+</En>
+<Bn>
+
+এদের সবার সাথেই আগে দেখা হয়েছে, পুরো গল্প ছাড়া: lesson 13-এ `#[derive(Debug)]`, যাতে `{:?}` কাজ করে, lesson 9-এ `Copy` বনাম move, lesson 9-এ `.clone()`, `==` আর `assert_eq!`-এর পেছনে `PartialEq` (lesson 25 আর 27), আর `?`-এর পেছনে `From`, যা এক error-কে আরেকটায় বদলায় (lesson 17)। এখন যেহেতু জানেন trait কী (lesson 28), সব খাপে খাপে মিলে যায়।
+
+</Bn>
+</Note>
+
+<H2 id="derive" en="derive: let the compiler write it" bn="derive: compiler-কে লিখতে দিন" />
+
+<En>
+
+Many standard traits have an obvious implementation: compare two `Student`s by comparing each field; clone one by cloning each field. Writing that by hand is boring and easy to get wrong, so Rust can **generate** it. Put `#[derive(...)]` above a struct or enum, list the traits, and the compiler writes the `impl` blocks for you. The rule: a trait can be derived only if **every field** already has it.
+
+</En>
+<Bn>
+
+অনেক standard trait-এর implementation স্পষ্ট: দুটো `Student` তুলনা করুন প্রতিটা field তুলনা করে; একটা clone করুন প্রতিটা field clone করে। এটা হাতে লেখা একঘেয়ে আর ভুল হওয়া সহজ, তাই Rust এটা **তৈরি** করে দিতে পারে। একটা struct বা enum-এর ওপরে `#[derive(...)]` লিখে trait-গুলোর তালিকা দিন, compiler আপনার হয়ে `impl` block লিখে দেবে। নিয়ম: একটা trait derive করা যায় শুধু যদি **প্রতিটা field**-এর সেটা আগে থেকেই থাকে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`#[derive]` is like the **"same as above" box on a form**. Instead of filling in your address again for the billing section, you tick a box and it is copied for you. When the obvious answer is right, tick the box. When it isn't (for example, how a student should look on a printed report card), you fill in the section yourself: that is writing the `impl` by hand.
+
+</En>
+<Bn>
+
+`#[derive]` হলো **ফর্মের "উপরের মতোই" ঘরটার** মতো। Billing অংশে আবার ঠিকানা না লিখে একটা ঘরে টিক দেন, আর আপনার হয়ে copy হয়ে যায়। স্পষ্ট উত্তরটাই ঠিক হলে টিক দিন। ঠিক না হলে (যেমন, ছাপা রিপোর্ট কার্ডে একজন ছাত্রকে কেমন দেখাবে), অংশটা নিজে পূরণ করুন: সেটাই হাতে `impl` লেখা।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Derived traits and two hand-written ones, on one Student type.', bn: 'একটা Student type-এ derive করা trait আর হাতে লেখা দুটো।' }} hint={{ en: 'Each print uses a different trait.', bn: 'প্রতিটা print আলাদা একটা trait ব্যবহার করে।' }}>
+<CodeTrace
+  code={studentCode}
+  steps={[
+    { line: 3, title: '#[derive]', note: { en: 'Four impls written by the compiler. Every field (String, u32) already has Debug, Clone, PartialEq and Default, so this is allowed.', bn: 'Compiler-এর লেখা চারটে impl। প্রতিটা field-এর (String, u32) আগে থেকেই Debug, Clone, PartialEq আর Default আছে, তাই এটা চলে।' } },
+    { line: [9, 10, 11, 12, 13], title: { en: 'Display, by hand', bn: 'Display, হাতে লেখা' }, note: { en: 'Display cannot be derived: only you know how a Student should look to a user. write! works like format!, but writes into the formatter f.', bn: 'Display derive করা যায় না: user-এর কাছে একজন Student কেমন দেখাবে, তা শুধু আপনিই জানেন। write! কাজ করে format!-এর মতো, কিন্তু লেখে formatter f-এ।' } },
+    { line: [15, 16, 17, 18, 19], title: 'From<&str>', note: { en: 'How to build a Student from just a name. Writing From also gives you Into for free.', bn: 'শুধু একটা নাম থেকে কীভাবে Student বানাতে হয়। From লিখলে Into বিনা খরচে পাওয়া যায়।' } },
+    { line: [22, 23], title: 'Clone', note: { en: 'clone() makes a deep copy: a new String on the heap. a and b are independent.', bn: 'clone() একটা গভীর copy বানায়: heap-এ নতুন একটা String। a আর b স্বাধীন।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }', state: 'new' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }', state: 'new' }] }] },
+    { line: 24, title: 'Display: {}', tone: 'ok', note: { en: '{} uses Display: the friendly form you wrote.', bn: '{} ব্যবহার করে Display: আপনার লেখা বন্ধুসুলভ রূপ।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }' }] }], print: 'Rahim (85 marks)\n' },
+    { line: 25, title: 'Debug: {:?}', tone: 'ok', note: { en: '{:?} uses the derived Debug: the type name and every field, with strings in quotes. Made for programmers.', bn: '{:?} ব্যবহার করে derive করা Debug: type-এর নাম আর প্রতিটা field, string উদ্ধৃতিচিহ্নে। Programmer-দের জন্য বানানো।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }' }] }], print: 'Student { name: "Rahim", marks: 85 }\n' },
+    { line: 26, title: 'PartialEq: ==', tone: 'ok', note: { en: 'Derived == compares field by field: same name and same marks, so true.', bn: 'Derive করা == field ধরে ধরে তুলনা করে: একই নাম আর একই নম্বর, তাই true।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }' }] }], print: 'true\n' },
+    { line: [27, 28], title: 'Default', tone: 'ok', note: { en: 'Each field gets its own default: an empty String and 0.', bn: 'প্রতিটা field পায় নিজের default: একটা খালি String আর 0।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'c', type: 'Student', value: '{ "", 0 }', state: 'new' }] }], print: 'Student { name: "", marks: 0 }\n' },
+    { line: [29, 30], title: 'Into', tone: 'ok', note: { en: '"Karim".into() calls our From<&str>. The type annotation tells Rust what to convert into.', bn: '"Karim".into() আমাদের From<&str> ডাকে। Type annotation Rust-কে বলে কীসে রূপান্তর করতে হবে।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'b', type: 'Student', value: '{ "Rahim", 85 }' }, { name: 'c', type: 'Student', value: '{ "", 0 }' }, { name: 'd', type: 'Student', value: '{ "Karim", 0 }', state: 'new' }] }], print: 'Karim (0 marks)\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="show" en="Debug and Display" bn="Debug আর Display" />
+
+<En>
+
+| | `Debug` | `Display` |
+|---|---|---|
+| Used by | `{:?}` and `{:#?}` (pretty), `dbg!`, `assert_eq!` messages | `{}`, `.to_string()` |
+| Audience | programmers | users |
+| How you get it | `#[derive(Debug)]` | write `impl fmt::Display` yourself |
+
+If you forget `Display` and write `println!("{s}")`, the compiler says ``Student` doesn't implement `std::fmt::Display``, and adds a useful note: "in format strings you may be able to use `{:?}`". A bonus: once a type implements `Display`, it gets **`.to_string()`** for free.
+
+</En>
+<Bn>
+
+| | `Debug` | `Display` |
+|---|---|---|
+| কে ব্যবহার করে | `{:?}` আর `{:#?}` (সাজানো), `dbg!`, `assert_eq!`-এর বার্তা | `{}`, `.to_string()` |
+| কার জন্য | programmer | user |
+| কীভাবে পাবেন | `#[derive(Debug)]` | নিজে `impl fmt::Display` লিখুন |
+
+`Display` ভুলে গিয়ে `println!("{s}")` লিখলে compiler বলে ``Student` doesn't implement `std::fmt::Display``, আর একটা কাজের note যোগ করে: "in format strings you may be able to use `{:?}`"। বাড়তি পাওনা: একটা type `Display` implement করলেই বিনা খরচে পায় **`.to_string()`**।
+
+</Bn>
+
+<H2 id="clone" en="Clone and Copy" bn="Clone আর Copy" />
+
+<En>
+
+Both make a duplicate, but very differently:
+
+</En>
+<Bn>
+
+দুটোই একটা নকল বানায়, কিন্তু খুব আলাদাভাবে:
+
+</Bn>
+
+<Figure caption={{ en: 'Clone is explicit and may be expensive; Copy is automatic and always cheap.', bn: 'Clone স্পষ্ট আর দামি হতে পারে; Copy স্বয়ংক্রিয় আর সবসময় সস্তা।' }}>
+  <Compare sides={[
+    {
+      title: 'Clone',
+      tag: '.clone()',
+      tone: 'good',
+      points: [
+        { en: 'You call .clone() yourself, so you see the cost', bn: 'আপনি নিজে .clone() ডাকেন, তাই খরচটা চোখে পড়ে' },
+        { en: 'May copy heap data (a String, a Vec)', bn: 'Heap-এর data copy করতে পারে (একটা String, একটা Vec)' },
+        { en: 'Almost any type can be Clone', bn: 'প্রায় যেকোনো type Clone হতে পারে' },
+      ],
+    },
+    {
+      title: 'Copy',
+      tag: { en: 'automatic', bn: 'স্বয়ংক্রিয়' },
+      tone: 'good',
+      points: [
+        { en: 'Happens silently on every assignment or call: no move', bn: 'প্রতিটা assignment বা call-এ চুপচাপ ঘটে: কোনো move নয়' },
+        { en: 'Only a plain bit-for-bit copy of stack bytes', bn: 'শুধু stack-এর byte-গুলোর হুবহু copy' },
+        { en: 'Only for types with no heap data: numbers, bool, char, &T…', bn: 'শুধু heap data নেই এমন type: সংখ্যা, bool, char, &T…' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+A `Copy` type must also be `Clone`, so you always derive them together: `#[derive(Clone, Copy)]`. And it can only be `Copy` if all its fields are. Try it on `Student`:
+
+```text
+error[E0204]: the trait `Copy` cannot be implemented for this type
+ --> src/main.rs:2:8
+  |
+1 | #[derive(Clone, Copy)]
+  |                 ---- in this derive macro expansion
+2 | struct Student {
+  |        ^^^^^^^
+3 |     name: String,
+  |     ------------ this field does not implement `Copy`
+```
+
+A `String` owns heap memory. If it were silently copied, two owners would free the same memory: exactly what ownership (lesson 9) prevents.
+
+</En>
+<Bn>
+
+একটা `Copy` type-কে `Clone`-ও হতে হয়, তাই এদের সবসময় একসাথে derive করেন: `#[derive(Clone, Copy)]`। আর এটা `Copy` হতে পারে শুধু যদি এর সব field `Copy` হয়। `Student`-এ চেষ্টা করুন:
+
+```text
+error[E0204]: the trait `Copy` cannot be implemented for this type
+ --> src/main.rs:2:8
+  |
+1 | #[derive(Clone, Copy)]
+  |                 ---- in this derive macro expansion
+2 | struct Student {
+  |        ^^^^^^^
+3 |     name: String,
+  |     ------------ this field does not implement `Copy`
+```
+
+একটা `String` heap memory-র মালিক। চুপচাপ copy হয়ে গেলে দুজন মালিক একই memory মুক্ত করত: ownership (lesson 9) ঠিক এটাই আটকায়।
+
+</Bn>
+
+<H2 id="compare" en="Comparing and ordering" bn="তুলনা আর ক্রম" />
+
+<En>
+
+- **`PartialEq`** gives `==` and `!=`. **`Eq`** adds a promise: every value equals itself. That sounds obvious, but `f64` breaks it: `NaN == NaN` is `false`. So `f64` is `PartialEq` but not `Eq`.
+- **`PartialOrd`** gives `<`, `>`, `<=`, `>=`. **`Ord`** promises that **any** two values can be ordered, which `sort()`, `max()` and `BTreeMap` need. Again `f64` is only `PartialOrd`, because of `NaN`; that is why lesson 18 sorted floats with `total_cmp`.
+- **`Hash`** turns a value into a number for `HashMap` and `HashSet`. A key type needs `Eq + Hash`.
+
+Derived ordering on a struct compares fields from **top to bottom**; on an enum, variants listed **earlier are smaller**. That makes grades easy:
+
+</En>
+<Bn>
+
+- **`PartialEq`** দেয় `==` আর `!=`। **`Eq`** একটা প্রতিশ্রুতি যোগ করে: প্রতিটা value নিজের সমান। শুনতে স্পষ্ট, কিন্তু `f64` এটা ভাঙে: `NaN == NaN` হলো `false`। তাই `f64` হলো `PartialEq`, কিন্তু `Eq` নয়।
+- **`PartialOrd`** দেয় `<`, `>`, `<=`, `>=`। **`Ord`** কথা দেয় যে **যেকোনো** দুটো value-কে ক্রমে সাজানো যায়, যা `sort()`, `max()` আর `BTreeMap`-এর লাগে। আবারও `NaN`-এর কারণে `f64` শুধু `PartialOrd`; এজন্যই lesson 18-এ float সাজানো হয়েছিল `total_cmp` দিয়ে।
+- **`Hash`** একটা value-কে `HashMap` আর `HashSet`-এর জন্য একটা সংখ্যায় বদলায়। Key type-এর লাগে `Eq + Hash`।
+
+Struct-এ derive করা ক্রম field তুলনা করে **ওপর থেকে নিচে**; enum-এ **আগে লেখা variant ছোট**। তাতে grade সহজ হয়ে যায়:
+
+</Bn>
+
+<Figure caption={{ en: 'An enum whose order comes from the order of its variants.', bn: 'এমন একটা enum, যার ক্রম আসে variant-গুলোর ক্রম থেকে।' }}>
+<CodeTrace
+  code={gradeCode}
+  steps={[
+    { line: [1, 2, 3, 4, 5, 6, 7, 8], title: { en: 'Order by position', bn: 'অবস্থান অনুযায়ী ক্রম' }, note: { en: 'Derived Ord: F < D < C < B < A, because F is listed first.', bn: 'Derive করা Ord: F < D < C < B < A, কারণ F লেখা হয়েছে সবার আগে।' } },
+    { line: [11, 12, 13], title: 'sort()', tone: 'ok', note: { en: 'sort needs Ord, which we derived.', bn: 'sort-এর Ord লাগে, যা আমরা derive করেছি।' }, print: '[F, C, B, A]\n' },
+    { line: 14, tone: 'ok', note: { en: '> comes from PartialOrd.', bn: '> আসে PartialOrd থেকে।' }, print: 'true\n' },
+    { line: 15, tone: 'ok', note: { en: 'max also needs Ord. It returns Option<&Grade>: None if the list were empty.', bn: 'max-এরও Ord লাগে। এটা ফেরত দেয় Option<&Grade>: তালিকা খালি হলে None।' }, print: 'Some(A)\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="default" en="Default" bn="Default" />
+
+<En>
+
+`Default` gives a type a "starting" value: `0` for numbers, `""` for `String`, `false` for `bool`, an empty `Vec`. Derive it, and every field takes its default. A handy pattern sets a few fields and fills in the rest with **struct update syntax** (lesson 13):
+
+```rust
+#[derive(Debug, Default)]
+struct Settings {
+    volume: u8,
+    dark_mode: bool,
+    language: String,
+}
+
+fn main() {
+    let s = Settings { dark_mode: true, ..Default::default() };
+    println!("{s:?}");
+}
+```
+
+This prints `Settings { volume: 0, dark_mode: true, language: "" }`. You can also write `impl Default` by hand when the "starting" values should be different, for example a volume of 50.
+
+</En>
+<Bn>
+
+`Default` একটা type-কে "শুরুর" value দেয়: সংখ্যার জন্য `0`, `String`-এর জন্য `""`, `bool`-এর জন্য `false`, একটা খালি `Vec`। Derive করলে প্রতিটা field নিজের default নেয়। একটা কাজের ধরন হলো কয়েকটা field ঠিক করে বাকিগুলো **struct update syntax** (lesson 13) দিয়ে পূরণ করা:
+
+```rust
+#[derive(Debug, Default)]
+struct Settings {
+    volume: u8,
+    dark_mode: bool,
+    language: String,
+}
+
+fn main() {
+    let s = Settings { dark_mode: true, ..Default::default() };
+    println!("{s:?}");
+}
+```
+
+এটা print করে `Settings { volume: 0, dark_mode: true, language: "" }`। "শুরুর" value আলাদা হওয়ার দরকার হলে, যেমন volume 50, হাতে `impl Default`-ও লিখতে পারেন।
+
+</Bn>
+
+<H2 id="from" en="From and Into" bn="From আর Into" />
+
+<En>
+
+`From<T>` says "I can be built from a `T`". You write `From`, and Rust gives you the mirror image, `Into`, for free:
+
+- `Student::from("Karim")`: "make a Student from this", and
+- `let d: Student = "Karim".into();`: "turn this into whatever type is expected".
+
+The standard library is full of these: `String::from("hi")`, `f64::from(3u32)`, `Vec::from([1, 2, 3])`. And you have used `From` without seeing it: in lesson 17, `?` called `From::from` to turn a `ParseIntError` into your own error type. A conversion that **can fail** uses the cousin traits **`TryFrom`** and **`TryInto`**, which return a `Result`: `u8::try_from(300)` is an `Err`.
+
+</En>
+<Bn>
+
+`From<T>` বলে "আমাকে একটা `T` থেকে বানানো যায়"। আপনি `From` লেখেন, আর Rust বিনা খরচে দেয় তার আয়নার প্রতিচ্ছবি, `Into`:
+
+- `Student::from("Karim")`: "এটা থেকে একটা Student বানাও", আর
+- `let d: Student = "Karim".into();`: "যে type প্রত্যাশিত, এটাকে সেটায় বদলাও"।
+
+Standard library এতে ভরা: `String::from("hi")`, `f64::from(3u32)`, `Vec::from([1, 2, 3])`। আর `From` আপনি না দেখেই ব্যবহার করেছেন: lesson 17-এ `?` `From::from` ডেকে একটা `ParseIntError`-কে আপনার নিজের error type-এ বদলেছিল। যে রূপান্তর **ব্যর্থ হতে পারে**, তার জন্য আছে জ্ঞাতি trait **`TryFrom`** আর **`TryInto`**, যারা `Result` ফেরত দেয়: `u8::try_from(300)` হলো একটা `Err`।
+
+</Bn>
+
+<Note kind="remember">
+<En>
+
+A quick cheat sheet for a new struct: start with `#[derive(Debug, Clone, PartialEq)]`. Add `Copy` only for small types without heap data. Add `Eq, Hash` if it will be a `HashMap` key, `PartialOrd, Ord` if it will be sorted, and `Default` if there is a sensible empty value. Write `Display` by hand if users will see it.
+
+</En>
+<Bn>
+
+নতুন struct-এর জন্য ঝটপট একটা চিরকুট: শুরু করুন `#[derive(Debug, Clone, PartialEq)]` দিয়ে। `Copy` যোগ করুন শুধু heap data ছাড়া ছোট type-এ। `HashMap` key হলে `Eq, Hash` যোগ করুন, সাজানো হলে `PartialOrd, Ord`, আর অর্থপূর্ণ খালি value থাকলে `Default`। User দেখবে এমন হলে `Display` হাতে লিখুন।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Deriving `Copy` on a type with a `String` or `Vec`.** Error E0204. Use `Clone` and call `.clone()` where you need it.
+- **Using `{}` on a type with only `Debug`.** Either use `{:?}`, or implement `Display`.
+- **Expecting `f64` to work as a `HashMap` key or with `.sort()`.** It is not `Eq`/`Ord` because of `NaN`. Use `sort_by(|a, b| a.total_cmp(b))`, or store whole numbers (like paisa instead of taka).
+- **Reordering enum variants or struct fields** that derive `PartialOrd`/`Ord`. The order of the code **is** the order of the values, so moving a line changes how things sort.
+- **Implementing `Into` directly.** Implement `From`; you get `Into` automatically.
+
+</En>
+<Bn>
+
+- **`String` বা `Vec` আছে এমন type-এ `Copy` derive করা।** Error E0204। `Clone` নিন আর যেখানে লাগে `.clone()` ডাকুন।
+- **শুধু `Debug` আছে এমন type-এ `{}` ব্যবহার।** হয় `{:?}` ব্যবহার করুন, নয়তো `Display` implement করুন।
+- **`f64`-কে `HashMap` key বা `.sort()`-এ চালানোর আশা।** `NaN`-এর কারণে এটা `Eq`/`Ord` নয়। `sort_by(|a, b| a.total_cmp(b))` ব্যবহার করুন, বা পূর্ণসংখ্যা রাখুন (যেমন টাকার বদলে পয়সা)।
+- **`PartialOrd`/`Ord` derive করা enum-এর variant বা struct-এর field-এর ক্রম বদলানো।** Code-এর ক্রমই value-র ক্রম, তাই একটা লাইন সরালে সাজানোর ধরন বদলে যায়।
+- **সরাসরি `Into` implement করা।** `From` implement করুন; `Into` এমনিই পেয়ে যাবেন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+For `struct Point { x: i32, y: i32 }`, which traits must you derive so that all of this compiles? `println!("{p:?}")`, `p == q`, and using `p` again after `let q = p;`.
+
+</En>
+<Bn>
+
+`struct Point { x: i32, y: i32 }`-এর জন্য কোন trait-গুলো derive করতে হবে, যাতে এসব compile হয়? `println!("{p:?}")`, `p == q`, আর `let q = p;`-এর পরে আবার `p` ব্যবহার।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let q = p;
+    println!("{p:?} {}", p == q);
+}
+```
+
+`Debug` for `{:?}`, `PartialEq` for `==`, and `Copy` (with its required partner `Clone`) so that `let q = p;` copies instead of moving. Both fields are `i32`, which is `Copy`, so deriving `Copy` is allowed. It prints `Point { x: 1, y: 2 } true`.
+
+</En>
+<Bn>
+
+```rust
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    let q = p;
+    println!("{p:?} {}", p == q);
+}
+```
+
+`{:?}`-এর জন্য `Debug`, `==`-এর জন্য `PartialEq`, আর `Copy` (সাথে তার আবশ্যিক সঙ্গী `Clone`), যাতে `let q = p;` move না করে copy করে। দুটো field-ই `i32`, যা `Copy`, তাই `Copy` derive করা চলে। এটা print করে `Point { x: 1, y: 2 } true`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Money should never be stored in an `f64` (rounding errors). Make `struct Taka(u64)` that stores **paisa** (100 paisa = 1 taka). Implement `Display` so `Taka(1250)` prints `Tk 12.50`, and `From<u64>` so you can write `let fee: Taka = 7005.into();`.
+
+</En>
+<Bn>
+
+টাকা কখনো `f64`-এ রাখা উচিত নয় (rounding-এর ভুল)। `struct Taka(u64)` বানান, যা রাখে **পয়সা** (100 পয়সা = 1 টাকা)। `Display` implement করুন, যাতে `Taka(1250)` print করে `Tk 12.50`, আর `From<u64>`, যাতে লেখা যায় `let fee: Taka = 7005.into();`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::fmt;
+
+struct Taka(u64);
+
+impl fmt::Display for Taka {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Tk {}.{:02}", self.0 / 100, self.0 % 100)
+    }
+}
+
+impl From<u64> for Taka {
+    fn from(paisa: u64) -> Self {
+        Taka(paisa)
+    }
+}
+
+fn main() {
+    let price = Taka(1250);
+    let fee: Taka = 7005.into();
+    println!("{price} and {fee}");
+    let label = format!("Total: {}", Taka::from(8255));
+    println!("{label}");
+}
+```
+
+This prints `Tk 12.50 and Tk 70.05` and `Total: Tk 82.55`. `{:02}` pads with a zero, so 5 paisa shows as `05`, not `5`. Because `Taka` implements `Display`, it also works inside `format!`, and has `.to_string()`.
+
+</En>
+<Bn>
+
+```rust
+use std::fmt;
+
+struct Taka(u64);
+
+impl fmt::Display for Taka {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "Tk {}.{:02}", self.0 / 100, self.0 % 100)
+    }
+}
+
+impl From<u64> for Taka {
+    fn from(paisa: u64) -> Self {
+        Taka(paisa)
+    }
+}
+
+fn main() {
+    let price = Taka(1250);
+    let fee: Taka = 7005.into();
+    println!("{price} and {fee}");
+    let label = format!("Total: {}", Taka::from(8255));
+    println!("{label}");
+}
+```
+
+এটা print করে `Tk 12.50 and Tk 70.05` আর `Total: Tk 82.55`। `{:02}` সামনে শূন্য বসায়, তাই 5 পয়সা দেখায় `05`, `5` নয়। `Taka` `Display` implement করে বলে এটা `format!`-এর ভেতরেও কাজ করে, আর `.to_string()`-ও পায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Make `enum Grade { F, C, B, A }` with `From<u32>` (80 and above: A, 60 to 79: B, 33 to 59: C, below 33: F). Count the grades of the marks `[85, 72, 40, 91, 20, 64]` in a `HashMap<Grade, u32>`, then print the counts from best grade to worst. Which traits must `Grade` derive?
+
+</En>
+<Bn>
+
+`From<u32>`-সহ `enum Grade { F, C, B, A }` বানান (80 বা তার বেশি: A, 60 থেকে 79: B, 33 থেকে 59: C, 33-এর কম: F)। `[85, 72, 40, 91, 20, 64]` নম্বরগুলোর grade একটা `HashMap<Grade, u32>`-এ গুনুন, তারপর সেরা grade থেকে খারাপের দিকে গণনাগুলো print করুন। `Grade`-কে কোন trait-গুলো derive করতে হবে?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+enum Grade {
+    F,
+    C,
+    B,
+    A,
+}
+
+impl From<u32> for Grade {
+    fn from(marks: u32) -> Self {
+        match marks {
+            80.. => Grade::A,
+            60..=79 => Grade::B,
+            33..=59 => Grade::C,
+            _ => Grade::F,
+        }
+    }
+}
+
+fn main() {
+    let marks = [85, 72, 40, 91, 20, 64];
+    let mut count: HashMap<Grade, u32> = HashMap::new();
+    for m in marks {
+        *count.entry(Grade::from(m)).or_default() += 1;
+    }
+    let mut pairs: Vec<(Grade, u32)> = count.into_iter().collect();
+    pairs.sort();
+    pairs.reverse();
+    println!("{pairs:?}");
+}
+```
+
+It prints `[(A, 2), (B, 2), (C, 1), (F, 1)]`. `Eq + Hash` make `Grade` a valid `HashMap` key (lesson 20). `Ord` lets the `(Grade, u32)` tuples sort; tuples compare their first item first, and `reverse` puts A on top. `Debug` is for printing; `Clone, Copy` are not strictly needed here but are cheap and natural for a small enum.
+
+</En>
+<Bn>
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+enum Grade {
+    F,
+    C,
+    B,
+    A,
+}
+
+impl From<u32> for Grade {
+    fn from(marks: u32) -> Self {
+        match marks {
+            80.. => Grade::A,
+            60..=79 => Grade::B,
+            33..=59 => Grade::C,
+            _ => Grade::F,
+        }
+    }
+}
+
+fn main() {
+    let marks = [85, 72, 40, 91, 20, 64];
+    let mut count: HashMap<Grade, u32> = HashMap::new();
+    for m in marks {
+        *count.entry(Grade::from(m)).or_default() += 1;
+    }
+    let mut pairs: Vec<(Grade, u32)> = count.into_iter().collect();
+    pairs.sort();
+    pairs.reverse();
+    println!("{pairs:?}");
+}
+```
+
+এটা print করে `[(A, 2), (B, 2), (C, 1), (F, 1)]`। `Eq + Hash` `Grade`-কে বৈধ `HashMap` key বানায় (lesson 20)। `Ord` দিয়ে `(Grade, u32)` tuple-গুলো সাজানো যায়; tuple আগে প্রথম item তুলনা করে, আর `reverse` A-কে ওপরে আনে। `Debug` print-এর জন্য; `Clone, Copy` এখানে না হলেও চলত, তবে ছোট enum-এর জন্য সস্তা আর স্বাভাবিক।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizCopyFail}
+  options={[
+    { en: 'name is a String, which is not Copy, so Student cannot be Copy', bn: 'name হলো String, যা Copy নয়, তাই Student Copy হতে পারে না' },
+    { en: 'Clone and Copy cannot be derived together', bn: 'Clone আর Copy একসাথে derive করা যায় না' },
+    { en: 'u32 is not Copy', bn: 'u32 Copy নয়' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0204. A type can be Copy only if every field is Copy. Copy and Clone are in fact always derived together.', bn: 'Error E0204। একটা type Copy হতে পারে শুধু যদি প্রতিটা field Copy হয়। আসলে Copy আর Clone সবসময় একসাথেই derive করা হয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which trait can NOT be derived and must be written by hand?', bn: 'কোন trait derive করা যায় না, হাতে লিখতে হয়?' }}
+  options={[
+    { en: 'Display', bn: 'Display' },
+    { en: 'Debug', bn: 'Debug' },
+    { en: 'Default', bn: 'Default' },
+  ]}
+  answer={0}
+  why={{ en: 'There is no single obvious way to show a type to users, so Display is always yours to write.', bn: 'User-কে একটা type দেখানোর একটাই স্পষ্ট উপায় নেই, তাই Display সবসময় আপনাকেই লিখতে হয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'You implement From<u64> for Taka. What else do you get for free?', bn: 'আপনি Taka-র জন্য From<u64> implement করলেন। বিনা খরচে আর কী পাবেন?' }}
+  options={[
+    { en: 'u64 gets .into() for turning into Taka', bn: 'u64 পায় .into(), যা Taka-য় বদলায়' },
+    { en: 'Taka gets Display', bn: 'Taka পায় Display' },
+    { en: 'Nothing else', bn: 'আর কিছু না' },
+  ]}
+  answer={0}
+  why={{ en: 'The standard library has a blanket impl: if Taka: From<u64>, then u64: Into<Taka>.', bn: 'Standard library-তে একটা ঢালাও impl আছে: Taka: From<u64> হলে, u64: Into<Taka>।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `#[derive(...)]` writes the obvious impl for you, if every field already has the trait.
+- `Debug` (`{:?}`, derived) is for programmers; `Display` (`{}`, written by hand with `write!`) is for users and gives `.to_string()`.
+- `Clone` is an explicit, possibly deep copy; `Copy` is an automatic bit copy, only for types with no heap data.
+- `PartialEq`/`Eq` for `==`, `PartialOrd`/`Ord` for ordering and sorting, `Hash` + `Eq` for `HashMap` keys. `f64` is only the "Partial" ones.
+- `Default` gives starting values; implement `From` and get `Into` for free; `TryFrom` for conversions that can fail.
+
+</En>
+<Bn>
+
+- `#[derive(...)]` আপনার হয়ে স্পষ্ট impl লিখে দেয়, যদি প্রতিটা field-এর trait-টা আগে থেকেই থাকে।
+- `Debug` (`{:?}`, derive করা) programmer-দের জন্য; `Display` (`{}`, `write!` দিয়ে হাতে লেখা) user-দের জন্য, আর দেয় `.to_string()`।
+- `Clone` হলো স্পষ্ট, হয়তো গভীর copy; `Copy` হলো স্বয়ংক্রিয় bit copy, শুধু heap data ছাড়া type-এর জন্য।
+- `==`-এর জন্য `PartialEq`/`Eq`, ক্রম আর সাজানোর জন্য `PartialOrd`/`Ord`, `HashMap` key-র জন্য `Hash` + `Eq`। `f64` শুধু "Partial"-গুলো।
+- `Default` দেয় শুরুর value; `From` implement করলে `Into` বিনা খরচে; ব্যর্থ হতে পারে এমন রূপান্তরের জন্য `TryFrom`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** lifetimes in depth. You met lifetimes gently in lesson 12. Now: structs that hold references, lifetimes in `impl` blocks, `'static`, and reading lifetime errors with confidence. That completes Part 8.
+
+</En>
+<Bn>
+
+**পরের lesson:** lifetime আরও গভীরে। Lesson 12-এ lifetime-এর সাথে হালকা পরিচয় হয়েছিল। এবার: reference রাখে এমন struct, `impl` block-এ lifetime, `'static`, আর আত্মবিশ্বাসের সাথে lifetime error পড়া। তাতে Part 8 শেষ।
+
+</Bn>

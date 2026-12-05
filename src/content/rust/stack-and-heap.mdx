@@ -1,0 +1,453 @@
+---
+title: 'Stack and heap: where values live'
+titleBn: 'Stack আর heap: value কোথায় থাকে'
+summary: 'Before ownership makes sense, you need a picture of memory. Meet the two places a Rust program keeps its data, the fast and tidy stack and the flexible heap, and see exactly how a String is split between them.'
+summaryBn: 'Ownership বোঝার আগে memory-র একটা ছবি দরকার। Rust program যে দুই জায়গায় data রাখে তাদের সাথে পরিচয় হবে, দ্রুত আর গোছানো stack আর নমনীয় heap, আর দেখবেন একটা String কীভাবে দুই জায়গায় ভাগ হয়ে থাকে।'
+description: 'Stack and heap memory explained for Rust beginners in English and Bangla: frames, fixed and dynamic sizes, pointers, how String stores pointer, length and capacity, growth and freeing, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const memCode = `fn main() {
+    let age: u8 = 25;
+    let marks = [90, 85, 77];
+    let mut name = String::from("Hi");
+    name.push_str(", Rina");
+    println!("{age} {name}");
+} // {everything is cleaned up here|এখানে সব পরিষ্কার}`;
+
+export const sizesCode = `use std::mem::size_of;
+
+fn main() {
+    println!("i32: {}", size_of::<i32>());
+    println!("[i32; 3]: {}", size_of::<[i32; 3]>());
+    println!("String: {}", size_of::<String>());
+    let s = String::from("বাংলা");
+    println!("bytes on the heap: {}", s.len());
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why a program needs two kinds of memory, the **stack** and the **heap**
+- What can live on the stack (things whose size is known at compile time) and what must go on the heap
+- What a **pointer** is
+- How a `String` is really stored: a small handle on the stack plus the text on the heap
+- The question that leads straight to ownership: *who* gives heap memory back?
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- একটা program-এর কেন দুই রকম memory লাগে, **stack** আর **heap**
+- কী কী stack-এ থাকতে পারে (যাদের মাপ compile time-এ জানা), আর কী heap-এ যেতেই হয়
+- **Pointer** কী
+- একটা `String` আসলে কীভাবে জমা থাকে: stack-এ ছোট্ট একটা হাতল, আর লেখাটা heap-এ
+- যে প্রশ্ন সোজা ownership-এ নিয়ে যায়: heap-এর memory ফেরত দেবে *কে*?
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have already met the stack. In lesson 5, every function call put a **frame** on top of it, and the frame vanished when the function returned. In lesson 1 you saw the word "heap" next to a `String`. Today you connect the two and see the full picture.
+
+</En>
+<Bn>
+
+Stack-এর সাথে এর মধ্যেই দেখা হয়েছে। Lesson 5-এ প্রতিটা function call তার ওপর একটা **frame** বসাত, আর function ফেরত গেলে frame মিলিয়ে যেত। Lesson 1-এ একটা `String`-এর পাশে "heap" শব্দটা দেখেছিলেন। আজ দুটোকে জুড়ে পুরো ছবিটা দেখবেন।
+
+</Bn>
+</Note>
+
+<H2 id="stack" en="The stack: fast, tidy, fixed sizes" bn="Stack: দ্রুত, গোছানো, মাপ নির্দিষ্ট" />
+
+<En>
+
+The **stack** is where a function keeps its local variables. It works like the stack of frames you saw in lesson 5: a new frame goes on top when a function starts, and comes off when it ends. Nothing is ever removed from the middle.
+
+Because of that strict order, the stack is **very fast**. Making room is just "move the top marker up by N bytes", and cleaning up is "move it back down". There is no searching and no bookkeeping.
+
+But there is one strict rule: **everything on the stack must have a size known at compile time.** An `i32` is always 4 bytes, an `[i32; 3]` always 12, a `bool` always 1. The compiler adds up the sizes and knows exactly how big each frame is before the program ever runs.
+
+</En>
+<Bn>
+
+**Stack** হলো সেই জায়গা, যেখানে একটা function তার local variable রাখে। এটা lesson 5-এর frame-এর স্তূপের মতোই কাজ করে: function শুরু হলে নতুন frame ওপরে বসে, শেষ হলে নেমে যায়। মাঝখান থেকে কখনো কিছু সরানো হয় না।
+
+এই কড়া ক্রমের কারণেই stack **খুব দ্রুত**। জায়গা বানানো মানে শুধু "ওপরের চিহ্নটা N byte ওপরে সরাও", আর পরিষ্কার মানে "আবার নামিয়ে দাও"। খোঁজাখুঁজি নেই, হিসাব রাখার ঝামেলা নেই।
+
+কিন্তু একটা কড়া নিয়ম আছে: **stack-এর সবকিছুর মাপ compile time-এই জানা থাকতে হবে।** একটা `i32` সবসময় ৪ byte, একটা `[i32; 3]` সবসময় ১২, একটা `bool` সবসময় ১। Compiler মাপগুলো যোগ করে program চলার আগেই জানে প্রতিটা frame ঠিক কত বড়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+The stack is the **stack of plates in a canteen**. You always put a clean plate on top, and always take the top one. It is quick because nobody ever pulls a plate from the middle. And every plate is the same known size, so the pile stays neat.
+
+</En>
+<Bn>
+
+Stack হলো **ক্যান্টিনের থালার স্তূপ**। পরিষ্কার থালা সবসময় ওপরে রাখা হয়, নেওয়াও হয় ওপর থেকে। দ্রুত হয়, কারণ কেউ কখনো মাঝখান থেকে থালা টানে না। আর প্রতিটা থালার মাপ জানা ও এক, তাই স্তূপ গোছানো থাকে।
+
+</Bn>
+</Note>
+
+<H2 id="heap" en="The heap: flexible, for data that can grow" bn="Heap: নমনীয়, যে data বাড়তে পারে তার জন্য" />
+
+<En>
+
+Some data does not fit those rules:
+
+- **Its size is not known in advance.** The guessing game's `input` holds whatever the player types: 2 characters or 2,000.
+- **It needs to grow.** A shopping list that gets new items.
+- **It needs to outlive the function that made it** (you will see this with ownership).
+
+For these, programs use the **heap**: a large pool of memory where you can ask for a block of any size, at any time. A part of the program called the **allocator** finds a free block big enough, marks it as used, and gives you its **address**. When you are done, the block must be handed back so it can be reused.
+
+</En>
+<Bn>
+
+কিছু data এই নিয়মে আঁটে না:
+
+- **মাপ আগে থেকে জানা নেই।** Guessing game-এর `input`-এ থাকে খেলোয়াড় যা টাইপ করে: ২টা অক্ষর বা ২,০০০টা।
+- **বাড়তে হয়।** কেনাকাটার এমন একটা list, যাতে নতুন জিনিস যোগ হয়।
+- **যে function বানিয়েছে, তার চেয়েও বেশি দিন বাঁচতে হয়** (ownership-এ দেখবেন)।
+
+এদের জন্য program ব্যবহার করে **heap**: memory-র বিশাল একটা ভান্ডার, যেখান থেকে যেকোনো সময়, যেকোনো মাপের একটা খণ্ড চাওয়া যায়। Program-এর **allocator** নামের একটা অংশ যথেষ্ট বড় একটা খালি খণ্ড খুঁজে, ব্যবহৃত বলে চিহ্ন দিয়ে, আপনাকে তার **ঠিকানা** দেয়। কাজ শেষে খণ্ডটা ফেরত দিতে হয়, যাতে আবার ব্যবহার করা যায়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+The heap is a **busy restaurant**. You arrive with a group of unknown size; the host searches for a free table that fits, and gives you the table number. You keep only that number. The food (your data) sits at the table, and anyone with the number can find it. When you leave, the table must be cleared and marked free, or the restaurant slowly fills with empty, "reserved" tables (a memory **leak**, from lesson 1).
+
+</En>
+<Bn>
+
+Heap হলো **ব্যস্ত একটা রেস্তোরাঁ**। আপনি অজানা সংখ্যার একটা দল নিয়ে এলেন; host খুঁজে খুঁজে মাপমতো একটা খালি টেবিল বের করে আপনাকে টেবিল নম্বর দিলেন। আপনার হাতে থাকে শুধু ওই নম্বর। খাবার (আপনার data) থাকে টেবিলে, আর নম্বর যার কাছে আছে সে-ই খুঁজে পায়। চলে যাওয়ার সময় টেবিল পরিষ্কার করে খালি চিহ্ন দিতে হয়, নইলে রেস্তোরাঁ আস্তে আস্তে ফাঁকা অথচ "সংরক্ষিত" টেবিলে ভরে যায় (lesson 1-এর memory **leak**)।
+
+</Bn>
+</Note>
+
+<En>
+
+That table number is a **pointer**: a value that holds a memory address. A pointer itself has a fixed size (8 bytes on a 64-bit computer), so **the pointer can live on the stack while the data it points to lives on the heap.** That is the trick that makes everything work.
+
+</En>
+<Bn>
+
+ওই টেবিল নম্বরটাই হলো **pointer**: এমন একটা value, যা একটা memory-র ঠিকানা ধরে রাখে। Pointer-এর নিজের মাপ নির্দিষ্ট (৬৪-bit কম্পিউটারে ৮ byte), তাই **pointer থাকতে পারে stack-এ, আর সে যে data দেখায় সেটা থাকে heap-এ।** পুরো ব্যবস্থাটা চলে এই কৌশলেই।
+
+</Bn>
+
+<H2 id="string" en="A String, taken apart" bn="একটা String, খুলে দেখা" />
+
+<En>
+
+A `String` is the perfect example. It is made of two parts:
+
+- On the **stack**, a fixed-size handle of three numbers (24 bytes in total): a **pointer** to the text, the **length** (how many bytes are used), and the **capacity** (how many bytes are reserved).
+- On the **heap**, the actual bytes of text.
+
+Step through this to see a program's memory, including what happens when a `String` grows.
+
+</En>
+<Bn>
+
+এর সবচেয়ে ভালো উদাহরণ `String`। এটা দুই অংশে তৈরি:
+
+- **Stack**-এ নির্দিষ্ট মাপের একটা হাতল, তিনটে সংখ্যা দিয়ে তৈরি (মোট ২৪ byte): লেখার দিকে একটা **pointer**, **length** (কত byte ব্যবহার হচ্ছে), আর **capacity** (কত byte সংরক্ষিত)।
+- **Heap**-এ লেখার আসল byte-গুলো।
+
+ধাপে ধাপে একটা program-এর memory দেখুন, String বড় হলে কী ঘটে সেটাসহ।
+
+</Bn>
+
+<Figure caption={{ en: 'Small fixed-size values sit on the stack. A String keeps a 24-byte handle on the stack and its text on the heap.', bn: 'ছোট, নির্দিষ্ট মাপের value বসে stack-এ। String stack-এ রাখে ২৪ byte-এর একটা হাতল, আর তার লেখা heap-এ।' }} hint={{ en: 'The arrow is the pointer.', bn: 'তীর চিহ্নটাই pointer।' }}>
+<CodeTrace
+  code={memCode}
+  steps={[
+    { line: 1, note: { en: 'main starts. Its frame is sized in advance: the compiler already knows every variable\'s size.', bn: 'main শুরু। এর frame-এর মাপ আগেই ঠিক করা: compiler প্রতিটা variable-এর মাপ আগে থেকেই জানে।' }, stack: [{ fn: 'main', vars: [] }], heap: [] },
+    { line: 2, note: { en: 'A u8 is 1 byte. It sits directly in main\'s frame on the stack.', bn: 'u8 হলো ১ byte। এটা সরাসরি stack-এ main-এর frame-এ বসে।' }, stack: [{ fn: 'main', vars: [{ name: 'age', type: 'u8', value: '25', state: 'new' }] }] },
+    { line: 3, note: { en: 'An array of three i32s: 12 bytes, size fixed forever. Also directly on the stack.', bn: 'তিনটে i32-এর array: ১২ byte, মাপ চিরকালের জন্য নির্দিষ্ট। এটাও সরাসরি stack-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'age', type: 'u8', value: '25' }, { name: 'marks', type: '[i32; 3]', cells: ['90', '85', '77'], state: 'new' }] }] },
+    { line: 4, title: { en: 'Stack handle, heap data', bn: 'Stack-এ হাতল, heap-এ data' }, note: { en: 'String::from asks the allocator for heap space, copies "Hi" into it, and stores a handle in name: pointer, length 2, capacity 2.', bn: 'String::from allocator-এর কাছে heap-এ জায়গা চায়, সেখানে "Hi" copy করে, আর name-এ একটা হাতল রাখে: pointer, length 2, capacity 2।' }, stack: [{ fn: 'main', vars: [{ name: 'age', type: 'u8', value: '25' }, { name: 'marks', type: '[i32; 3]', cells: ['90', '85', '77'] }, { name: 'name', type: 'String', value: 'len 2 · cap 2', mut: true, to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: { en: '2 bytes reserved', bn: '২ byte সংরক্ষিত' }, cells: ['H', 'i'], state: 'new' }] },
+    { line: 5, title: { en: 'Growing', bn: 'বড় হওয়া' }, note: { en: 'push_str adds 6 more bytes. Capacity 2 is not enough, so the String asks for a bigger block (here 8 bytes), copies the old text over, and hands the old block back. The handle on the stack is updated; its size never changes.', bn: 'push_str আরও ৬ byte যোগ করে। Capacity 2 যথেষ্ট নয়, তাই String একটা বড় খণ্ড চায় (এখানে ৮ byte), পুরোনো লেখা সেখানে copy করে, আর পুরোনো খণ্ড ফেরত দেয়। Stack-এর হাতল হালনাগাদ হয়; তার মাপ কখনো বদলায় না।' }, stack: [{ fn: 'main', vars: [{ name: 'age', type: 'u8', value: '25' }, { name: 'marks', type: '[i32; 3]', cells: ['90', '85', '77'] }, { name: 'name', type: 'String', value: 'len 8 · cap 8', mut: true, to: 'h2', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'old block, handed back', bn: 'পুরোনো খণ্ড, ফেরত দেওয়া' }, cells: ['H', 'i'], state: 'dropped' }, { id: 'h2', label: { en: '8 bytes reserved', bn: '৮ byte সংরক্ষিত' }, cells: ['H', 'i', ',', '␣', 'R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 6, note: { en: 'Reading name follows the pointer to the heap.', bn: 'name পড়তে pointer ধরে heap-এ যেতে হয়।' }, heap: [{ id: 'h2', label: { en: '8 bytes reserved', bn: '৮ byte সংরক্ষিত' }, cells: ['H', 'i', ',', '␣', 'R', 'i', 'n', 'a'] }], print: '25 Hi, Rina\n' },
+    { line: 7, tone: 'ok', title: { en: 'The end of main', bn: 'main-এর শেষ' }, note: { en: 'main\'s frame comes off the stack, so age, marks and the handle vanish. And the heap block is handed back too, automatically. Who decided that? That is ownership, the next lesson.', bn: 'main-এর frame stack থেকে নেমে যায়, তাই age, marks আর হাতলটা মিলিয়ে যায়। আর heap-এর খণ্ডটাও নিজে থেকেই ফেরত যায়। এটা কে ঠিক করল? সেটাই ownership, পরের lesson।' }, stack: [], heap: [{ id: 'h2', label: { en: 'handed back', bn: 'ফেরত দেওয়া' }, cells: ['H', 'i', ',', '␣', 'R', 'i', 'n', 'a'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<En>
+
+You can check the sizes yourself. `size_of` tells you how many bytes a type takes **on the stack**:
+
+</En>
+<Bn>
+
+মাপগুলো নিজেই যাচাই করতে পারেন। `size_of` বলে একটা type **stack-এ** কত byte নেয়:
+
+</Bn>
+
+```rust
+use std::mem::size_of;
+
+fn main() {
+    println!("i32: {}", size_of::<i32>());          // 4
+    println!("[i32; 3]: {}", size_of::<[i32; 3]>()); // 12
+    println!("String: {}", size_of::<String>());    // 24, however long the text
+    let s = String::from("বাংলা");
+    println!("bytes on the heap: {}", s.len());     // 15
+}
+```
+
+<En>
+
+A `String` is 24 bytes on the stack whether it holds "Hi" or a whole book. Only the heap part grows. (And yes, "বাংলা" is 5 letters but 15 bytes; you will find out why in lesson 19.)
+
+</En>
+<Bn>
+
+একটা `String` stack-এ ২৪ byte, তাতে "Hi" থাকুক বা গোটা একটা বই। বাড়ে শুধু heap-এর অংশ। (আর হ্যাঁ, "বাংলা" ৫টা অক্ষর কিন্তু ১৫ byte; কেন, সেটা জানবেন lesson 19-এ।)
+
+</Bn>
+
+<H2 id="compare" en="Stack and heap side by side" bn="পাশাপাশি stack আর heap" />
+
+<Figure caption={{ en: 'Two kinds of memory, two different jobs.', bn: 'দুই রকম memory, দুই আলাদা কাজ।' }}>
+  <Compare sides={[
+    {
+      title: 'Stack',
+      tone: 'good',
+      flow: [{ en: 'Function starts', bn: 'Function শুরু' }, { en: 'Frame on top', bn: 'ওপরে frame' }, { en: 'Function ends', bn: 'Function শেষ' }, { en: 'Frame removed', bn: 'Frame সরে যায়' }],
+      points: [
+        { en: 'Very fast: just move the top marker', bn: 'খুব দ্রুত: শুধু ওপরের চিহ্ন সরানো' },
+        { en: 'Size must be known at compile time', bn: 'মাপ compile time-এ জানা থাকতে হবে' },
+        { en: 'Cleaned up automatically when the function returns', bn: 'Function ফেরত গেলে নিজে থেকেই পরিষ্কার' },
+        { en: 'Examples: i32, bool, char, arrays, tuples, the handle of a String', bn: 'উদাহরণ: i32, bool, char, array, tuple, String-এর হাতল' },
+      ],
+    },
+    {
+      title: 'Heap',
+      tone: 'neutral',
+      flow: [{ en: 'Ask the allocator', bn: 'Allocator-কে বলা' }, { en: 'Get an address', bn: 'ঠিকানা পাওয়া' }, { en: 'Use it via a pointer', bn: 'Pointer দিয়ে ব্যবহার' }, { en: 'Must be handed back', bn: 'ফেরত দিতেই হবে' }],
+      points: [
+        { en: 'Any size, can grow', bn: 'যেকোনো মাপ, বাড়তে পারে' },
+        { en: 'Slower: finding space, then following a pointer', bn: 'ধীর: জায়গা খোঁজা, তারপর pointer ধরে যাওয়া' },
+        { en: 'Someone must hand it back exactly once', bn: 'কাউকে ঠিক একবার ফেরত দিতে হবে' },
+        { en: 'Examples: the text of a String, the items of a Vec, a Box', bn: 'উদাহরণ: String-এর লেখা, Vec-এর জিনিসগুলো, Box' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="model">
+<En>
+
+Here is the key question of Part 3. Stack memory cleans itself up: when a function returns, its frame is gone. But a heap block does not know when it is no longer needed. **Someone must hand it back, exactly once, and nobody may use it afterwards.**
+
+- Hand it back **zero times**: a leak.
+- Hand it back **twice**: a "double free", which corrupts the allocator.
+- Use it **after** handing it back: use-after-free.
+
+C makes you do it by hand. Java and Python use a garbage collector. Rust's answer is **ownership**: every heap value has exactly one owner on the stack, and when the owner goes away, the heap value is handed back, automatically, exactly once. That is the next lesson.
+
+</En>
+<Bn>
+
+Part 3-এর মূল প্রশ্নটা এই। Stack-এর memory নিজেই পরিষ্কার হয়: function ফেরত গেলে তার frame উধাও। কিন্তু heap-এর একটা খণ্ড জানে না কখন তাকে আর দরকার নেই। **কাউকে সেটা ফেরত দিতে হবে, ঠিক একবার, আর তারপর কেউ সেটা ব্যবহার করতে পারবে না।**
+
+- **একবারও** ফেরত না দিলে: leak।
+- **দুবার** ফেরত দিলে: "double free", যা allocator-কেই নষ্ট করে দেয়।
+- ফেরত দেওয়ার **পরে** ব্যবহার করলে: use-after-free।
+
+C-তে এটা হাতে করতে হয়। Java আর Python ব্যবহার করে garbage collector। Rust-এর উত্তর **ownership**: heap-এর প্রতিটা value-র stack-এ ঠিক একজন owner থাকে, আর owner চলে গেলে heap-এর value-টা নিজে থেকেই, ঠিক একবার, ফেরত যায়। সেটাই পরের lesson।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common misconceptions" bn="প্রচলিত ভুল ধারণা" />
+
+<Note kind="mistake" title={{ en: '"The heap is bad, avoid it"', bn: '"Heap খারাপ, এড়িয়ে চলো"' }}>
+<En>
+
+The heap is slower than the stack, but still very fast, and it is essential for anything whose size changes. Use `String` and `Vec` freely. Thinking about allocations matters only in hot loops, which you will learn to measure in lesson 49.
+
+</En>
+<Bn>
+
+Heap stack-এর চেয়ে ধীর, তবু খুবই দ্রুত, আর যার মাপ বদলায় তার জন্য অপরিহার্য। নির্ভয়ে `String` আর `Vec` ব্যবহার করুন। Allocation নিয়ে ভাবা দরকার শুধু খুব ব্যস্ত loop-এ, আর সেটা মাপতে শিখবেন lesson 49-এ।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: '"A variable holding a String contains the text"', bn: '"String রাখা variable-এর ভেতরেই লেখাটা থাকে"' }}>
+<En>
+
+It contains the **handle**: pointer, length, capacity. The text is elsewhere. This distinction explains the next lesson: copying the handle is cheap, but if two handles pointed at the same text, who would hand it back?
+
+</En>
+<Bn>
+
+ভেতরে থাকে **হাতলটা**: pointer, length, capacity। লেখাটা অন্য জায়গায়। এই পার্থক্যটাই পরের lesson ব্যাখ্যা করবে: হাতল copy করা সস্তা, কিন্তু দুটো হাতল যদি একই লেখার দিকে তাকিয়ে থাকে, তাহলে ফেরত দেবে কে?
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+For each, say **stack only** or **stack + heap**: (a) `let x = 5;` (b) `let s = String::from("hello");` (c) `let t = (1, 2.0, 'c');` (d) `let a = [0u8; 1000];` (e) a `String` read from the keyboard.
+
+</En>
+<Bn>
+
+প্রতিটার জন্য বলুন **শুধু stack** নাকি **stack + heap**: (ক) `let x = 5;` (খ) `let s = String::from("hello");` (গ) `let t = (1, 2.0, 'c');` (ঘ) `let a = [0u8; 1000];` (ঙ) keyboard থেকে পড়া একটা `String`।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) stack only. (b) stack + heap: handle on the stack, "hello" on the heap. (c) stack only: a tuple of fixed-size values. (d) stack only: 1,000 bytes, but the size is fixed at compile time. (e) stack + heap.
+
+</En>
+<Bn>
+
+(ক) শুধু stack। (খ) stack + heap: হাতল stack-এ, "hello" heap-এ। (গ) শুধু stack: নির্দিষ্ট মাপের value-র tuple। (ঘ) শুধু stack: ১,০০০ byte, কিন্তু মাপ compile time-এই নির্দিষ্ট। (ঙ) stack + heap।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Run this and watch length and capacity as the String grows. When does capacity jump, and by how much?
+
+</En>
+<Bn>
+
+এটা চালিয়ে দেখুন String বাড়ার সাথে length আর capacity কেমন বদলায়। Capacity কখন লাফ দেয়, আর কতটা?
+
+</Bn>
+
+```rust
+fn main() {
+    let mut s = String::new();
+    for _ in 0..10 {
+        s.push('a');
+        println!("len {:2}  cap {:2}", s.len(), s.capacity());
+    }
+}
+```
+
+<Reveal kind="answer">
+<En>
+
+Capacity jumps to 8 on the first push, then doubles to 16 when the 9th byte arrives. Growing by doubling means that adding many items needs only a few re-allocations: most pushes just write into space that is already reserved. If you know the final size, `String::with_capacity(n)` reserves it up front. (Exact numbers are an implementation detail and may differ between Rust versions.)
+
+</En>
+<Bn>
+
+প্রথম push-এ capacity লাফিয়ে 8 হয়, তারপর ৯ নম্বর byte এলে দ্বিগুণ হয়ে 16। দ্বিগুণ করে বাড়ানোর মানে, অনেক জিনিস যোগ করতেও অল্প কয়েকবার নতুন জায়গা চাইতে হয়: বেশিরভাগ push আগে থেকে সংরক্ষিত জায়গাতেই লেখে। শেষ মাপ জানা থাকলে `String::with_capacity(n)` শুরুতেই জায়গা সংরক্ষণ করে রাখে। (সঠিক সংখ্যাগুলো ভেতরের খুঁটিনাটি, Rust-এর version ভেদে আলাদা হতে পারে।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Explain in three sentences, using the restaurant picture, why a `String` cannot simply live entirely on the stack like an array does.
+
+</En>
+<Bn>
+
+রেস্তোরাঁর ছবি দিয়ে তিন বাক্যে বোঝান, array-র মতো একটা `String` কেন পুরোপুরি stack-এ থাকতে পারে না।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+A stack frame's size is fixed before the program runs, like a canteen where every plate is the same size. A String's text can be any length and can grow while the program runs, so it needs a table that can be found (and enlarged) on demand: the heap. The String keeps just the table number (the pointer) plus its length and capacity, which are always the same size, on the stack.
+
+</En>
+<Bn>
+
+Stack frame-এর মাপ program চলার আগেই ঠিক হয়ে যায়, যেন এমন এক ক্যান্টিন যেখানে প্রতিটা থালা এক মাপের। String-এর লেখা যেকোনো দৈর্ঘ্যের হতে পারে, চলতে চলতে বাড়তেও পারে, তাই তার দরকার এমন টেবিল, যা চাওয়ামাত্র খুঁজে (আর বড় করে) দেওয়া যায়: heap। String stack-এ রাখে শুধু টেবিল নম্বর (pointer) আর তার length ও capacity, যাদের মাপ সবসময় এক।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'How many bytes does a String take on the stack, if it holds a 1,000-character text?', bn: '১,০০০ অক্ষরের লেখা রাখা একটা String stack-এ কত byte নেয়?' }}
+  options={['1,000', '24', '1,024']}
+  answer={1}
+  why={{ en: 'The stack part is always the same handle: pointer, length, capacity, 8 bytes each on a 64-bit computer. The text lives on the heap.', bn: 'Stack-এর অংশটা সবসময় একই হাতল: pointer, length, capacity, ৬৪-bit কম্পিউটারে প্রতিটা ৮ byte। লেখা থাকে heap-এ।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why is the stack faster than the heap?', bn: 'Stack কেন heap-এর চেয়ে দ্রুত?' }}
+  options={[
+    { en: 'It is stored on a faster chip', bn: 'এটা একটা দ্রুততর chip-এ থাকে' },
+    { en: 'Making and freeing space is just moving the top marker; nothing needs to be searched', bn: 'জায়গা বানানো আর ছাড়া মানে শুধু ওপরের চিহ্ন সরানো; কিছু খুঁজতে হয় না' },
+    { en: 'It is smaller', bn: 'এটা ছোট' },
+  ]}
+  answer={1}
+  why={{ en: 'Both are ordinary RAM. The stack\'s strict last-in, first-out order means no searching and no bookkeeping.', bn: 'দুটোই সাধারণ RAM। Stack-এর কড়া "শেষে ঢোকে, আগে বেরোয়" ক্রমের কারণে খোঁজাখুঁজি বা হিসাবের ঝামেলা নেই।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which problem does heap memory have that stack memory does not?', bn: 'Heap-এর কোন সমস্যা stack-এর নেই?' }}
+  options={[
+    { en: 'Its size must be known at compile time', bn: 'এর মাপ compile time-এ জানা থাকতে হয়' },
+    { en: 'Someone must hand each block back exactly once', bn: 'প্রতিটা খণ্ড কাউকে ঠিক একবার ফেরত দিতে হয়' },
+    { en: 'It cannot hold text', bn: 'এতে লেখা রাখা যায় না' },
+  ]}
+  answer={1}
+  why={{ en: 'Stack frames vanish automatically when a function returns. Heap blocks need an owner to free them: zero times is a leak, twice is a double free. Rust solves this with ownership.', bn: 'Function ফেরত গেলে stack frame নিজেই উধাও। Heap-এর খণ্ড ছাড়াতে একজন owner লাগে: একবারও না হলে leak, দুবার হলে double free। Rust এর সমাধান করে ownership দিয়ে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- The **stack** holds each function's frame: fast, automatic, but only for values whose size is known at compile time.
+- The **heap** holds data of any size that can grow; you get an **address** and must hand the block back later.
+- A **pointer** is a fixed-size value holding an address, so it can sit on the stack and point into the heap.
+- A `String` = a 24-byte handle (pointer, length, capacity) on the stack + its bytes on the heap. When it outgrows its capacity, it moves to a bigger block.
+- The big question: who hands heap memory back, exactly once? Rust's answer is **ownership**.
+
+</En>
+<Bn>
+
+- **Stack** রাখে প্রতিটা function-এর frame: দ্রুত, স্বয়ংক্রিয়, কিন্তু শুধু তাদের জন্য যাদের মাপ compile time-এ জানা।
+- **Heap** রাখে যেকোনো মাপের, বাড়তে পারা data; আপনি একটা **ঠিকানা** পান, আর পরে খণ্ডটা ফেরত দিতে হয়।
+- **Pointer** হলো ঠিকানা ধরা নির্দিষ্ট মাপের একটা value, তাই সেটা stack-এ বসে heap-এর দিকে দেখাতে পারে।
+- একটা `String` = stack-এ ২৪ byte-এর হাতল (pointer, length, capacity) + heap-এ তার byte-গুলো। Capacity ছাড়িয়ে গেলে সে বড় একটা খণ্ডে উঠে যায়।
+- বড় প্রশ্ন: heap-এর memory ঠিক একবার ফেরত দেবে কে? Rust-এর উত্তর **ownership**।
+
+</Bn>
+</Note>

@@ -1,0 +1,506 @@
+---
+title: 'Strings and UTF-8 (with Bangla)'
+titleBn: 'String আর UTF-8 (বাংলাসহ)'
+summary: 'Why is "বাংলা" 15 bytes but 5 chars, and why can''t you write s[0]? Learn how UTF-8 stores text, the three ways to look at a string (bytes, chars, graphemes), how to build and change Strings, and the everyday methods for real text, Bangla included.'
+summaryBn: '"বাংলা" কেন ১৫ byte কিন্তু ৫টা char, আর কেন s[0] লেখা যায় না? UTF-8 কীভাবে লেখা জমা রাখে, একটা string দেখার তিনটে উপায় (byte, char, grapheme), String কীভাবে বানাবেন আর বদলাবেন, আর আসল লেখার জন্য রোজকার method, বাংলাসহ, সব শিখবেন।'
+description: 'Rust strings and UTF-8 explained in English and Bangla: String vs &str revisited, how UTF-8 encodes English and Bangla, bytes vs chars vs grapheme clusters, why strings cannot be indexed, concatenation with + and format!, and common methods like trim, split_whitespace, contains, replace and chars, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const bytesCode = `fn main() {
+    let s = String::from("বাংলা");
+    println!("{} bytes", s.len());
+    println!("{} chars", s.chars().count());
+    for (i, c) in s.char_indices() {
+        print!("{i}:{c} ");
+    }
+    println!();
+}`;
+
+export const plusCode = `fn main() {
+    let a = String::from("Hello, ");
+    let b = String::from("Dhaka");
+    let c = a + &b;
+    let d = format!("{c}! Year {}", 2026);
+    println!("{d} / {b}");
+}`;
+
+export const quizLen = `fn main() {
+    let s = "আমি Rust";
+    println!("{} {}", s.len(), s.chars().count());
+}`;
+
+export const quizPlus = `fn main() {
+    let x = String::from("tic");
+    let y = String::from("tac");
+    let z = x + "-" + &y;
+    println!("{z} {y}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- How computers store text as numbers, and how **UTF-8** handles every language
+- Why an English letter is 1 byte but a Bangla letter is 3
+- The three ways to look at text: **bytes**, **chars** and **graphemes**
+- Why Rust refuses `s[0]`, and what to do instead
+- How to build Strings: `push_str`, `+`, `format!`
+- The everyday methods: `trim`, `split_whitespace`, `contains`, `replace`, `to_uppercase`, `lines`…
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Computer কীভাবে লেখাকে সংখ্যা হিসেবে জমা রাখে, আর **UTF-8** কীভাবে সব ভাষা সামলায়
+- ইংরেজি অক্ষর কেন ১ byte, অথচ বাংলা অক্ষর ৩
+- লেখা দেখার তিনটে উপায়: **byte**, **char** আর **grapheme**
+- Rust কেন `s[0]` লিখতে দেয় না, আর তার বদলে কী করবেন
+- String কীভাবে বানাবেন: `push_str`, `+`, `format!`
+- রোজকার method: `trim`, `split_whitespace`, `contains`, `replace`, `to_uppercase`, `lines`…
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Two promises are due. Lesson 8 said "বাংলা" is 5 letters but 15 bytes. Lesson 11 showed that slicing `&b[0..2]` panics with "not a char boundary". Today you see why. You also know the two types already: **`String`** (owned, growable, on the heap) and **`&str`** (a borrowed slice of text).
+
+</En>
+<Bn>
+
+দুটো প্রতিশ্রুতি বাকি আছে। Lesson 8 বলেছিল "বাংলা" ৫টা অক্ষর কিন্তু ১৫ byte। Lesson 11 দেখিয়েছিল `&b[0..2]` slice করলে "not a char boundary" বলে panic হয়। আজ দেখবেন কেন। দুটো type-ও এর মধ্যে জানেন: **`String`** (owned, বাড়ানো যায়, heap-এ) আর **`&str`** (লেখার একটা borrow করা slice)।
+
+</Bn>
+</Note>
+
+<H2 id="utf8" en="Text is numbers: UTF-8" bn="লেখা আসলে সংখ্যা: UTF-8" />
+
+<En>
+
+Computers only store numbers. To store text, every character in every language is given a number called its **code point** by the Unicode standard: `A` is 65, `অ` is 2437, `ব` is 2476, and so on, more than a million slots in total.
+
+Next, those numbers must be turned into bytes (0 to 255). **UTF-8** is the clever scheme almost the whole internet uses, and the one Rust uses for every `String` and `&str`:
+
+- Code points below 128 (English letters, digits, basic punctuation) take **1 byte**. So plain English text in UTF-8 is exactly the same as old ASCII.
+- Larger code points take **2, 3 or 4 bytes**. Bangla letters sit in the range 2432 to 2559, which needs **3 bytes** each. Emoji take 4.
+
+</En>
+<Bn>
+
+Computer শুধু সংখ্যা জমা রাখে। লেখা রাখতে Unicode standard প্রতিটা ভাষার প্রতিটা অক্ষরকে একটা সংখ্যা দেয়, যার নাম **code point**: `A` হলো 65, `অ` হলো 2437, `ব` হলো 2476, এভাবে মোট দশ লাখেরও বেশি ঘর।
+
+তারপর সেই সংখ্যাগুলোকে byte-এ (0 থেকে 255) বদলাতে হয়। **UTF-8** হলো সেই চতুর পদ্ধতি, যা প্রায় পুরো internet ব্যবহার করে, আর Rust প্রতিটা `String` আর `&str`-এর জন্য এটাই ব্যবহার করে:
+
+- 128-এর নিচের code point (ইংরেজি অক্ষর, অঙ্ক, সাধারণ যতিচিহ্ন) নেয় **১ byte**। তাই UTF-8-এ সাধারণ ইংরেজি লেখা পুরোনো ASCII-র হুবহু এক।
+- বড় code point নেয় **২, ৩ বা ৪ byte**। বাংলা অক্ষর আছে 2432 থেকে 2559-এর মধ্যে, যার প্রতিটার লাগে **৩ byte**। Emoji নেয় ৪।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+UTF-8 is like **postal codes of different lengths**. Local letters (English) need a short 1-digit code. Letters from further away (Bangla) need a 3-part code. The clever part: the first byte of each character says how many bytes belong to it, so a reader can always find where one character ends and the next begins, and can tell when someone has cut a code in half.
+
+</En>
+<Bn>
+
+UTF-8 হলো **বিভিন্ন দৈর্ঘ্যের postal code-এর মতো**। স্থানীয় চিঠির (ইংরেজি) জন্য ১ অঙ্কের ছোট code-ই যথেষ্ট। দূরের চিঠির (বাংলা) লাগে ৩ অংশের code। চালাকিটা হলো: প্রতিটা অক্ষরের প্রথম byte-ই বলে দেয় কতগুলো byte তার, তাই পাঠক সবসময় বুঝতে পারে একটা অক্ষর কোথায় শেষ আর পরেরটা কোথায় শুরু, আর কেউ একটা code মাঝখান থেকে কেটে ফেললে সেটাও ধরতে পারে।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'The heap block of "বাংলা": 15 bytes, 3 per char. The small numbers are byte positions; a char starts at 0, 3, 6, 9 and 12.', bn: '"বাংলা"-র heap খণ্ড: ১৫ byte, প্রতিটা char-এ ৩টা। ছোট সংখ্যাগুলো byte-এর অবস্থান; char শুরু হয় 0, 3, 6, 9 আর 12-তে।' }} hint={{ en: 'Only the first byte of each char is labelled.', bn: 'প্রতিটা char-এর শুধু প্রথম byte-এ label দেওয়া।' }}>
+<CodeTrace
+  code={bytesCode}
+  steps={[
+    { line: 2, note: { en: 'Five chars, each stored as 3 bytes in UTF-8.', bn: 'পাঁচটা char, UTF-8-এ প্রতিটা ৩ byte হিসেবে রাখা।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'String', value: 'len 15', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['ব', '·', '·', 'া', '·', '·', 'ং', '·', '·', 'ল', '·', '·', 'া', '·', '·'], state: 'new' }] },
+    { line: 3, title: { en: 'len counts bytes', bn: 'len byte গোনে' }, note: { en: 'len() is the number of bytes in the heap block. It is instant, because it is stored in the handle.', bn: 'len() হলো heap খণ্ডের byte-এর সংখ্যা। মুহূর্তে পাওয়া যায়, কারণ এটা হাতলেই লেখা থাকে।' }, print: '15 bytes\n' },
+    { line: 4, title: { en: 'chars() decodes', bn: 'chars() পড়ে পড়ে বোঝে' }, note: { en: 'chars() walks the bytes and decodes each UTF-8 sequence into a char. Counting them means walking the whole string.', bn: 'chars() byte ধরে হেঁটে প্রতিটা UTF-8 ক্রমকে একটা char-এ রূপান্তর করে। গুনতে হলে পুরো string হাঁটতে হয়।' }, print: '5 chars\n' },
+    { line: [5, 6, 7], tone: 'ok', note: { en: 'char_indices gives each char with its starting byte position. These are the only safe places to slice.', bn: 'char_indices প্রতিটা char দেয় তার শুরুর byte অবস্থানসহ। Slice করার নিরাপদ জায়গা শুধু এগুলোই।' }, print: '0:ব 3:া 6:ং 9:ল 12:া ' },
+    { line: 8, note: { en: 'Done.', bn: 'শেষ।' }, print: '\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="three" en="Bytes, chars and graphemes" bn="Byte, char আর grapheme" />
+
+<En>
+
+Look at the output above: `া` (the vowel sign "aa") is a separate char. In Unicode, Bangla vowel signs, `ং`, hasanta `্` and similar marks are their own code points, which combine with the letter before them on screen. So there are really **three** ways to count "letters":
+
+</En>
+<Bn>
+
+ওপরের output দেখুন: `া` (আ-কার) একটা আলাদা char। Unicode-এ বাংলার কার-চিহ্ন, `ং`, হসন্ত `্` আর এমন চিহ্নগুলো নিজেরাই আলাদা code point, যারা পর্দায় আগের অক্ষরের সাথে জুড়ে যায়। তাই "অক্ষর" গোনার আসলে **তিনটে** উপায়:
+
+</Bn>
+
+<Figure caption={{ en: 'The same word at three levels. Pick the level that matches your task.', bn: 'একই শব্দ, তিনটে স্তরে। কাজের সাথে মেলে এমন স্তর বাছুন।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Bytes', bn: 'Byte' }, sub: 's.len() = 15 · s.bytes()', note: { en: 'What is stored. Use for sizes, files, network. Slicing &s[a..b] uses byte positions.', bn: 'যা জমা থাকে। মাপ, file, network-এর জন্য। &s[a..b] slice byte-এর অবস্থান ব্যবহার করে।' } },
+    { title: { en: 'Chars', bn: 'Char' }, sub: 's.chars().count() = 5', note: { en: 'Unicode code points: ব, া, ং, ল, া. Rust\'s char type is one of these (always 4 bytes in a variable).', bn: 'Unicode code point: ব, া, ং, ল, া। Rust-এর char type হলো এর একটা (variable-এ সবসময় ৪ byte)।' } },
+    { title: { en: 'Graphemes', bn: 'Grapheme' }, sub: 'বাং · লা = 2', tone: 'ok', note: { en: 'What a reader sees as one unit on screen. Needs the unicode-segmentation crate. Use for cursor movement, text length limits shown to users.', bn: 'পর্দায় পাঠক যাকে একটা একক হিসেবে দেখে। এর জন্য unicode-segmentation crate লাগে। Cursor সরানো, user-কে দেখানো লেখার দৈর্ঘ্যসীমার জন্য।' } },
+  ]} />
+</Figure>
+
+<En>
+
+For example, `"ক্ষ"` is 9 bytes, 3 chars (`ক`, `্`, `ষ`), and **1** grapheme. For most tasks (searching, splitting into words, replacing) you never need to think about this, because methods work on whole strings. It matters when you cut text at a position or count "letters" for a person.
+
+</En>
+<Bn>
+
+যেমন, `"ক্ষ"` হলো ৯ byte, ৩টা char (`ক`, `্`, `ষ`), আর **১টা** grapheme। বেশিরভাগ কাজে (খোঁজা, শব্দে ভাগ করা, বদলানো) এ নিয়ে ভাবতেই হয় না, কারণ method পুরো string-এর ওপর কাজ করে। ব্যাপারটা জরুরি হয় যখন কোনো অবস্থানে লেখা কাটেন, বা মানুষের জন্য "অক্ষর" গোনেন।
+
+</Bn>
+
+<H2 id="index" en="Why s[0] is not allowed" bn="s[0] কেন চলে না" />
+
+<En>
+
+In many languages `s[0]` gives the first letter. Rust refuses:
+
+```text
+error[E0277]: the type `str` cannot be indexed by `{integer}`
+ --> src/main.rs:3:15
+  |
+3 |     let c = s[0];
+  |               ^ string indices are ranges of `usize`
+  |
+  = note: you can use `.chars().nth()` or `.bytes().nth()`
+```
+
+Because `s[0]` is **ambiguous**: does it mean the first byte (224, half of `ব`), the first char (`ব`), or the first grapheme (`বাং`)? Rust makes you say which:
+
+- `s.chars().next()`: the first char, as an `Option<char>`
+- `s.chars().nth(3)`: the 4th char (walks from the start)
+- `s.bytes().nth(0)`: the first byte
+- `&s[0..3]`: a slice by byte range, which panics if it cuts a char in half
+
+</En>
+<Bn>
+
+অনেক ভাষায় `s[0]` দেয় প্রথম অক্ষর। Rust রাজি হয় না:
+
+```text
+error[E0277]: the type `str` cannot be indexed by `{integer}`
+ --> src/main.rs:3:15
+  |
+3 |     let c = s[0];
+  |               ^ string indices are ranges of `usize`
+  |
+  = note: you can use `.chars().nth()` or `.bytes().nth()`
+```
+
+কারণ `s[0]` **দ্ব্যর্থক**: এর মানে কি প্রথম byte (224, `ব`-এর এক টুকরো), প্রথম char (`ব`), নাকি প্রথম grapheme (`বাং`)? Rust আপনাকে কোনটা, সেটা বলতে বাধ্য করে:
+
+- `s.chars().next()`: প্রথম char, একটা `Option<char>` হিসেবে
+- `s.chars().nth(3)`: ৪ নম্বর char (শুরু থেকে হেঁটে)
+- `s.bytes().nth(0)`: প্রথম byte
+- `&s[0..3]`: byte-এর range দিয়ে slice, যা একটা char মাঝখান থেকে কাটলে panic করে
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+There is a second reason. Indexing with `[]` promises to be instant. Finding the 4th char in UTF-8 means walking from the start, because chars have different sizes. Rust will not hide a slow walk behind fast-looking syntax, so it makes you write `.chars().nth(3)`, which honestly looks like a walk.
+
+</En>
+<Bn>
+
+দ্বিতীয় একটা কারণও আছে। `[]` দিয়ে index করা মানে মুহূর্তে পাওয়ার প্রতিশ্রুতি। UTF-8-এ ৪ নম্বর char খুঁজতে হলে শুরু থেকে হাঁটতে হয়, কারণ char-গুলোর মাপ আলাদা। দ্রুত-দেখতে syntax-এর আড়ালে Rust একটা ধীর হাঁটা লুকাবে না, তাই আপনাকে লিখতে বলে `.chars().nth(3)`, যা সৎভাবেই হাঁটার মতো দেখায়।
+
+</Bn>
+</Note>
+
+<H2 id="build" en="Building and changing Strings" bn="String বানানো আর বদলানো" />
+
+<En>
+
+To grow a `String` (it must be `mut`): `s.push('!')` adds one char, `s.push_str(" world")` adds a `&str`.
+
+To join strings there are two tools:
+
+- **`+`** takes ownership of the left String and borrows the right one: `a + &b`. The result reuses `a`'s heap block, so `a` is moved and cannot be used afterwards.
+- **`format!`** works like `println!` but returns a new `String`, and only borrows its inputs. For anything more than two pieces, it is the clearest choice.
+
+</En>
+<Bn>
+
+একটা `String` বাড়াতে (তাকে `mut` হতে হবে): `s.push('!')` একটা char যোগ করে, `s.push_str(" world")` একটা `&str` যোগ করে।
+
+String জোড়া লাগানোর দুটো হাতিয়ার:
+
+- **`+`** বাঁ দিকের String-এর ownership নেয় আর ডান দিকেরটা borrow করে: `a + &b`। ফলাফল `a`-র heap খণ্ডই আবার ব্যবহার করে, তাই `a` move হয়ে যায়, পরে আর ব্যবহার করা যায় না।
+- **`format!`** কাজ করে `println!`-এর মতো, কিন্তু নতুন একটা `String` ফেরত দেয়, আর ইনপুটগুলো শুধু borrow করে। দুটোর বেশি টুকরো হলে এটাই সবচেয়ে পরিষ্কার।
+
+</Bn>
+
+<Figure caption={{ en: 'a is moved into the + and its block is reused. b is only borrowed. format! borrows everything.', bn: 'a move হয়ে + -এ ঢোকে আর তার খণ্ডই আবার ব্যবহার হয়। b শুধু borrow হয়। format! সবকিছু borrow করে।' }}>
+<CodeTrace
+  code={plusCode}
+  steps={[
+    { line: [2, 3], note: { en: 'Two owned Strings.', bn: 'দুটো owned String।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Hello, "', to: 'h1', state: 'new' }, { name: 'b', type: 'String', value: '"Dhaka"', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', label: 'a', cells: ['H', 'e', 'l', 'l', 'o', ',', '␣'], state: 'new' }, { id: 'h2', label: 'b', cells: ['D', 'h', 'a', 'k', 'a'], state: 'new' }] },
+    { line: 4, title: { en: 'a + &b', bn: 'a + &b' }, tone: 'warn', note: { en: '+ takes a by value, appends a copy of b\'s bytes to a\'s block (growing it if needed), and returns it as c. a is moved; b is untouched.', bn: '+ a-কে value হিসেবে নেয়, a-র খণ্ডে b-এর byte-গুলোর copy জুড়ে দেয় (দরকার হলে বড় করে), আর সেটাই c হিসেবে ফেরত দেয়। a move হয়ে গেল; b অক্ষত।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }, { name: 'b', type: 'String', value: '"Dhaka"', to: 'h2' }, { name: 'c', type: 'String', value: '"Hello, Dhaka"', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'c', cells: ['H', 'e', 'l', 'l', 'o', ',', '␣', 'D', 'h', 'a', 'k', 'a'], state: 'changed' }, { id: 'h2', label: 'b', cells: ['D', 'h', 'a', 'k', 'a'] }] },
+    { line: 5, title: 'format!', note: { en: 'format! builds a brand-new String from borrowed pieces. c is still usable.', bn: 'format! borrow করা টুকরো দিয়ে একদম নতুন একটা String বানায়। c এখনো ব্যবহারযোগ্য।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }, { name: 'b', type: 'String', value: '"Dhaka"', to: 'h2' }, { name: 'c', type: 'String', value: '"Hello, Dhaka"', to: 'h1' }, { name: 'd', type: 'String', value: 'len 23', to: 'h3', state: 'new' }] }], heap: [{ id: 'h1', label: 'c', cells: ['H', 'e', 'l', 'l', 'o', ',', '␣', 'D', 'h', 'a', 'k', 'a'] }, { id: 'h2', label: 'b', cells: ['D', 'h', 'a', 'k', 'a'] }, { id: 'h3', label: 'd', cells: ['H', 'e', '…', '2', '0', '2', '6'], state: 'new' }] },
+    { line: 6, tone: 'ok', note: { en: 'b was only borrowed, so it is still here.', bn: 'b শুধু borrow হয়েছিল, তাই এখনো আছে।' }, print: 'Hello, Dhaka! Year 2026 / Dhaka\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="methods" en="Everyday string methods" bn="রোজকার string method" />
+
+<En>
+
+These work on `&str`, so they work on `String` too. Methods that build new text return a new `String`; methods that find pieces return `&str` slices into the original.
+
+| Method | Example | Result |
+|---|---|---|
+| `trim()` | `"  hi  ".trim()` | `"hi"` |
+| `split_whitespace()` | `"Rust  is fun"` | `"Rust"`, `"is"`, `"fun"` |
+| `split(',')` | `"a,b,c"` | `"a"`, `"b"`, `"c"` |
+| `lines()` | text with `\n` | one `&str` per line |
+| `contains("ak")` | `"Dhaka"` | `true` |
+| `starts_with` / `ends_with` | `"Rust".starts_with("Ru")` | `true` |
+| `find("ka")` | `"Dhaka"` | `Some(3)` (a byte position) |
+| `replace("-", "+")` | `"a-b-c"` | `"a+b+c"` |
+| `to_uppercase()` | `"dhaka"` | `"DHAKA"` (Bangla has no case, so it is unchanged) |
+| `chars().rev()` | `"abc"` | `'c'`, `'b'`, `'a'` |
+| `to_string()` / `String::from` | `42.to_string()` | `"42"` |
+
+</En>
+<Bn>
+
+এগুলো `&str`-এর ওপর কাজ করে, তাই `String`-এর ওপরেও করে। যে method নতুন লেখা বানায়, সে নতুন `String` ফেরত দেয়; যে method টুকরো খুঁজে দেয়, সে মূল লেখার ভেতরের `&str` slice ফেরত দেয়।
+
+| Method | উদাহরণ | ফল |
+|---|---|---|
+| `trim()` | `"  hi  ".trim()` | `"hi"` |
+| `split_whitespace()` | `"Rust  is fun"` | `"Rust"`, `"is"`, `"fun"` |
+| `split(',')` | `"a,b,c"` | `"a"`, `"b"`, `"c"` |
+| `lines()` | `\n`-সহ লেখা | প্রতি লাইনে একটা `&str` |
+| `contains("ak")` | `"Dhaka"` | `true` |
+| `starts_with` / `ends_with` | `"Rust".starts_with("Ru")` | `true` |
+| `find("ka")` | `"Dhaka"` | `Some(3)` (একটা byte অবস্থান) |
+| `replace("-", "+")` | `"a-b-c"` | `"a+b+c"` |
+| `to_uppercase()` | `"dhaka"` | `"DHAKA"` (বাংলায় বড়-ছোট হাতের অক্ষর নেই, তাই বদলায় না) |
+| `chars().rev()` | `"abc"` | `'c'`, `'b'`, `'a'` |
+| `to_string()` / `String::from` | `42.to_string()` | `"42"` |
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Using len() as "number of letters"', bn: 'len()-কে "অক্ষরের সংখ্যা" ভাবা' }}>
+<En>
+
+`"আমি".len()` is 9, not 2 or 3. For a char count use `.chars().count()`. For what a person sees as letters, use graphemes (`unicode-segmentation` crate).
+
+</En>
+<Bn>
+
+`"আমি".len()` হলো 9, 2 বা 3 নয়। Char গুনতে `.chars().count()` ব্যবহার করুন। মানুষ যাকে অক্ষর হিসেবে দেখে, তার জন্য grapheme (`unicode-segmentation` crate)।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Cutting text at a fixed byte position', bn: 'নির্দিষ্ট byte অবস্থানে লেখা কাটা' }}>
+<En>
+
+`&name[..10]` to "show the first 10 letters" works on English and panics on Bangla. Cut by chars instead: `name.chars().take(10).collect::<String>()`.
+
+</En>
+<Bn>
+
+"প্রথম ১০টা অক্ষর দেখাতে" `&name[..10]` ইংরেজিতে চলে, বাংলায় panic করে। তার বদলে char ধরে কাটুন: `name.chars().take(10).collect::<String>()`।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Print the bytes and chars counts for `"Rust"`, `"রাস্ট"` and `"🦀"`. Predict them first.
+
+</En>
+<Bn>
+
+`"Rust"`, `"রাস্ট"` আর `"🦀"`-এর byte আর char-এর সংখ্যা print করুন। আগে অনুমান করুন।
+
+</Bn>
+<Reveal kind="answer">
+
+```rust
+fn main() {
+    for w in ["Rust", "রাস্ট", "🦀"] {
+        println!("{w}: {} bytes, {} chars", w.len(), w.chars().count());
+    }
+    // Rust: 4 bytes, 4 chars
+    // রাস্ট: 15 bytes, 5 chars   (র া স ্ ট)
+    // 🦀: 4 bytes, 1 chars
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn word_count(text: &str) -> usize` using `split_whitespace`, and `fn capitalize(word: &str) -> String` that makes the first char upper case (hint: `let mut cs = word.chars();` then `match cs.next()`). Test with `"rust is fun"`.
+
+</En>
+<Bn>
+
+`split_whitespace` দিয়ে `fn word_count(text: &str) -> usize` লিখুন, আর `fn capitalize(word: &str) -> String`, যা প্রথম char বড় হাতের করে (hint: `let mut cs = word.chars();` তারপর `match cs.next()`)। `"rust is fun"` দিয়ে পরীক্ষা করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+fn capitalize(word: &str) -> String {
+    let mut cs = word.chars();
+    match cs.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + cs.as_str(),
+        None => String::new(),
+    }
+}
+
+fn main() {
+    let t = "rust is fun";
+    println!("{}", word_count(t)); // 3
+    for w in t.split_whitespace() {
+        print!("{} ", capitalize(w)); // Rust Is Fun
+    }
+    println!();
+}
+```
+
+<En>
+
+`to_uppercase()` on a char gives an iterator, because some letters become two (German ß becomes SS). `cs.as_str()` is the rest of the word after the first char.
+
+</En>
+<Bn>
+
+একটা char-এর ওপর `to_uppercase()` দেয় একটা iterator, কারণ কিছু অক্ষর দুটো হয়ে যায় (জার্মান ß হয় SS)। `cs.as_str()` হলো প্রথম char-এর পরের বাকি শব্দটুকু।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write `fn reverse(s: &str) -> String` that reverses by chars, and try it on `"Rust"` and `"বাংলা"`. Why does the Bangla result look strange, and what would you need to fix it?
+
+</En>
+<Bn>
+
+`fn reverse(s: &str) -> String` লিখুন, যা char ধরে উল্টে দেয়, আর `"Rust"` ও `"বাংলা"` দিয়ে চেষ্টা করুন। বাংলা ফল কেন অদ্ভুত দেখায়, আর ঠিক করতে কী লাগবে?
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn reverse(s: &str) -> String {
+    s.chars().rev().collect()
+}
+
+fn main() {
+    println!("{}", reverse("Rust"));  // tsuR
+    println!("{}", reverse("বাংলা")); // the vowel signs now come before their letters
+}
+```
+
+<En>
+
+Reversing chars puts each vowel sign `া` *before* its letter, so it no longer attaches correctly. To reverse what a reader sees, reverse **graphemes**: with the `unicode-segmentation` crate, `s.graphemes(true).rev().collect::<String>()` gives `লাবাং`.
+
+</En>
+<Bn>
+
+Char উল্টালে প্রতিটা আ-কার `া` তার অক্ষরের *আগে* চলে যায়, তাই আর ঠিকমতো জোড়া লাগে না। পাঠক যা দেখে সেটা উল্টাতে হলে **grapheme** উল্টাতে হবে: `unicode-segmentation` crate দিয়ে `s.graphemes(true).rev().collect::<String>()` দেয় `লাবাং`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizLen}
+  options={['14 8', '8 8', '24 8']}
+  answer={0}
+  why={{ en: '"আমি" is 3 chars (আ, ম and the vowel sign ি), 3 bytes each: 9 bytes. " Rust" is 5 chars of 1 byte each. Bytes: 9 + 5 = 14. Chars: 3 + 5 = 8.', bn: '"আমি" হলো ৩টা char (আ, ম আর ই-কার ি), প্রতিটা ৩ byte: ৯ byte। " Rust" হলো ১ byte করে ৫টা char। Byte: ৯ + ৫ = ১৪। Char: ৩ + ৫ = ৮।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizPlus}
+  options={['tic-tac tac', 'tic-tac tic', 'It does not compile']}
+  answer={0}
+  why={{ en: 'x is moved into the + chain, but y is only borrowed with &y, so y can still be printed.', bn: 'x move হয়ে + শিকলে ঢোকে, কিন্তু y শুধু &y দিয়ে borrow হয়, তাই y এখনো print করা যায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'How do you get the first character of a String s safely?', bn: 'একটা String s-এর প্রথম অক্ষর নিরাপদে কীভাবে পাবেন?' }}
+  options={['s[0]', 's.chars().next()', '&s[0..1]']}
+  answer={1}
+  why={{ en: 's[0] does not compile, and &s[0..1] panics on multi-byte text. chars().next() returns Option<char>: Some(first) or None for an empty string.', bn: 's[0] compile হয় না, আর বহু-byte লেখায় &s[0..1] panic করে। chars().next() দেয় Option<char>: Some(first), বা খালি string-এ None।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Rust strings are always valid **UTF-8**: English chars are 1 byte, Bangla 3, emoji 4.
+- Three levels: **bytes** (`len`, slicing), **chars** (`chars()`, Unicode code points), **graphemes** (what readers see; `unicode-segmentation`).
+- `s[0]` does not compile; use `chars().next()`, `chars().nth(i)` or byte slices on char boundaries.
+- Grow with `push`/`push_str`; join with `a + &b` (moves `a`) or `format!` (borrows everything).
+- Everyday methods: `trim`, `split_whitespace`, `split`, `lines`, `contains`, `find`, `replace`, `to_uppercase`.
+
+</En>
+<Bn>
+
+- Rust-এর string সবসময় বৈধ **UTF-8**: ইংরেজি char ১ byte, বাংলা ৩, emoji ৪।
+- তিনটে স্তর: **byte** (`len`, slice), **char** (`chars()`, Unicode code point), **grapheme** (পাঠক যা দেখে; `unicode-segmentation`)।
+- `s[0]` compile হয় না; `chars().next()`, `chars().nth(i)`, বা char-এর সীমানায় byte slice ব্যবহার করুন।
+- বাড়ান `push`/`push_str` দিয়ে; জুড়ুন `a + &b` (`a` move হয়) বা `format!` (সব borrow করে) দিয়ে।
+- রোজকার method: `trim`, `split_whitespace`, `split`, `lines`, `contains`, `find`, `replace`, `to_uppercase`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** `HashMap`, for looking things up by key: a phone book, a word counter, marks by student name.
+
+</En>
+<Bn>
+
+**পরের lesson:** `HashMap`, key দিয়ে কিছু খুঁজে বের করার জন্য: ফোনবুক, শব্দ গোনা, ছাত্রের নাম ধরে নম্বর।
+
+</Bn>

@@ -1,0 +1,721 @@
+---
+title: 'Threads'
+titleBn: 'Thread'
+summary: 'A thread is a second worker inside your program, running at the same time as the first. Learn to start threads with thread::spawn, wait for them with join and get their results back, why the closure needs move, what happens when a thread panics, and scoped threads, which can safely borrow your local data.'
+summaryBn: 'Thread হলো আপনার program-এর ভেতরে দ্বিতীয় একজন কর্মী, যে প্রথমজনের সাথে একই সময়ে চলে। thread::spawn দিয়ে thread চালু করা, join দিয়ে অপেক্ষা করে তাদের ফল ফেরত নেওয়া, closure-এ কেন move লাগে, একটা thread panic করলে কী হয়, আর scoped thread, যা নিরাপদে আপনার local data ধার করতে পারে, সব শিখবেন।'
+description: 'Rust threads for beginners in English and Bangla: concurrency vs parallelism, thread::spawn, JoinHandle and join, unpredictable order, move closures and error E0373, returning values from threads, panics in threads, thread::scope for borrowing, and available_parallelism, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const spawnCode = `use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40, 91];
+    let handle = thread::spawn(move || {
+        let total: u32 = marks.iter().sum();
+        total
+    });
+    println!("main keeps working");
+    let total = handle.join().unwrap();
+    println!("total = {total}");
+}`;
+
+export const quizMovedFail = `use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    let handle = thread::spawn(move || {
+        println!("{marks:?}");
+    });
+    println!("{marks:?}");
+    handle.join().unwrap();
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **thread** is, and **concurrency** versus **parallelism**
+- Starting a thread with **`thread::spawn`**, and waiting for it with **`join`**
+- Why the order of output from threads is **unpredictable**
+- Why the closure needs **`move`** (error **E0373**)
+- Getting a **result** back from a thread, and what happens when a thread **panics**
+- **Scoped threads** with `thread::scope`, which can borrow local data
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Thread** কী, আর **concurrency** বনাম **parallelism**
+- **`thread::spawn`** দিয়ে thread চালু করা, আর **`join`** দিয়ে তার জন্য অপেক্ষা
+- Thread-এর output-এর ক্রম কেন **আগে থেকে বলা যায় না**
+- Closure-এ কেন **`move`** লাগে (error **E0373**)
+- একটা thread থেকে **ফল** ফেরত পাওয়া, আর একটা thread **panic** করলে কী হয়
+- `thread::scope` দিয়ে **scoped thread**, যা local data ধার করতে পারে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You will use almost everything from earlier parts here. Closures and `move` (lesson 21) are how you give a thread its work. Ownership (lesson 9) decides who may use the data. `Arc` (lesson 33) shares read-only data between threads, and the `T: 'static` bound from lesson 31 reappears. Rust's famous promise, **fearless concurrency**, is simply these rules applied to threads.
+
+</En>
+<Bn>
+
+আগের part-গুলোর প্রায় সবকিছু এখানে কাজে লাগবে। Closure আর `move` (lesson 21) দিয়েই একটা thread-কে তার কাজ দেন। Ownership (lesson 9) ঠিক করে কে data ব্যবহার করতে পারবে। `Arc` (lesson 33) thread-এর মধ্যে শুধু-পড়া data ভাগ করে, আর lesson 31-এর `T: 'static` bound আবার ফিরে আসে। Rust-এর বিখ্যাত প্রতিশ্রুতি, **fearless concurrency**, আসলে thread-এ এই নিয়মগুলোরই প্রয়োগ।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="What is a thread?" bn="Thread কী?" />
+
+<En>
+
+So far every program did one thing at a time, top to bottom. A **thread** is an independent line of work inside your program, with **its own stack** but sharing the same heap. The operating system switches between threads very quickly, and on a computer with several CPU cores, threads can run truly at the same moment.
+
+- **Concurrency**: several tasks are *in progress* at once (they may take turns).
+- **Parallelism**: several tasks are *running at the same instant*, on different cores.
+
+Threads give you both: concurrency always, parallelism when there are free cores. `std::thread::available_parallelism()` tells you how many cores your program can use.
+
+</En>
+<Bn>
+
+এখন পর্যন্ত প্রতিটা program একবারে একটা কাজ করেছে, ওপর থেকে নিচে। **Thread** হলো আপনার program-এর ভেতরে একটা স্বাধীন কাজের ধারা, যার **নিজের stack** আছে, কিন্তু heap ভাগ করে। Operating system খুব দ্রুত thread-গুলোর মধ্যে পালা বদলায়, আর কয়েকটা CPU core-ওয়ালা computer-এ thread-গুলো সত্যিই একই মুহূর্তে চলতে পারে।
+
+- **Concurrency**: কয়েকটা কাজ একসাথে *চলমান* (পালা করে চলতে পারে)।
+- **Parallelism**: কয়েকটা কাজ *একই মুহূর্তে চলছে*, আলাদা core-এ।
+
+Thread দুটোই দেয়: concurrency সবসময়, আর ফাঁকা core থাকলে parallelism। `std::thread::available_parallelism()` বলে দেয় আপনার program কতগুলো core ব্যবহার করতে পারে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A program with one thread is a **kitchen with one cook**: chop, then boil, then fry. Threads are **more cooks** in the same kitchen. They can work on different dishes at once and finish sooner, but they share the same fridge and stove (the heap). If two cooks grab the same pan at the same time, there is chaos. Rust's rules are the kitchen manager who makes sure that never happens.
+
+</En>
+<Bn>
+
+এক thread-এর program হলো **এক রাঁধুনির রান্নাঘর**: কাটো, তারপর সেদ্ধ করো, তারপর ভাজো। Thread মানে একই রান্নাঘরে **আরও রাঁধুনি**। তারা একসাথে আলাদা পদে কাজ করে তাড়াতাড়ি শেষ করতে পারে, কিন্তু একই ফ্রিজ আর চুলা (heap) ভাগ করে। দুজন রাঁধুনি একই সময়ে একই কড়াই ধরলে বিশৃঙ্খলা। Rust-এর নিয়ম হলো রান্নাঘরের সেই ব্যবস্থাপক, যিনি নিশ্চিত করেন এমনটা কখনো হবে না।
+
+</Bn>
+</Note>
+
+<H2 id="spawn" en="spawn and join" bn="spawn আর join" />
+
+<En>
+
+`thread::spawn` takes a closure and runs it on a new thread. It returns immediately with a **`JoinHandle`**, and the main thread carries on. Later, `handle.join()` **waits** until that thread is finished and gives back whatever the closure returned:
+
+</En>
+<Bn>
+
+`thread::spawn` একটা closure নিয়ে নতুন একটা thread-এ চালায়। এটা সঙ্গে সঙ্গে একটা **`JoinHandle`** ফেরত দেয়, আর main thread চলতে থাকে। পরে `handle.join()` ওই thread শেষ না হওয়া পর্যন্ত **অপেক্ষা করে**, আর closure যা ফেরত দিয়েছিল, তা ফেরত দেয়:
+
+</Bn>
+
+<Figure caption={{ en: 'Two threads, two stacks. The marks move to the new thread.', bn: 'দুটো thread, দুটো stack। নম্বরগুলো নতুন thread-এ move হয়।' }} hint={{ en: 'Each thread has its own stack; the Vec\'s buffer on the heap changes owner.', bn: 'প্রতিটা thread-এর নিজের stack; heap-এর Vec buffer-এর মালিক বদলায়।' }}>
+<CodeTrace
+  code={spawnCode}
+  steps={[
+    { line: 4, note: { en: 'One thread so far: main.', bn: 'এখন পর্যন্ত একটাই thread: main।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 4', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40', '91'], state: 'new' }] },
+    { line: [5, 8], title: 'thread::spawn(move ||…)', note: { en: 'A second thread starts with its own stack. move hands ownership of marks to the closure, so main can no longer use it. main gets a JoinHandle.', bn: 'নিজের stack নিয়ে দ্বিতীয় একটা thread শুরু হয়। move marks-এর ownership closure-কে দিয়ে দেয়, তাই main আর এটা ব্যবহার করতে পারে না। main পায় একটা JoinHandle।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'moved', state: 'dead' }, { name: 'handle', type: 'JoinHandle<u32>', value: 'thread 2', state: 'new' }] }, { fn: 'closure (thread 2)', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 4', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40', '91'] }] },
+    { line: [9, 6, 7], title: { en: 'Both run at once', bn: 'দুজনেই একসাথে চলে' }, tone: 'ok', note: { en: 'main prints while thread 2 adds up the marks. Which finishes first is up to the operating system.', bn: 'Thread 2 নম্বর যোগ করার সময় main print করে। কে আগে শেষ করবে, তা operating system-এর ব্যাপার।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'handle', type: 'JoinHandle<u32>', value: 'thread 2' }] }, { fn: 'closure (thread 2)', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 4', to: 'h1' }, { name: 'total', type: 'u32', value: '288', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40', '91'] }], print: 'main keeps working\n' },
+    { line: 10, title: 'join', note: { en: 'main waits here until thread 2 is done. Thread 2 returns 288, its marks Vec is dropped, and its stack disappears. join gives Ok(288).', bn: 'Thread 2 শেষ না হওয়া পর্যন্ত main এখানে অপেক্ষা করে। Thread 2 ফেরত দেয় 288, তার marks Vec drop হয়, আর তার stack মিলিয়ে যায়। join দেয় Ok(288)।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'total', type: 'u32', value: '288', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40', '91'], state: 'dead' }] },
+    { line: 11, tone: 'ok', note: { en: 'The result travelled from one thread to another through join.', bn: 'ফলটা join-এর পথ ধরে এক thread থেকে আরেক thread-এ পৌঁছেছে।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'total', type: 'u32', value: '288' }] }], print: 'total = 288\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+When threads print, their lines can mix in any order. This program has both threads print three steps, pausing 10 ms between each:
+
+```rust
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let handle = thread::spawn(|| {
+        for i in 1..=3 {
+            println!("helper: step {i}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    for i in 1..=3 {
+        println!("main: step {i}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    handle.join().unwrap();
+}
+```
+
+One real run:
+
+```text
+main: step 1
+helper: step 1
+main: step 2
+helper: step 2
+main: step 3
+helper: step 3
+```
+
+Another computer, or a busier moment, may give a different order. **Never rely on thread timing.** If order matters, you must arrange it with `join`, channels (lesson 37) or locks (lesson 38).
+
+One more rule: when `main` returns, the whole program ends, and **any threads still running are stopped**. Without the final `join`, the helper might never finish its steps.
+
+</En>
+<Bn>
+
+Thread-গুলো print করলে তাদের লাইন যেকোনো ক্রমে মিশে যেতে পারে। এই program-এ দুটো thread-ই তিনটে ধাপ print করে, প্রতিটার মাঝে 10 ms থামে:
+
+```rust
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let handle = thread::spawn(|| {
+        for i in 1..=3 {
+            println!("helper: step {i}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    for i in 1..=3 {
+        println!("main: step {i}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    handle.join().unwrap();
+}
+```
+
+একবার আসলে চালিয়ে:
+
+```text
+main: step 1
+helper: step 1
+main: step 2
+helper: step 2
+main: step 3
+helper: step 3
+```
+
+অন্য computer-এ, বা ব্যস্ত কোনো মুহূর্তে, ক্রম আলাদা হতে পারে। **কখনো thread-এর সময়ের ওপর ভরসা করবেন না।** ক্রম গুরুত্বপূর্ণ হলে `join`, channel (lesson 37) বা lock (lesson 38) দিয়ে সাজাতে হবে।
+
+আরও একটা নিয়ম: `main` ফিরলেই পুরো program শেষ, আর **তখনো চলতে থাকা যেকোনো thread থামিয়ে দেওয়া হয়**। শেষের `join` না থাকলে helper হয়তো তার ধাপগুলো কখনো শেষই করত না।
+
+</Bn>
+
+<H2 id="move" en="Why the closure needs move" bn="Closure-এ কেন move লাগে" />
+
+<En>
+
+Leave out `move`, and the closure only **borrows** `marks`:
+
+```text
+error[E0373]: closure may outlive the current function, but it borrows `marks`, which is owned by the current function
+ --> src/main.rs:5:32
+  |
+5 |     let handle = thread::spawn(|| {
+  |                                ^^ may outlive borrowed value `marks`
+6 |         println!("{marks:?}");
+  |                    ----- `marks` is borrowed here
+  |
+note: function requires argument type to outlive `'static`
+help: to force the closure to take ownership of `marks` (and any other referenced variables), use the `move` keyword
+  |
+5 |     let handle = thread::spawn(move || {
+  |                                ++++
+```
+
+The new thread might keep running after `main` (or whatever function spawned it) has finished and dropped `marks`. A borrow would then dangle. So `thread::spawn` demands a `'static` closure: one that owns everything it uses (lesson 31). `move` does exactly that. The price: after the move, the spawning thread can no longer use `marks`. To let **several** threads read the same data, give each one an `Arc` clone (lesson 33).
+
+</En>
+<Bn>
+
+`move` বাদ দিলে closure শুধু `marks` **ধার করে**:
+
+```text
+error[E0373]: closure may outlive the current function, but it borrows `marks`, which is owned by the current function
+ --> src/main.rs:5:32
+  |
+5 |     let handle = thread::spawn(|| {
+  |                                ^^ may outlive borrowed value `marks`
+6 |         println!("{marks:?}");
+  |                    ----- `marks` is borrowed here
+  |
+note: function requires argument type to outlive `'static`
+help: to force the closure to take ownership of `marks` (and any other referenced variables), use the `move` keyword
+  |
+5 |     let handle = thread::spawn(move || {
+  |                                ++++
+```
+
+`main` (বা যে function thread চালু করেছে) শেষ হয়ে `marks` drop করার পরেও নতুন thread চলতে পারে। তখন ধারটা ঝুলে থাকত। তাই `thread::spawn` একটা `'static` closure চায়: যা ব্যবহার করে তার সবকিছুর মালিক (lesson 31)। `move` ঠিক এটাই করে। দাম: move-এর পরে চালু-করা thread আর `marks` ব্যবহার করতে পারে না। **কয়েকটা** thread-কে একই data পড়তে দিতে প্রত্যেককে একটা করে `Arc` clone দিন (lesson 33)।
+
+</Bn>
+
+<H2 id="panic" en="When a thread panics" bn="একটা thread panic করলে" />
+
+<En>
+
+A panic in a spawned thread stops **only that thread**. Its panic message is printed, and `join` returns `Err` instead of `Ok`, so the main thread can decide what to do:
+
+```rust
+use std::thread;
+
+fn main() {
+    let h = thread::spawn(|| {
+        let v: Vec<u32> = Vec::new();
+        v[0]
+    });
+    match h.join() {
+        Ok(n) => println!("got {n}"),
+        Err(_) => println!("the helper thread panicked, main is fine"),
+    }
+}
+```
+
+```text
+thread '<unnamed>' (17490) panicked at src/main.rs:6:10:
+index out of bounds: the len is 0 but the index is 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+the helper thread panicked, main is fine
+```
+
+`<unnamed>` is the thread's name: spawned threads have none unless you give one with `thread::Builder`. Calling `.unwrap()` on `join` (as most examples do) means "if the helper panicked, panic here too", which is a fine default.
+
+</En>
+<Bn>
+
+Spawn করা thread-এ panic থামায় **শুধু ওই thread-টাকে**। তার panic-বার্তা print হয়, আর `join` `Ok`-এর বদলে `Err` ফেরত দেয়, তাই main thread ঠিক করতে পারে কী করবে:
+
+```rust
+use std::thread;
+
+fn main() {
+    let h = thread::spawn(|| {
+        let v: Vec<u32> = Vec::new();
+        v[0]
+    });
+    match h.join() {
+        Ok(n) => println!("got {n}"),
+        Err(_) => println!("the helper thread panicked, main is fine"),
+    }
+}
+```
+
+```text
+thread '<unnamed>' (17490) panicked at src/main.rs:6:10:
+index out of bounds: the len is 0 but the index is 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+the helper thread panicked, main is fine
+```
+
+`<unnamed>` হলো thread-এর নাম: `thread::Builder` দিয়ে নাম না দিলে spawn করা thread-এর কোনো নাম থাকে না। `join`-এ `.unwrap()` ডাকা (বেশিরভাগ উদাহরণ যেমন করে) মানে "helper panic করলে এখানেও panic করো", যা একটা ভালো default।
+
+</Bn>
+
+<H2 id="scope" en="Scoped threads: borrowing is allowed" bn="Scoped thread: ধার করা চলে" />
+
+<En>
+
+`move` and `Arc` are needed because a spawned thread **might** outlive the function. **`thread::scope`** removes that "might": every thread spawned inside the scope is **guaranteed to finish before the scope ends**. So the threads may simply borrow local data, with no `move` and no `Arc`:
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40, 91, 64, 30];
+    let (left, right) = marks.split_at(marks.len() / 2);
+    let (a, b) = thread::scope(|s| {
+        let h1 = s.spawn(|| left.iter().sum::<u32>());
+        let h2 = s.spawn(|| right.iter().sum::<u32>());
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+    println!("{a} + {b} = {}", a + b);
+    println!("marks still here: {}", marks.len());
+}
+```
+
+This prints `197 + 185 = 382` and `marks still here: 6`. Each half is added on its own thread, both threads only **read** borrowed slices (lesson 11), and `marks` is still usable afterwards. The borrow checker still applies: two scoped threads may not both mutably borrow the same thing.
+
+</En>
+<Bn>
+
+`move` আর `Arc` লাগে, কারণ spawn করা thread function-এর চেয়ে বেশি বাঁচতে **পারে**। **`thread::scope`** এই "পারে"-টা সরিয়ে দেয়: scope-এর ভেতরে spawn করা প্রতিটা thread **scope শেষ হওয়ার আগে শেষ হবেই**, নিশ্চিত। তাই thread-গুলো সোজাসুজি local data ধার করতে পারে, কোনো `move` বা `Arc` ছাড়াই:
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40, 91, 64, 30];
+    let (left, right) = marks.split_at(marks.len() / 2);
+    let (a, b) = thread::scope(|s| {
+        let h1 = s.spawn(|| left.iter().sum::<u32>());
+        let h2 = s.spawn(|| right.iter().sum::<u32>());
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+    println!("{a} + {b} = {}", a + b);
+    println!("marks still here: {}", marks.len());
+}
+```
+
+এটা print করে `197 + 185 = 382` আর `marks still here: 6`। প্রতিটা অর্ধেক যোগ হয় নিজের thread-এ, দুটো thread-ই শুধু ধার করা slice **পড়ে** (lesson 11), আর পরেও `marks` ব্যবহার করা যায়। Borrow checker তবুও খাটে: দুটো scoped thread একই জিনিস একসাথে mutable ধার করতে পারে না।
+
+</Bn>
+
+<Figure caption={{ en: 'Two ways to start threads.', bn: 'Thread চালু করার দুই উপায়।' }}>
+  <Compare sides={[
+    {
+      title: 'thread::spawn',
+      tag: "'static",
+      tone: 'good',
+      points: [
+        { en: 'The thread may outlive the function', bn: 'Thread function-এর চেয়ে বেশি বাঁচতে পারে' },
+        { en: 'Needs move (owned data) or Arc to share', bn: 'move (নিজস্ব data) বা ভাগের জন্য Arc লাগে' },
+        { en: 'Good for long-running background work', bn: 'অনেকক্ষণ চলা পেছনের কাজের জন্য ভালো' },
+      ],
+    },
+    {
+      title: 'thread::scope',
+      tag: { en: 'scoped', bn: 'scoped' },
+      tone: 'good',
+      points: [
+        { en: 'All threads end before the scope ends', bn: 'Scope শেষের আগেই সব thread শেষ' },
+        { en: 'May borrow local variables directly', bn: 'Local variable সরাসরি ধার করতে পারে' },
+        { en: 'Good for "split the work, combine the results"', bn: '"কাজ ভাগ করো, ফল জোড়ো"-র জন্য ভালো' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Figure caption={{ en: 'The typical shape of parallel work.', bn: 'সমান্তরাল কাজের সাধারণ আকার।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Split', bn: 'ভাগ' }, sub: 'split_at, chunks', note: { en: 'Divide the data into independent pieces.', bn: 'Data-কে স্বাধীন কয়েকটা টুকরোয় ভাগ করুন।' } },
+    { title: { en: 'Spawn', bn: 'Spawn' }, sub: { en: 'one thread per piece', bn: 'প্রতি টুকরোয় একটা thread' }, note: { en: 'Each thread works on its own piece, with no sharing of mutable data.', bn: 'প্রতিটা thread নিজের টুকরোয় কাজ করে, mutable data ভাগ না করে।' } },
+    { title: 'Join', sub: { en: 'wait for all', bn: 'সবার জন্য অপেক্ষা' }, note: { en: 'Collect each thread\'s result.', bn: 'প্রতিটা thread-এর ফল সংগ্রহ করুন।' } },
+    { title: { en: 'Combine', bn: 'জোড়া' }, sub: 'sum, merge', tone: 'ok', note: { en: 'Add up or merge the partial results into the final answer.', bn: 'আংশিক ফলগুলো যোগ বা জুড়ে চূড়ান্ত উত্তর বানান।' } },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting to `join`.** When `main` ends, unfinished threads are killed mid-work.
+- **Expecting a fixed order.** Thread output interleaves differently from run to run.
+- **Using a variable after moving it into a thread.** Error E0382, "borrow of moved value". Clone it first, or use `Arc`, or use `thread::scope`.
+- **One thread per tiny task.** Starting a thread costs time and memory (each has its own stack). For thousands of small jobs, use a fixed set of worker threads (lesson 37) or async (Part 11).
+- **Trying to share mutable data directly.** Rust will refuse. Lesson 38 shows `Mutex`.
+
+</En>
+<Bn>
+
+- **`join` ভুলে যাওয়া।** `main` শেষ হলে অসমাপ্ত thread মাঝপথে মেরে ফেলা হয়।
+- **নির্দিষ্ট ক্রম আশা করা।** প্রতিবার চালালে thread-এর output আলাদাভাবে মেশে।
+- **Thread-এ move করার পরে variable ব্যবহার।** Error E0382, "borrow of moved value"। আগে clone করুন, বা `Arc` নিন, বা `thread::scope` ব্যবহার করুন।
+- **প্রতিটা ছোট কাজে একটা thread।** Thread চালু করতে সময় আর memory লাগে (প্রত্যেকের নিজের stack)। হাজারটা ছোট কাজের জন্য নির্দিষ্ট কয়েকটা worker thread (lesson 37) বা async (Part 11) ব্যবহার করুন।
+- **সরাসরি mutable data ভাগের চেষ্টা।** Rust রাজি হবে না। Lesson 38 দেখায় `Mutex`।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Spawn three threads in a loop. Thread `i` (for `i` = 1, 2, 3) returns `i * i`. Keep the `JoinHandle`s in a `Vec`, join them all, and print the sum of the results (`14`). Why does the closure need `move` here, even though `i` is just a number?
+
+</En>
+<Bn>
+
+একটা loop-এ তিনটে thread spawn করুন। Thread `i` (`i` = 1, 2, 3-এর জন্য) ফেরত দেয় `i * i`। `JoinHandle`-গুলো একটা `Vec`-এ রাখুন, সবগুলো join করুন, আর ফলগুলোর যোগফল print করুন (`14`)। `i` শুধু একটা সংখ্যা হলেও closure-এ এখানে `move` কেন লাগে?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::thread;
+
+fn main() {
+    let mut handles = Vec::new();
+    for i in 1..=3 {
+        handles.push(thread::spawn(move || i * i));
+    }
+    let mut sum = 0;
+    for h in handles {
+        sum += h.join().unwrap();
+    }
+    println!("{sum}");
+}
+```
+
+Without `move`, the closure would **borrow** `i`, and `i` changes (and disappears) as the loop continues, possibly before the thread runs. With `move`, each thread gets its **own copy** of `i` (an `i32` is `Copy`, so moving it just copies it).
+
+</En>
+<Bn>
+
+```rust
+use std::thread;
+
+fn main() {
+    let mut handles = Vec::new();
+    for i in 1..=3 {
+        handles.push(thread::spawn(move || i * i));
+    }
+    let mut sum = 0;
+    for h in handles {
+        sum += h.join().unwrap();
+    }
+    println!("{sum}");
+}
+```
+
+`move` ছাড়া closure `i`-কে **ধার করত**, আর loop এগোনোর সাথে সাথে `i` বদলায় (আর হারিয়ে যায়), হয়তো thread চলার আগেই। `move` দিলে প্রতিটা thread পায় `i`-এর **নিজের copy** (একটা `i32` `Copy`, তাই move করা মানে শুধু copy)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+This program fails to compile with E0382. Explain why, then give **two** different fixes.
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    let handle = thread::spawn(move || {
+        println!("{marks:?}");
+    });
+    println!("{marks:?}"); // error: E0382
+    handle.join().unwrap();
+}
+```
+
+</En>
+<Bn>
+
+এই program E0382 দিয়ে compile ব্যর্থ হয়। কেন, ব্যাখ্যা করুন, তারপর **দুটো** আলাদা সমাধান দিন।
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    let handle = thread::spawn(move || {
+        println!("{marks:?}");
+    });
+    println!("{marks:?}"); // error: E0382
+    handle.join().unwrap();
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+`move` gave `marks` to the new thread, so `main` no longer owns it. **Fix 1:** give the thread a clone: `let copy = marks.clone();` before spawning, and use `copy` inside. **Fix 2:** use a scoped thread, which may borrow:
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    thread::scope(|s| {
+        s.spawn(|| println!("{marks:?}"));
+    });
+    println!("{marks:?}");
+}
+```
+
+A third option, `Arc`, is best when many long-lived threads must share the same large data.
+
+</En>
+<Bn>
+
+`move` `marks`-কে নতুন thread-কে দিয়ে দিয়েছে, তাই `main` আর এর মালিক নয়। **সমাধান ১:** thread-কে একটা clone দিন: spawn-এর আগে `let copy = marks.clone();`, আর ভেতরে `copy` ব্যবহার করুন। **সমাধান ২:** একটা scoped thread ব্যবহার করুন, যা ধার করতে পারে:
+
+```rust
+use std::thread;
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    thread::scope(|s| {
+        s.spawn(|| println!("{marks:?}"));
+    });
+    println!("{marks:?}");
+}
+```
+
+তৃতীয় পথ, `Arc`, সবচেয়ে ভালো যখন অনেকক্ষণ চলা অনেকগুলো thread-কে একই বড় data ভাগ করতে হয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Count the words of a four-line text in parallel: one scoped thread per line, each returning `line.split_whitespace().count()`, then add the results. For the text below it should print `4 lines, 14 words`.
+
+```text
+Rust is fast
+Rust is safe
+Threads run together
+and the compiler checks them
+```
+
+</En>
+<Bn>
+
+চার লাইনের একটা লেখার শব্দ সমান্তরালে গুনুন: প্রতি লাইনে একটা scoped thread, প্রত্যেকে ফেরত দেয় `line.split_whitespace().count()`, তারপর ফলগুলো যোগ করুন। নিচের লেখার জন্য print হওয়া উচিত `4 lines, 14 words`।
+
+```text
+Rust is fast
+Rust is safe
+Threads run together
+and the compiler checks them
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::thread;
+
+fn main() {
+    let text = "Rust is fast\nRust is safe\nThreads run together\nand the compiler checks them";
+    let lines: Vec<&str> = text.lines().collect();
+    let total: usize = thread::scope(|s| {
+        let handles: Vec<_> = lines
+            .iter()
+            .map(|line| s.spawn(move || line.split_whitespace().count()))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    println!("{} lines, {total} words", lines.len());
+}
+```
+
+Two details matter. `collect()` the handles **first**: if you joined inside the same `map`, each thread would be joined before the next one starts, and nothing would run in parallel. And `move` here moves only the small `&&str` reference into each closure (one per line), which is allowed because it borrows data that outlives the scope.
+
+</En>
+<Bn>
+
+```rust
+use std::thread;
+
+fn main() {
+    let text = "Rust is fast\nRust is safe\nThreads run together\nand the compiler checks them";
+    let lines: Vec<&str> = text.lines().collect();
+    let total: usize = thread::scope(|s| {
+        let handles: Vec<_> = lines
+            .iter()
+            .map(|line| s.spawn(move || line.split_whitespace().count()))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    println!("{} lines, {total} words", lines.len());
+}
+```
+
+দুটো খুঁটিনাটি গুরুত্বপূর্ণ। Handle-গুলো **আগে** `collect()` করুন: একই `map`-এর ভেতরে join করলে পরেরটা শুরুর আগেই প্রতিটা thread join হয়ে যেত, আর কিছুই সমান্তরালে চলত না। আর এখানে `move` প্রতিটা closure-এ (প্রতি লাইনে একটা) শুধু ছোট্ট `&&str` reference-টা move করে, যা চলে, কারণ এটা এমন data ধার করে, যা scope-এর চেয়ে বেশি বাঁচে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizMovedFail}
+  options={[
+    { en: 'marks was moved into the thread, so main cannot print it', bn: 'marks thread-এ move হয়ে গেছে, তাই main এটা print করতে পারে না' },
+    { en: 'Two threads cannot print at the same time', bn: 'দুটো thread একসাথে print করতে পারে না' },
+    { en: 'join must come before println!', bn: 'println!-এর আগে join আসতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0382: borrow of moved value. Even joining first would not help: the Vec belongs to the thread and is dropped when it ends.', bn: 'Error E0382: borrow of moved value। আগে join করলেও কাজ হতো না: Vec thread-এর, আর thread শেষ হলে drop হয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does handle.join() return if the thread panicked?', bn: 'Thread panic করলে handle.join() কী ফেরত দেয়?' }}
+  options={[
+    { en: 'An Err, while the main thread keeps running', bn: 'একটা Err, আর main thread চলতে থাকে' },
+    { en: 'Nothing: the whole program has already crashed', bn: 'কিছুই না: পুরো program আগেই ভেঙে পড়েছে' },
+    { en: 'Ok with a default value', bn: 'একটা default value-সহ Ok' },
+  ]}
+  answer={0}
+  why={{ en: 'A panic stops only its own thread. join reports it as Err, and .unwrap() on that would panic in main.', bn: 'Panic শুধু নিজের thread থামায়। join এটা Err হিসেবে জানায়, আর তার ওপর .unwrap() main-এ panic করাত।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why may threads in thread::scope borrow local variables without move?', bn: 'thread::scope-এর thread কেন move ছাড়াই local variable ধার করতে পারে?' }}
+  options={[
+    { en: 'All of them are guaranteed to finish before the scope ends', bn: 'Scope শেষের আগে তাদের সবার শেষ হওয়া নিশ্চিত' },
+    { en: 'Scoped threads copy all the data first', bn: 'Scoped thread আগে সব data copy করে নেয়' },
+    { en: 'Scoped threads run one after another, not in parallel', bn: 'Scoped thread একটার পর একটা চলে, সমান্তরালে নয়' },
+  ]}
+  answer={0}
+  why={{ en: 'thread::scope joins every thread before returning, so no borrow can outlive the data.', bn: 'thread::scope ফেরার আগে প্রতিটা thread join করে, তাই কোনো ধার data-র চেয়ে বেশি বাঁচতে পারে না।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A thread is an independent line of work with its own stack; threads share the heap.
+- `thread::spawn(closure)` starts one and returns a `JoinHandle`; `join()` waits and returns `Result<T>` with the closure's value (or `Err` if it panicked).
+- Thread order is unpredictable; when `main` ends, unfinished threads are stopped.
+- `spawn` needs a `'static` closure: use `move` to give it owned data, and `Arc` to share.
+- `thread::scope` guarantees threads finish inside the scope, so they may borrow local data.
+
+</En>
+<Bn>
+
+- Thread হলো নিজের stack-সহ একটা স্বাধীন কাজের ধারা; thread-গুলো heap ভাগ করে।
+- `thread::spawn(closure)` একটা চালু করে আর একটা `JoinHandle` ফেরত দেয়; `join()` অপেক্ষা করে আর closure-এর value-সহ `Result<T>` ফেরত দেয় (panic করলে `Err`)।
+- Thread-এর ক্রম আগে থেকে বলা যায় না; `main` শেষ হলে অসমাপ্ত thread থামানো হয়।
+- `spawn`-এর লাগে `'static` closure: নিজস্ব data দিতে `move`, ভাগ করতে `Arc`।
+- `thread::scope` নিশ্চিত করে thread-গুলো scope-এর ভেতরেই শেষ হবে, তাই local data ধার করতে পারে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** channels. Instead of sharing data, threads can **send** it to each other, like passing notes. "Do not communicate by sharing memory; share memory by communicating."
+
+</En>
+<Bn>
+
+**পরের lesson:** channel। Data ভাগ না করে thread-গুলো একে অপরকে data **পাঠাতে** পারে, চিরকুট দেওয়া-নেওয়ার মতো। "Memory ভাগ করে যোগাযোগ কোরো না; যোগাযোগ করে memory ভাগ করো।"
+
+</Bn>

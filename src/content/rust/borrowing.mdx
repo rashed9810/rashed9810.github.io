@@ -1,0 +1,615 @@
+---
+title: 'Borrowing: & and &mut'
+titleBn: 'Borrowing: & আর &mut'
+summary: 'Use a value without taking it. Learn shared references (&) and mutable references (&mut), the one borrowing rule that makes data races impossible, how long a borrow really lasts, and why Rust never lets a reference dangle.'
+summaryBn: 'Value নিয়ে না নিয়েই ব্যবহার করুন। Shared reference (&) আর mutable reference (&mut) শিখবেন, data race অসম্ভব করে দেওয়া borrowing-এর একমাত্র নিয়মটা, একটা borrow আসলে কতক্ষণ টেকে, আর Rust কেন কখনো reference-কে ঝুলে থাকতে দেয় না।'
+description: 'Rust borrowing and references explained for beginners in English and Bangla: & and &mut, the many-readers-or-one-writer rule, non-lexical lifetimes, dangling references, with memory animations, real compiler errors, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const lendCode = `fn count(s: &String) -> usize {
+    s.chars().count()
+}
+
+fn main() {
+    let name = String::from("Rina");
+    let n = count(&name);
+    println!("{name} has {n} letters");
+}`;
+
+export const mutCode = `fn add_mark(s: &mut String) {
+    s.push('!');
+}
+
+fn main() {
+    let mut name = String::from("Rina");
+    add_mark(&mut name);
+    add_mark(&mut name);
+    println!("{name}");
+}`;
+
+export const pushFail = `fn main() {
+    let mut list = vec![1, 2, 3];
+    let first = &list[0];
+    list.push(4);
+    println!("{first}");
+}`;
+
+export const nllCode = `fn main() {
+    let mut s = String::from("hi");
+    let r = &s;
+    println!("{r}"); // {last use of r|r-এর শেষ ব্যবহার}
+    s.push('!'); // {fine now|এখন ঠিক আছে}
+    println!("{s}");
+}`;
+
+export const quizBorrow = `fn main() {
+    let mut s = String::from("a");
+    let r1 = &s;
+    let r2 = &s;
+    println!("{r1} {r2}");
+    let w = &mut s;
+    w.push('b');
+    println!("{s}");
+}`;
+
+export const quizFnFail = `fn len(s: String) -> usize {
+    s.len()
+}
+
+fn main() {
+    let s = String::from("hello");
+    let n = len(s);
+    println!("{s} {n}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **reference** is: a pointer that is guaranteed to be valid
+- How to **borrow** a value with `&` (look, don't touch) and `&mut` (change it)
+- **The borrowing rule**: many readers *or* one writer, never both at once
+- Why that rule prevents a whole family of bugs, including data races
+- How long a borrow lasts (until its last use, not until the end of the block)
+- Why Rust never allows a **dangling** reference
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Reference** কী: এমন একটা pointer, যা বৈধ থাকার নিশ্চয়তা আছে
+- `&` দিয়ে (দেখো, ছুঁয়ো না) আর `&mut` দিয়ে (বদলাও) কীভাবে একটা value **borrow** করবেন
+- **Borrowing-এর নিয়ম**: অনেক পাঠক *অথবা* একজন লেখক, একসাথে দুটো কখনো না
+- এই নিয়ম কেন এক গোটা গোষ্ঠীর bug আটকায়, data race-সহ
+- একটা borrow কতক্ষণ টেকে (শেষ ব্যবহার পর্যন্ত, block-এর শেষ পর্যন্ত নয়)
+- Rust কেন কখনো **dangling** (ঝুলে থাকা) reference হতে দেয় না
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 9, passing a `String` to a function **moved** it, so you could not use it again unless the function handed it back. That was clumsy. Borrowing solves it: you let a function *use* your value while you stay the owner. You have actually been borrowing since lesson 7, when you wrote `read_line(&mut guess)`.
+
+</En>
+<Bn>
+
+Lesson 9-এ একটা `String` function-এ পাঠালে সেটা **move** হয়ে যেত, তাই function ফেরত না দিলে আর ব্যবহার করা যেত না। ব্যাপারটা ঝামেলার ছিল। Borrowing এর সমাধান: আপনি owner থেকেই একটা function-কে আপনার value *ব্যবহার* করতে দেন। আসলে lesson 7 থেকেই আপনি borrow করছেন, যখন `read_line(&mut guess)` লিখেছিলেন।
+
+</Bn>
+</Note>
+
+<H2 id="refs" en="References: borrowing to read" bn="Reference: পড়ার জন্য borrow" />
+
+<En>
+
+Put `&` in front of a value and you get a **reference** to it: `&name`. A reference is a pointer to the value, but with promises attached. The type of `&name` is `&String`, read as "a reference to a String".
+
+Creating a reference is called **borrowing**. The owner stays the owner. When the borrower is done, nothing is dropped, because the borrower never owned anything.
+
+</En>
+<Bn>
+
+একটা value-র সামনে `&` বসালে তার একটা **reference** পাবেন: `&name`। Reference হলো value-টার দিকে একটা pointer, তবে কিছু প্রতিশ্রুতিসহ। `&name`-এর type হলো `&String`, পড়া হয় "একটা String-এর reference"।
+
+Reference বানানোকে বলে **borrowing**। Owner owner-ই থাকে। ধার নেওয়া শেষ হলে কিছুই drop হয় না, কারণ যে ধার নিয়েছিল সে কখনো কিছুর মালিক ছিল না।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Borrowing is **lending a book to a friend**. You still own it. Your friend can read it, but should not scribble in it, and must give it back. Many friends can read copies of the same page at once, as long as nobody is editing it. If you want a friend to make corrections, you hand it to *one* friend, and nobody else reads it while they write.
+
+</En>
+<Bn>
+
+Borrowing হলো **বন্ধুকে একটা বই ধার দেওয়া**। বইয়ের মালিক এখনো আপনিই। বন্ধু পড়তে পারে, কিন্তু দাগাদাগি করবে না, আর ফেরত দিতেই হবে। কেউ যতক্ষণ লিখছে না, ততক্ষণ অনেক বন্ধু একসাথে একই পাতা পড়তে পারে। বন্ধুকে দিয়ে সংশোধন করাতে চাইলে বইটা দেন *একজনকে*, আর সে লেখার সময় অন্য কেউ পড়ে না।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'count borrows name. The reference s points at name in main\'s frame; name stays the owner and is still usable afterwards.', bn: 'count, name-কে borrow করে। Reference s দেখায় main-এর frame-এর name-এর দিকে; name owner-ই থাকে আর পরেও ব্যবহার করা যায়।' }} hint={{ en: 'Watch the arrow from s to name.', bn: 's থেকে name-এর দিকের তীরটা দেখুন।' }}>
+<CodeTrace
+  code={lendCode}
+  steps={[
+    { line: 6, note: { en: 'name owns "Rina" on the heap.', bn: 'name হলো heap-এ "Rina"-র owner।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 4', to: 'h1', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: [7, 1], title: { en: 'Borrow', bn: 'Borrow' }, note: { en: '&name makes a reference. count\'s parameter s is a &String: a pointer to name, not a new owner. Nothing moves.', bn: '&name একটা reference বানায়। count-এর parameter s হলো একটা &String: name-এর দিকে একটা pointer, নতুন owner নয়। কিছুই move হয় না।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 4', to: 'h1', state: 'borrowed' }] }, { fn: 'count', vars: [{ name: 's', type: '&String', ref: 'name', state: 'new', tag: { en: 'borrow', bn: 'borrow' } }] }] },
+    { line: 2, note: { en: 'Reading through the reference: 4 characters.', bn: 'Reference দিয়ে পড়া: ৪টা অক্ষর।' } },
+    { line: 3, tone: 'ok', title: { en: 'Borrow ends', bn: 'Borrow শেষ' }, note: { en: 'count returns 4. s goes away, but s owned nothing, so nothing is dropped. The book is back on your shelf.', bn: 'count ফেরত দেয় 4। s চলে যায়, কিন্তু s কিছুর owner ছিল না, তাই কিছুই drop হয় না। বই আবার আপনার তাকে।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 4', to: 'h1' }, { name: 'n', type: 'usize', value: '4', state: 'new' }] }] },
+    { line: 8, note: { en: 'name is still valid. Compare with lesson 9, where passing name would have moved it.', bn: 'name এখনো বৈধ। Lesson 9-এর সাথে মেলান, যেখানে name পাঠালে সেটা move হয়ে যেত।' }, print: 'Rina has 4 letters\n' },
+    { line: 9, tone: 'ok', note: { en: 'main ends; the owner name is dropped and the text is freed, once.', bn: 'main শেষ; owner name drop হয় আর লেখা ছাড়া পায়, একবার।' }, stack: [], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Notice the two sides of borrowing: the **function signature** says it wants a reference (`s: &String`), and the **call** says you are lending (`count(&name)`). Both are visible, so a reader always knows that `count` cannot take or change `name`.
+
+</En>
+<Bn>
+
+Borrowing-এর দুটো দিক খেয়াল করুন: **function signature** বলে সে একটা reference চায় (`s: &String`), আর **call** বলে আপনি ধার দিচ্ছেন (`count(&name)`)। দুটোই চোখে পড়ে, তাই পাঠক সবসময় জানে `count` না `name` নিয়ে নিতে পারে, না বদলাতে পারে।
+
+</Bn>
+
+<H2 id="mut" en="Mutable references: borrowing to change" bn="Mutable reference: বদলানোর জন্য borrow" />
+
+<En>
+
+A plain `&` reference is read-only. If you try `s.push('!')` through it, the compiler refuses. To let a function **change** your value, lend it a **mutable reference**, `&mut`. Three things must line up:
+
+1. The owner must be mutable: `let mut name`.
+2. The parameter type says so: `s: &mut String`.
+3. The call says so too: `add_mark(&mut name)`.
+
+</En>
+<Bn>
+
+সাধারণ `&` reference শুধু পড়ার জন্য। এর মাধ্যমে `s.push('!')` করতে গেলে compiler রাজি হয় না। Function-কে আপনার value **বদলাতে** দিতে চাইলে তাকে একটা **mutable reference**, `&mut`, ধার দিন। তিনটে জিনিস মিলতে হবে:
+
+1. Owner-কে mutable হতে হবে: `let mut name`।
+2. Parameter-এর type সেটা বলবে: `s: &mut String`।
+3. Call-ও সেটা বলবে: `add_mark(&mut name)`।
+
+</Bn>
+
+<Figure caption={{ en: 'add_mark gets a mutable borrow and changes name in place. Each call borrows, changes, and gives it back.', bn: 'add_mark একটা mutable borrow পেয়ে name-কে জায়গাতেই বদলায়। প্রতিটা call ধার নেয়, বদলায়, ফেরত দেয়।' }}>
+<CodeTrace
+  code={mutCode}
+  steps={[
+    { line: 6, note: { en: 'A mutable owner.', bn: 'একটা mutable owner।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 4', mut: true, to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: [7, 1], title: { en: 'Mutable borrow', bn: 'Mutable borrow' }, tone: 'warn', note: { en: 'While s holds &mut name, s is the only way to touch name. Even main must wait.', bn: 's যতক্ষণ &mut name ধরে আছে, name ছোঁয়ার একমাত্র পথ s। main-কেও অপেক্ষা করতে হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 4', mut: true, to: 'h1', state: 'borrowed' }] }, { fn: 'add_mark', vars: [{ name: 's', type: '&mut String', ref: 'name', state: 'new', tag: '&mut' }] }] },
+    { line: 2, note: { en: 'Changing the owner\'s String through the reference.', bn: 'Reference দিয়ে owner-এর String বদলানো।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 5', mut: true, to: 'h1', state: 'changed' }] }, { fn: 'add_mark', vars: [{ name: 's', type: '&mut String', ref: 'name', tag: '&mut' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a', '!'], state: 'changed' }] },
+    { line: 8, note: { en: 'The first borrow ended when add_mark returned, so a second one is fine.', bn: 'add_mark ফেরত যেতেই প্রথম borrow শেষ, তাই দ্বিতীয়টা নিতে সমস্যা নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: 'len 6', mut: true, to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a', '!', '!'], state: 'changed' }] },
+    { line: 9, tone: 'ok', note: { en: 'name was changed twice and is still owned by main.', bn: 'name দুবার বদলেছে আর এখনো main-এর মালিকানায়।' }, print: 'Rina!!\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="rule" en="The borrowing rule" bn="Borrowing-এর নিয়ম" />
+
+<En>
+
+At any moment, for a given value, you may have **either**:
+
+- **any number of shared references** (`&T`), **or**
+- **exactly one mutable reference** (`&mut T`),
+
+but **not both at the same time**. And every reference must always point to a valid value.
+
+That is the whole rule. People summarise it as **"many readers or one writer"**.
+
+</En>
+<Bn>
+
+যেকোনো মুহূর্তে, একটা নির্দিষ্ট value-র জন্য আপনার কাছে থাকতে পারে **হয়**:
+
+- **যত খুশি shared reference** (`&T`), **অথবা**
+- **ঠিক একটা mutable reference** (`&mut T`),
+
+কিন্তু **একই সময়ে দুটো নয়**। আর প্রতিটা reference-কে সবসময় একটা বৈধ value-র দিকে দেখাতে হবে।
+
+পুরো নিয়ম এটুকুই। সবাই একে সংক্ষেপে বলে **"অনেক পাঠক, নয়তো একজন লেখক"**।
+
+</Bn>
+
+<Figure caption={{ en: 'Two allowed situations. Mixing them is a compile error.', bn: 'দুটো অনুমোদিত পরিস্থিতি। মিশিয়ে ফেললে compile error।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Many readers', bn: 'অনেক পাঠক' },
+      tone: 'good',
+      flow: ['&s', '&s', '&s'],
+      points: [
+        { en: 'Any number of & at once', bn: 'একসাথে যত খুশি &' },
+        { en: 'Nobody can change the value meanwhile, not even the owner', bn: 'এর মধ্যে কেউ value বদলাতে পারে না, owner-ও না' },
+        { en: 'Safe because reading never disturbs reading', bn: 'নিরাপদ, কারণ পড়া কখনো পড়ায় বাধা দেয় না' },
+      ],
+    },
+    {
+      title: { en: 'One writer', bn: 'একজন লেখক' },
+      tone: 'neutral',
+      flow: ['&mut s'],
+      points: [
+        { en: 'Exactly one &mut', bn: 'ঠিক একটা &mut' },
+        { en: 'No & at the same time, and the owner waits', bn: 'একই সময়ে কোনো & নয়, owner-ও অপেক্ষা করে' },
+        { en: 'Safe because nobody can see a half-finished change', bn: 'নিরাপদ, কারণ কেউ অর্ধেক-শেষ বদল দেখতে পায় না' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="why">
+<En>
+
+Why so strict? Look at a real bug this prevents. You take a reference to the first item of a list, then push a new item. If the list was full, `push` moves all items to a bigger heap block (just like the String growing in lesson 8) and frees the old one. Your reference now points at **freed memory**. In C++ this compiles and crashes later, sometimes. In Rust it does not compile:
+
+</En>
+<Bn>
+
+এত কড়া কেন? এটা যে আসল একটা bug আটকায়, সেটা দেখুন। একটা list-এর প্রথম জিনিসের reference নিলেন, তারপর নতুন একটা জিনিস push করলেন। List ভরা থাকলে `push` সব জিনিস একটা বড় heap খণ্ডে সরিয়ে নেয় (ঠিক lesson 8-এ String বড় হওয়ার মতো) আর পুরোনোটা ছেড়ে দেয়। আপনার reference এখন দেখাচ্ছে **ছেড়ে দেওয়া memory**-র দিকে। C++-এ এটা compile হয়ে পরে, কখনো কখনো, crash করে। Rust-এ compile-ই হয় না:
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'first is a reader. push needs a writer. Both at once breaks the rule, and the compiler explains exactly where.', bn: 'first একজন পাঠক। push-এর দরকার একজন লেখক। একসাথে দুটো নিয়ম ভাঙে, আর compiler ঠিক কোথায়, তা বুঝিয়ে দেয়।' }}>
+<CodeTrace
+  code={pushFail}
+  steps={[
+    { line: 2, note: { en: 'A Vec (a growable list, lesson 18) with room for exactly 3 items.', bn: 'একটা Vec (বাড়তে পারা list, lesson 18), ঠিক ৩টা জিনিসের জায়গাসহ।' }, stack: [{ fn: 'main', vars: [{ name: 'list', type: 'Vec<i32>', value: 'len 3 · cap 3', mut: true, to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['1', '2', '3'], state: 'new' }] },
+    { line: 3, note: { en: 'first borrows the first item: a pointer straight into the heap block.', bn: 'first প্রথম জিনিসটা borrow করে: সরাসরি heap খণ্ডের ভেতরে একটা pointer।' }, stack: [{ fn: 'main', vars: [{ name: 'list', type: 'Vec<i32>', value: 'len 3 · cap 3', mut: true, to: 'h1', state: 'borrowed' }, { name: 'first', type: '&i32', to: 'h1', state: 'new', tag: '&' }] }] },
+    { line: 4, tone: 'danger', title: { en: 'What would happen', bn: 'কী ঘটত' }, note: { en: 'push needs &mut list. If it ran, the Vec would move to a bigger block and free the old one, leaving first pointing at freed memory.', bn: 'push-এর দরকার &mut list। এটা চললে Vec বড় একটা খণ্ডে সরে গিয়ে পুরোনোটা ছেড়ে দিত, আর first দেখাত ছেড়ে দেওয়া memory-র দিকে।' }, stack: [{ fn: 'main', vars: [{ name: 'list', type: 'Vec<i32>', value: 'len 4 · cap 6', mut: true, to: 'h2', state: 'changed' }, { name: 'first', type: '&i32', to: 'h1', state: 'error', tag: { en: 'dangling!', bn: 'ঝুলন্ত!' } }] }], heap: [{ id: 'h1', cells: ['1', '2', '3'], state: 'dropped', label: { en: 'freed', bn: 'ছেড়ে দেওয়া' } }, { id: 'h2', cells: ['1', '2', '3', '4', '', ''], state: 'new' }] },
+    { line: [3, 4, 5], tone: 'danger', title: { en: 'error[E0502]', bn: 'error[E0502]' }, note: { en: 'So Rust refuses at compile time: a mutable borrow while an immutable one is still going to be used. Fix: use first before the push, or copy the number out with let first = list[0];.', bn: 'তাই Rust compile time-এই না বলে: একটা immutable borrow যখন পরেও ব্যবহার হবে, তখন mutable borrow। সমাধান: push-এর আগে first ব্যবহার করুন, নয়তো let first = list[0]; দিয়ে সংখ্যাটা copy করে নিন।' }, stack: [{ fn: 'main', vars: [{ name: 'list', type: 'Vec<i32>', value: 'len 3 · cap 3', mut: true, to: 'h1', state: 'borrowed' }, { name: 'first', type: '&i32', to: 'h1', tag: '&' }] }], heap: [{ id: 'h1', cells: ['1', '2', '3'] }], error: 'error[E0502]: cannot borrow `list` as mutable because it is also borrowed as immutable\n --> src/main.rs:4:5\n  |\n3 |     let first = &list[0];\n  |                  ---- immutable borrow occurs here\n4 |     list.push(4);\n  |     ^^^^^^^^^^^^ mutable borrow occurs here\n5 |     println!("{first}");\n  |                ----- immutable borrow later used here' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The same rule, applied across threads, is what makes **data races** impossible in Rust (lesson 36): a data race needs two threads touching the same data with at least one writing, and "many readers or one writer" forbids exactly that.
+
+</En>
+<Bn>
+
+এই একই নিয়ম thread-এর ক্ষেত্রে খাটিয়েই Rust-এ **data race** অসম্ভব করা হয় (lesson 36): data race হতে লাগে একই data-য় দুটো thread, যাদের অন্তত একটা লিখছে, আর "অনেক পাঠক, নয়তো একজন লেখক" ঠিক সেটাই নিষেধ করে।
+
+</Bn>
+
+<H2 id="nll" en="How long does a borrow last?" bn="একটা borrow কতক্ষণ টেকে?" />
+
+<En>
+
+A borrow lasts from where it is created **until its last use**, not until the end of the block. This is called *non-lexical lifetimes*. It means the following is fine, even though `r` and the `push` are in the same block:
+
+</En>
+<Bn>
+
+একটা borrow টেকে যেখানে তৈরি হয় সেখান থেকে **তার শেষ ব্যবহার পর্যন্ত**, block-এর শেষ পর্যন্ত নয়। একে বলে *non-lexical lifetimes*। এর মানে নিচেরটা ঠিকঠাক চলে, যদিও `r` আর `push` একই block-এ:
+
+</Bn>
+
+<Figure caption={{ en: 'The reader r is finished after line 4, so the writer on line 5 is allowed.', bn: 'পাঠক r-এর কাজ ৪ নম্বর লাইনেই শেষ, তাই ৫ নম্বর লাইনের লেখক অনুমতি পায়।' }}>
+<CodeTrace
+  code={nllCode}
+  steps={[
+    { line: 3, note: { en: 'r borrows s.', bn: 'r, s-কে borrow করে।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'String', value: '"hi"', mut: true, state: 'borrowed' }, { name: 'r', type: '&String', ref: 's', state: 'new', tag: '&' }] }] },
+    { line: 4, note: { en: 'This is the last time r is used, so the borrow ends here.', bn: 'এখানেই শেষবার r ব্যবহার হয়, তাই borrow এখানেই শেষ।' }, print: 'hi\n' },
+    { line: 5, tone: 'ok', note: { en: 'No reader is still active, so mutating s is allowed.', bn: 'কোনো পাঠক আর সক্রিয় নেই, তাই s বদলানো চলে।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'String', value: '"hi!"', mut: true, state: 'changed' }, { name: 'r', type: '&String', value: 'done', state: 'dropped' }] }] },
+    { line: 6, print: 'hi!\n', note: { en: 'Done.', bn: 'শেষ।' } },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip">
+<En>
+
+When you hit a borrow error, read the three labels the compiler draws: where the first borrow **occurs**, where the conflicting borrow is, and where the first borrow is **later used**. Usually the fix is to move that later use earlier, or to finish with one borrow before starting the other.
+
+</En>
+<Bn>
+
+Borrow error পেলে compiler-এর আঁকা তিনটে label পড়ুন: প্রথম borrow কোথায় **ঘটেছে**, সংঘর্ষের borrow কোথায়, আর প্রথম borrow **পরে কোথায় ব্যবহার** হয়েছে। সাধারণত সমাধান হলো সেই পরের ব্যবহারটা আগে নিয়ে আসা, নয়তো একটা borrow শেষ করে তারপর অন্যটা শুরু করা।
+
+</Bn>
+</Note>
+
+<H2 id="dangling" en="No dangling references" bn="ঝুলন্ত reference নয়" />
+
+<En>
+
+A **dangling reference** points at something that no longer exists. Here is the classic attempt: a function makes a String and returns a reference to it.
+
+```rust
+fn make() -> &String { // error[E0106]: missing lifetime specifier
+    let s = String::from("hi");
+    &s // s is dropped when make ends!
+}
+```
+
+`s` is dropped at the end of `make`, so the reference would point at freed memory. Rust refuses, and its help line gives the right fix: **return the owned value** (`-> String`) instead of a reference. A function can only return a reference to something that lives *outside* it, such as one of its parameters. Lesson 12 explains exactly how the compiler tracks this.
+
+</En>
+<Bn>
+
+**Dangling reference** এমন কিছুর দিকে দেখায়, যা আর নেই। এই হলো ক্লাসিক চেষ্টাটা: একটা function একটা String বানিয়ে তার reference ফেরত দেয়।
+
+```rust
+fn make() -> &String { // error[E0106]: missing lifetime specifier
+    let s = String::from("hi");
+    &s // make শেষ হলেই s drop!
+}
+```
+
+`make`-এর শেষে `s` drop হয়, তাই reference দেখাত ছেড়ে দেওয়া memory-র দিকে। Rust রাজি হয় না, আর তার help লাইন সঠিক সমাধানটা দেয়: reference-এর বদলে **owned value ফেরত দিন** (`-> String`)। Function শুধু তার *বাইরে* বেঁচে থাকা কিছুর reference ফেরত দিতে পারে, যেমন তার কোনো parameter। Compiler এটা কীভাবে হিসাব রাখে, lesson 12 ঠিক সেটাই ব্যাখ্যা করবে।
+
+</Bn>
+
+<H2 id="choose" en="Which one should a function take?" bn="Function কোনটা নেবে?" />
+
+<En>
+
+When you write a function, pick the weakest kind of access that does the job:
+
+| Parameter | Meaning | Use when |
+|---|---|---|
+| `s: &String` (or better `&str`, lesson 11) | read-only borrow | you only need to look |
+| `s: &mut String` | exclusive, changeable borrow | you need to change the caller's value |
+| `s: String` | take ownership | you keep it (store it) or turn it into something else |
+
+Most functions only read, so `&` is the most common choice by far.
+
+</En>
+<Bn>
+
+Function লেখার সময় এমন সবচেয়ে কম ক্ষমতার access বাছুন, যাতে কাজ হয়ে যায়:
+
+| Parameter | মানে | কখন ব্যবহার করবেন |
+|---|---|---|
+| `s: &String` (বা আরও ভালো `&str`, lesson 11) | শুধু পড়ার borrow | শুধু দেখার দরকার হলে |
+| `s: &mut String` | একচেটিয়া, বদলানো যায় এমন borrow | caller-এর value বদলাতে হলে |
+| `s: String` | ownership নেওয়া | রেখে দেবেন (জমা রাখবেন) বা অন্য কিছুতে বদলে ফেলবেন |
+
+বেশিরভাগ function শুধু পড়ে, তাই `&`-ই সবচেয়ে বেশি ব্যবহৃত।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Forgetting mut on the owner', bn: 'Owner-এ mut দিতে ভুলে যাওয়া' }}>
+<En>
+
+`&mut name` requires `let mut name`. Otherwise: `error[E0596]: cannot borrow name as mutable, as it is not declared as mutable`, with a help line that adds the `mut` for you.
+
+</En>
+<Bn>
+
+`&mut name`-এর জন্য লাগে `let mut name`। নইলে: `error[E0596]: cannot borrow name as mutable, as it is not declared as mutable`, সাথে একটা help লাইন, যা আপনার হয়ে `mut` বসিয়ে দেখায়।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Two &mut at once', bn: 'একসাথে দুটো &mut' }}>
+<En>
+
+```rust
+let r1 = &mut s;
+let r2 = &mut s; // error[E0499]: cannot borrow `s` as mutable more than once at a time
+r1.push('!');
+```
+
+Finish with `r1` before creating `r2`, or put each in its own `{ }` block.
+
+</En>
+<Bn>
+
+```rust
+let r1 = &mut s;
+let r2 = &mut s; // error[E0499]: cannot borrow `s` as mutable more than once at a time
+r1.push('!');
+```
+
+`r2` বানানোর আগে `r1`-এর কাজ শেষ করুন, নয়তো প্রত্যেকটাকে আলাদা `{ }` block-এ রাখুন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Thinking & is slow or copies', bn: 'ভাবা যে & ধীর বা copy করে' }}>
+<En>
+
+A reference is just an address (8 bytes). All the rules are checked at compile time, so borrowing costs exactly as much as passing a pointer in C: nothing extra.
+
+</En>
+<Bn>
+
+Reference হলো শুধু একটা ঠিকানা (৮ byte)। সব নিয়ম compile time-এ যাচাই হয়, তাই borrow করার খরচ C-তে একটা pointer পাঠানোর সমান: বাড়তি কিছু নেই।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write `fn shout(s: &String)` that prints the text in capitals (`s.to_uppercase()`). Call it twice on the same String.
+
+</En>
+<Bn>
+
+`fn shout(s: &String)` লিখুন, যা লেখাটা বড় হাতের অক্ষরে print করে (`s.to_uppercase()`)। একই String দিয়ে দুবার ডাকুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn shout(s: &String) {
+    println!("{}", s.to_uppercase());
+}
+
+fn main() {
+    let word = String::from("rust");
+    shout(&word);
+    shout(&word); // fine: word was only lent
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn double_all(v: &mut Vec<i32>)` that doubles every number in place. Hint: `for x in v.iter_mut() { *x *= 2; }`. The `*` means "the value this reference points at" (it is called **dereferencing**).
+
+</En>
+<Bn>
+
+`fn double_all(v: &mut Vec<i32>)` লিখুন, যা জায়গাতেই প্রতিটা সংখ্যা দ্বিগুণ করে। Hint: `for x in v.iter_mut() { *x *= 2; }`। `*` মানে "এই reference যে value-র দিকে দেখায়, সেটা" (একে বলে **dereferencing**)।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn double_all(v: &mut Vec<i32>) {
+    for x in v.iter_mut() {
+        *x *= 2;
+    }
+}
+
+fn main() {
+    let mut nums = vec![1, 2, 3];
+    double_all(&mut nums);
+    println!("{:?}", nums); // [2, 4, 6]
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+This does not compile. Explain why using the rule, then fix it in two different ways.
+
+</En>
+<Bn>
+
+এটা compile হয় না। নিয়ম দিয়ে ব্যাখ্যা করুন কেন, তারপর দুইভাবে ঠিক করুন।
+
+</Bn>
+
+```rust
+fn main() {
+    let mut list = vec![1, 2, 3];
+    let first = &list[0]; // error below
+    list.push(4);
+    println!("{first}");
+}
+```
+
+<Reveal kind="solution">
+<En>
+
+`first` is a reader that is still used on line 5, and `push` needs a writer on line 4: a reader and a writer at the same time. Fix 1: print before pushing. Fix 2: copy the number out (`i32` is `Copy`), so there is no borrow at all.
+
+</En>
+<Bn>
+
+`first` একজন পাঠক, যে ৫ নম্বর লাইনেও ব্যবহার হচ্ছে, আর ৪ নম্বর লাইনে `push`-এর দরকার একজন লেখক: একই সময়ে পাঠক আর লেখক। সমাধান ১: push-এর আগে print। সমাধান ২: সংখ্যাটা copy করে নিন (`i32` হলো `Copy`), তাহলে কোনো borrow-ই থাকে না।
+
+</Bn>
+
+```rust
+fn main() {
+    let mut list = vec![1, 2, 3];
+    let first = list[0]; // a copy, not a borrow
+    list.push(4);
+    println!("{first} {:?}", list); // 1 [1, 2, 3, 4]
+}
+```
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Does this compile?', bn: 'এটা কি compile হবে?' }}
+  code={quizBorrow}
+  options={[
+    { en: 'Yes, it prints a a and then ab', bn: 'হ্যাঁ, print করে a a, তারপর ab' },
+    { en: 'No: two & and one &mut', bn: 'না: দুটো & আর একটা &mut' },
+    { en: 'No: s is borrowed twice', bn: 'না: s দুবার borrow হয়েছে' },
+  ]}
+  answer={0}
+  why={{ en: 'r1 and r2 are last used on line 5. After that, no reader is active, so the writer w is allowed. Borrows end at their last use.', bn: 'r1 আর r2 শেষবার ব্যবহার হয় ৫ নম্বর লাইনে। তারপর কোনো পাঠক সক্রিয় নেই, তাই লেখক w অনুমতি পায়। Borrow শেষ হয় শেষ ব্যবহারে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this fail, and what is the best fix?', bn: 'এটা কেন ব্যর্থ, আর সবচেয়ে ভালো সমাধান কী?' }}
+  code={quizFnFail}
+  options={[
+    { en: 's was moved into len; change it to fn len(s: &String) and call len(&s)', bn: 's move হয়ে len-এ গেছে; fn len(s: &String) করে len(&s) ডাকুন' },
+    { en: 'len returns the wrong type', bn: 'len ভুল type ফেরত দেয়' },
+    { en: 's must be mut', bn: 's-কে mut হতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'len only reads, so it should borrow. Then main keeps ownership and can print s afterwards. (s.clone() would also compile, but wastes a copy.)', bn: 'len শুধু পড়ে, তাই তার borrow করা উচিত। তাহলে main ownership রাখে আর পরে s print করতে পারে। (s.clone()-ও compile হতো, কিন্তু একটা copy নষ্ট হয়।)' }}
+/>
+
+<Quiz
+  q={{ en: 'Which combination is allowed at the same moment?', bn: 'একই মুহূর্তে কোন জোড়াটা অনুমোদিত?' }}
+  options={[
+    { en: 'Three & references', bn: 'তিনটে & reference' },
+    { en: 'One & and one &mut', bn: 'একটা & আর একটা &mut' },
+    { en: 'Two &mut references', bn: 'দুটো &mut reference' },
+  ]}
+  answer={0}
+  why={{ en: 'Many readers or one writer. Any mix that includes a writer plus anyone else is refused.', bn: 'অনেক পাঠক, নয়তো একজন লেখক। লেখকের সাথে অন্য কেউ থাকলেই না।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `&x` **borrows** x read-only; `&mut x` borrows it to change it. The owner stays the owner, and nothing is dropped when a borrow ends.
+- **Many readers or one writer**, never both at once. This rule prevents use-after-free bugs like the Vec push, and later, data races.
+- A borrow lasts **until its last use**.
+- References can never dangle: you cannot return a reference to a local value. Return the owned value instead.
+- Choose parameters by need: `&` to read, `&mut` to change, owned to keep.
+
+</En>
+<Bn>
+
+- `&x` শুধু পড়ার জন্য x-কে **borrow** করে; `&mut x` বদলানোর জন্য। Owner owner-ই থাকে, আর borrow শেষ হলে কিছুই drop হয় না।
+- **অনেক পাঠক, নয়তো একজন লেখক**, একসাথে দুটো কখনো না। এই নিয়ম Vec push-এর মতো use-after-free bug আটকায়, আর পরে data race-ও।
+- একটা borrow টেকে **তার শেষ ব্যবহার পর্যন্ত**।
+- Reference কখনো ঝুলে থাকতে পারে না: local value-র reference return করা যায় না। তার বদলে owned value ফেরত দিন।
+- প্রয়োজন বুঝে parameter বাছুন: পড়তে `&`, বদলাতে `&mut`, রেখে দিতে owned।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** slices. You will borrow just *part* of a String or an array, meet `&str` properly, and see why `&str` is the best type for a text parameter.
+
+</En>
+<Bn>
+
+**পরের lesson:** slice। একটা String বা array-র শুধু *একটা অংশ* borrow করবেন, `&str`-এর সাথে ঠিকমতো পরিচয় হবে, আর দেখবেন লেখার parameter-এর জন্য `&str` কেন সেরা type।
+
+</Bn>

@@ -1,0 +1,528 @@
+---
+title: 'Modules and crates'
+titleBn: 'Module আর crate'
+summary: 'A real program outgrows one file. Learn how Rust organises code into modules, how pub controls what others can see, how paths and use work, how modules map to files and folders, the difference between a binary and a library crate, and how to bring in crates from crates.io.'
+summaryBn: 'আসল একটা program এক file ছাড়িয়ে যায়। Rust কীভাবে code-কে module-এ সাজায়, pub কীভাবে ঠিক করে অন্যরা কী দেখতে পাবে, path আর use কীভাবে কাজ করে, module কীভাবে file আর folder-এর সাথে মেলে, binary আর library crate-এর পার্থক্য, আর crates.io থেকে crate কীভাবে আনবেন, শিখবেন।'
+description: 'Rust modules and crates explained for beginners in English and Bangla: mod, pub and privacy, paths with crate, self and super, use and as, splitting modules into files and folders, binary vs library crates, packages, and using external crates from crates.io, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const modCode = `mod school {
+    pub fn grade(marks: u32) -> &'static str {
+        if passed(marks) { "pass" } else { "fail" }
+    }
+
+    fn passed(marks: u32) -> bool {
+        marks >= 33
+    }
+
+    pub mod student {
+        pub struct Student {
+            pub name: String,
+            marks: u32,
+        }
+
+        impl Student {
+            pub fn new(name: &str, marks: u32) -> Student {
+                Student { name: name.to_string(), marks }
+            }
+            pub fn marks(&self) -> u32 {
+                self.marks
+            }
+        }
+    }
+}
+
+use school::student::Student;
+
+fn main() {
+    let s = Student::new("Rina", 81);
+    println!("{} {}", s.name, school::grade(s.marks()));
+}`;
+
+export const quizPrivFail = `mod shop {
+    pub fn price() -> u32 {
+        base() + 10
+    }
+    fn base() -> u32 {
+        90
+    }
+}
+
+fn main() {
+    println!("{}", shop::base());
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **module** is, and how `mod` groups related code
+- **Privacy**: everything is private by default; `pub` opens it up
+- **Paths** (`school::student::Student`, `crate::`, `super::`) and the **`use`** shortcut
+- How modules map to **files and folders**
+- **Crates** and **packages**: binary crates (`main.rs`) and library crates (`lib.rs`)
+- How external crates from **crates.io** fit in
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Module** কী, আর `mod` কীভাবে সম্পর্কিত code এক জায়গায় রাখে
+- **Privacy**: default-এ সবকিছু private; `pub` সেটা খুলে দেয়
+- **Path** (`school::student::Student`, `crate::`, `super::`) আর সংক্ষেপের জন্য **`use`**
+- Module কীভাবে **file আর folder**-এর সাথে মেলে
+- **Crate** আর **package**: binary crate (`main.rs`) আর library crate (`lib.rs`)
+- **crates.io**-র বাইরের crate কীভাবে এর সাথে খাপ খায়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have been *using* modules since lesson 7: `std::io`, `std::cmp::Ordering`, `std::collections::HashMap`. Each `::` steps into a module of the standard library, and `use` brought the name into scope. Now you build your own. And in lesson 13 you saw that struct fields can be public or private; today you learn the full rules.
+
+</En>
+<Bn>
+
+Lesson 7 থেকেই আপনি module *ব্যবহার* করছেন: `std::io`, `std::cmp::Ordering`, `std::collections::HashMap`। প্রতিটা `::` standard library-র একটা module-এর ভেতরে পা রাখে, আর `use` নামটা scope-এ নিয়ে আসে। এবার নিজের module বানাবেন। আর lesson 13-এ দেখেছেন struct-এর field public বা private হতে পারে; আজ পুরো নিয়মটা শিখবেন।
+
+</Bn>
+</Note>
+
+<H2 id="mod" en="Modules: rooms in a house" bn="Module: বাড়ির ঘর" />
+
+<En>
+
+A **module** is a named container for functions, structs, enums, constants and other modules. You create one with `mod name { … }`. Modules nest, forming a tree whose root is your crate.
+
+Two rules do most of the work:
+
+1. **Everything is private by default.** Code outside a module cannot see its items unless they are marked **`pub`**.
+2. **Code inside a module can see everything in its parent modules**, private or not.
+
+</En>
+<Bn>
+
+**Module** হলো function, struct, enum, constant আর অন্য module রাখার একটা নাম দেওয়া পাত্র। বানানো হয় `mod name { … }` দিয়ে। Module-এর ভেতরে module থাকতে পারে, মিলে একটা গাছ হয়, যার শিকড় আপনার crate।
+
+দুটো নিয়মই বেশিরভাগ কাজ করে:
+
+1. **Default-এ সবকিছু private।** **`pub`** চিহ্ন না থাকলে module-এর বাইরের code তার জিনিস দেখতে পায় না।
+2. **Module-এর ভেতরের code তার parent module-গুলোর সবকিছু দেখতে পায়**, private হোক বা না হোক।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A crate is a **house**, and modules are its **rooms**. Each room has things on a shelf by the door, labelled **pub**, that visitors may use, and things in the back that only people inside the room (and its inner rooms) may touch. A **path** like `school::student::Student` is directions: "go into the school room, then the student room, and take the Student".
+
+</En>
+<Bn>
+
+Crate হলো একটা **বাড়ি**, আর module তার **ঘর**। প্রতিটা ঘরের দরজার পাশের তাকে কিছু জিনিস থাকে, **pub** লেখা, যা অতিথিরা ব্যবহার করতে পারে, আর পেছনে কিছু জিনিস, যা শুধু ঘরের (আর তার ভেতরের ঘরের) লোকেরা ছুঁতে পারে। `school::student::Student`-এর মতো একটা **path** হলো পথনির্দেশ: "school ঘরে ঢোকো, তারপর student ঘরে, আর Student-টা নাও"।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'A school module with a private helper and a nested student module. main can only use what is pub.', bn: 'একটা private সহায়ক আর ভেতরে student module-সহ একটা school module। main শুধু pub জিনিসই ব্যবহার করতে পারে।' }} hint={{ en: 'Look at which items have pub.', bn: 'কোন জিনিসগুলোতে pub আছে দেখুন।' }}>
+<CodeTrace
+  code={modCode}
+  steps={[
+    { line: [1, 2, 3, 4], title: { en: 'A public function', bn: 'একটা public function' }, note: { en: 'grade is pub, so code outside school can call it as school::grade.', bn: 'grade হলো pub, তাই school-এর বাইরের code একে school::grade নামে ডাকতে পারে।' } },
+    { line: [6, 7, 8], title: { en: 'A private helper', bn: 'একটা private সহায়ক' }, tone: 'warn', note: { en: 'passed has no pub. grade (inside school) may use it, but main may not. You can change it later without breaking anyone.', bn: 'passed-এ pub নেই। grade (school-এর ভেতরে) একে ব্যবহার করতে পারে, main পারে না। পরে কাউকে না ভাঙিয়েই এটা বদলাতে পারবেন।' } },
+    { line: [10, 11, 12, 13, 14], title: { en: 'Field privacy', bn: 'Field-এর privacy' }, note: { en: 'The module and the struct are pub, and so is name, but marks is private: outside code cannot read or change it directly.', bn: 'Module আর struct pub, name-ও, কিন্তু marks private: বাইরের code সরাসরি পড়তে বা বদলাতে পারে না।' } },
+    { line: [17, 18, 20, 21, 22], note: { en: 'So the struct offers pub methods: new to build one (outside code cannot fill a private field itself), and marks() to read it.', bn: 'তাই struct pub method দেয়: একটা বানাতে new (বাইরের code নিজে private field পূরণ করতে পারে না), আর পড়তে marks()।' } },
+    { line: 27, title: 'use', note: { en: 'use creates a short name for a long path, so main can write Student instead of school::student::Student.', bn: 'use লম্বা path-এর জন্য ছোট একটা নাম বানায়, তাই main লিখতে পারে Student, school::student::Student-এর বদলে।' } },
+    { line: [30, 31], tone: 'ok', note: { en: 'Everything main touches is pub.', bn: 'main যা যা ছোঁয়, সব pub।' }, print: 'Rina pass\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Try to call the private helper from `main` and the compiler names the problem and points at the definition:
+
+```text
+error[E0603]: function `passed` is private
+ --> src/main.rs:7:39
+  |
+7 |     println!("{} {}", s.name, school::passed(s.marks));
+  |                                       ^^^^^^ private function
+```
+
+Reading the private field gives `error[E0616]: field marks of struct Student is private`, with a helpful hint that a `marks()` method exists.
+
+</En>
+<Bn>
+
+`main` থেকে private সহায়কটা ডাকতে গেলে compiler সমস্যার নাম বলে, আর সংজ্ঞাটা দেখিয়ে দেয়:
+
+```text
+error[E0603]: function `passed` is private
+ --> src/main.rs:7:39
+  |
+7 |     println!("{} {}", s.name, school::passed(s.marks));
+  |                                       ^^^^^^ private function
+```
+
+Private field পড়তে গেলে আসে `error[E0616]: field marks of struct Student is private`, সাথে একটা কাজের hint যে `marks()` method আছে।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+Why private by default? Because whatever is `pub` is a **promise** to other code: if you change it, they break. Keeping helpers and fields private means you can redesign the inside freely. Private `marks` also protects a rule: nobody outside can set marks to 500, because the only way in is through methods you control (encapsulation).
+
+</En>
+<Bn>
+
+Default-এ private কেন? কারণ যা `pub`, তা অন্য code-এর প্রতি একটা **প্রতিশ্রুতি**: বদলালে তারা ভেঙে যায়। সহায়ক আর field private রাখলে ভেতরটা ইচ্ছেমতো নতুন করে সাজাতে পারেন। Private `marks` একটা নিয়মও রক্ষা করে: বাইরের কেউ marks 500 বসাতে পারে না, কারণ ঢোকার একমাত্র পথ আপনার নিয়ন্ত্রণে থাকা method (encapsulation)।
+
+</Bn>
+</Note>
+
+<H2 id="paths" en="Paths and use" bn="Path আর use" />
+
+<En>
+
+A path names an item by walking the module tree:
+
+- **`crate::school::grade`**: an **absolute** path from the root of your crate.
+- **`school::grade`**: a **relative** path from the current module.
+- **`super::passed`**: go up to the **parent** module (like `..` in folders).
+- **`self::helper`**: the current module, written explicitly.
+
+`use` brings a path into scope once, so you can use the short name everywhere in that module:
+
+```rust
+use std::collections::{HashMap, HashSet}; // several at once
+use std::io::{self, Write};               // io itself, and io::Write
+use std::fmt::Result as FmtResult;        // rename to avoid a clash
+```
+
+The usual style: `use` the **module** for functions (`io::stdin()`), and the **item itself** for structs and enums (`HashMap::new()`).
+
+</En>
+<Bn>
+
+Path module-গাছ ধরে হেঁটে একটা জিনিসের নাম বলে:
+
+- **`crate::school::grade`**: crate-এর শিকড় থেকে একটা **absolute** path।
+- **`school::grade`**: বর্তমান module থেকে একটা **relative** path।
+- **`super::passed`**: ওপরে **parent** module-এ যাওয়া (folder-এর `..`-এর মতো)।
+- **`self::helper`**: বর্তমান module, স্পষ্ট করে লেখা।
+
+`use` একবার একটা path scope-এ এনে দেয়, তাই ওই module-এর সব জায়গায় ছোট নামটা ব্যবহার করা যায়:
+
+```rust
+use std::collections::{HashMap, HashSet}; // একসাথে কয়েকটা
+use std::io::{self, Write};               // io নিজে, আর io::Write
+use std::fmt::Result as FmtResult;        // সংঘর্ষ এড়াতে নতুন নাম
+```
+
+প্রচলিত ধরন: function-এর জন্য **module**-টা `use` করুন (`io::stdin()`), আর struct ও enum-এর জন্য **জিনিসটাই** (`HashMap::new()`)।
+
+</Bn>
+
+<H2 id="files" en="Modules in files and folders" bn="File আর folder-এ module" />
+
+<En>
+
+Writing everything inside `mod school { … }` in one file defeats the purpose. Instead, write **`mod school;`** (with a semicolon), and Rust loads the module's body from a file:
+
+</En>
+<Bn>
+
+সবকিছু এক file-এ `mod school { … }`-এর ভেতরে লিখলে আসল উদ্দেশ্যটাই মাটি। তার বদলে লিখুন **`mod school;`** (semicolon-সহ), আর Rust module-এর ভেতরটা একটা file থেকে পড়ে নেয়:
+
+</Bn>
+
+```text
+my_app/
+├── Cargo.toml
+└── src/
+    ├── main.rs          ← crate root: mod school;
+    ├── school.rs        ← the school module: pub mod student;
+    └── school/
+        └── student.rs   ← the school::student module
+```
+
+<En>
+
+The rule: `mod school;` in `main.rs` looks for **`src/school.rs`**. A `pub mod student;` inside `school.rs` looks for **`src/school/student.rs`**. The contents of each file are exactly what would have been between the braces. Nothing else changes: paths, `pub` and `use` work the same.
+
+</En>
+<Bn>
+
+নিয়মটা হলো: `main.rs`-এ `mod school;` খোঁজে **`src/school.rs`**। `school.rs`-এর ভেতরে `pub mod student;` খোঁজে **`src/school/student.rs`**। প্রতিটা file-এর ভেতরে থাকে ঠিক সেটাই, যা বন্ধনীর মাঝে থাকত। আর কিছুই বদলায় না: path, `pub` আর `use` একই ভাবে কাজ করে।
+
+</Bn>
+
+<Note kind="mistake" title={{ en: 'Creating a file and expecting Rust to find it', bn: 'File বানিয়ে আশা করা যে Rust নিজেই খুঁজে নেবে' }}>
+<En>
+
+Adding `src/helpers.rs` does nothing by itself. A file only becomes part of the crate when some module declares it with `mod helpers;`. (This is the opposite of many languages, and it means there are no surprise files in your build.)
+
+</En>
+<Bn>
+
+`src/helpers.rs` যোগ করলে নিজে থেকে কিছুই হয় না। কোনো module `mod helpers;` দিয়ে ঘোষণা করলে তবেই file-টা crate-এর অংশ হয়। (অনেক ভাষার উল্টো, আর এর মানে আপনার build-এ অপ্রত্যাশিত কোনো file থাকে না।)
+
+</Bn>
+</Note>
+
+<H2 id="crates" en="Crates and packages" bn="Crate আর package" />
+
+<En>
+
+A **crate** is one unit the compiler builds. There are two kinds:
+
+- A **binary crate** has a `main` function and becomes a program you can run. Its root is `src/main.rs`.
+- A **library crate** has no `main`; it provides code for other crates to use. Its root is `src/lib.rs`.
+
+A **package** is what `cargo new` creates: a folder with a `Cargo.toml` and at least one crate. A package can have both a library and a binary. That is a very common layout: put the real logic in `lib.rs` (easy to test, lesson 25), and keep `main.rs` small.
+
+</En>
+<Bn>
+
+**Crate** হলো compiler-এর বানানো একটা একক। দুই রকম:
+
+- **Binary crate**-এ একটা `main` function থাকে, আর সেটা চালানো যায় এমন program হয়। এর শিকড় `src/main.rs`।
+- **Library crate**-এ `main` নেই; সে অন্য crate-এর ব্যবহারের জন্য code দেয়। এর শিকড় `src/lib.rs`।
+
+**Package** হলো `cargo new` যা বানায়: একটা `Cargo.toml` আর অন্তত একটা crate-সহ একটা folder। একটা package-এ library আর binary দুটোই থাকতে পারে। খুব প্রচলিত বিন্যাস এটা: আসল যুক্তি রাখুন `lib.rs`-এ (test করা সহজ, lesson 25), আর `main.rs` ছোট রাখুন।
+
+</Bn>
+
+```rust
+// src/main.rs  (the package is called school)
+use school::student::Student;
+
+fn main() {
+    let s = Student::new("Rina", 81);
+    println!("{} {}", s.name, school::grade(s.marks()));
+}
+```
+
+<En>
+
+Here `src/lib.rs` contains `pub mod student;` plus `grade` and `passed`, and the binary uses the library by the **package name**, `school::…`, exactly the way it would use a crate from the internet.
+
+</En>
+<Bn>
+
+এখানে `src/lib.rs`-এ আছে `pub mod student;`, সাথে `grade` আর `passed`, আর binary library-টাকে ব্যবহার করে **package-এর নাম** দিয়ে, `school::…`, ঠিক যেভাবে internet থেকে আনা কোনো crate ব্যবহার করত।
+
+</Bn>
+
+<H2 id="external" en="Crates from crates.io" bn="crates.io থেকে crate" />
+
+<En>
+
+**crates.io** is Rust's public library of more than 150,000 crates. In lesson 7 you added `rand`. The steps are always the same:
+
+</En>
+<Bn>
+
+**crates.io** হলো Rust-এর সবার জন্য খোলা library, দেড় লাখেরও বেশি crate-সহ। Lesson 7-এ `rand` যোগ করেছিলেন। ধাপগুলো সবসময় একই:
+
+</Bn>
+
+<Figure caption={{ en: 'From "I need a crate" to using it.', bn: '"একটা crate লাগবে" থেকে ব্যবহার পর্যন্ত।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Find it', bn: 'খুঁজে বের করা' }, sub: 'crates.io · lib.rs', note: { en: 'Search crates.io. Check downloads, recent updates and the documentation on docs.rs.', bn: 'crates.io-তে খুঁজুন। Download সংখ্যা, সাম্প্রতিক হালনাগাদ আর docs.rs-এর documentation দেখুন।' } },
+    { title: { en: 'Add it', bn: 'যোগ করা' }, sub: 'cargo add serde', note: { en: 'Cargo writes the dependency and a version into Cargo.toml.', bn: 'Cargo, Cargo.toml-এ dependency আর একটা version লিখে দেয়।' } },
+    { title: { en: 'Use it', bn: 'ব্যবহার করা' }, sub: 'use serde::Serialize;', note: { en: 'The crate is now available by its name, like std. Its pub items are your API.', bn: 'Crate এখন তার নামেই পাওয়া যায়, std-এর মতো। এর pub জিনিসগুলোই আপনার API।' } },
+    { title: { en: 'Build', bn: 'Build' }, sub: 'cargo build', tone: 'ok', note: { en: 'Cargo downloads, compiles and records exact versions in Cargo.lock. Lesson 24 covers this.', bn: 'Cargo download করে, compile করে, আর ঠিক কোন version তা Cargo.lock-এ লিখে রাখে। এটা lesson 24-এ।' } },
+  ]} />
+</Figure>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+In one file, make a module `math` with a public function `square(x: i32) -> i32` and a private function `helper()`. Call `math::square(7)` from `main`. Then try calling `math::helper()` and read the error.
+
+</En>
+<Bn>
+
+এক file-এ `math` নামে একটা module বানান, তাতে public function `square(x: i32) -> i32` আর private function `helper()`। `main` থেকে `math::square(7)` ডাকুন। তারপর `math::helper()` ডেকে error পড়ুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+mod math {
+    pub fn square(x: i32) -> i32 {
+        helper();
+        x * x
+    }
+
+    fn helper() {
+        println!("(squaring)");
+    }
+}
+
+fn main() {
+    println!("{}", math::square(7)); // (squaring) then 49
+    // math::helper(); // fails: error[E0603], `helper` is private
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Use `super::` : inside `mod school`, add `pub mod report` with a function `pub fn line(marks: u32) -> String` that calls the private `passed` from the parent module and returns e.g. `"81: pass"`.
+
+</En>
+<Bn>
+
+`super::` ব্যবহার করুন: `mod school`-এর ভেতরে `pub mod report` যোগ করুন, তাতে একটা function `pub fn line(marks: u32) -> String`, যা parent module-এর private `passed` ডেকে, যেমন, `"81: pass"` ফেরত দেয়।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+mod school {
+    fn passed(marks: u32) -> bool {
+        marks >= 33
+    }
+
+    pub mod report {
+        pub fn line(marks: u32) -> String {
+            let word = if super::passed(marks) { "pass" } else { "fail" };
+            format!("{marks}: {word}")
+        }
+    }
+}
+
+fn main() {
+    println!("{}", school::report::line(81)); // 81: pass
+    println!("{}", school::report::line(20)); // 20: fail
+}
+```
+
+<En>
+
+`report` is inside `school`, so it can see `school`'s private items: rule 2.
+
+</En>
+<Bn>
+
+`report` আছে `school`-এর ভেতরে, তাই সে `school`-এর private জিনিস দেখতে পায়: নিয়ম ২।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+On your computer: `cargo new school`, then split the example into `src/lib.rs` (with `grade`, `passed` and `pub mod student;`), `src/student.rs` and `src/main.rs` as shown above. Run it with `cargo run`.
+
+</En>
+<Bn>
+
+নিজের কম্পিউটারে: `cargo new school`, তারপর উদাহরণটা ওপরে দেখানোর মতো `src/lib.rs` (`grade`, `passed` আর `pub mod student;`-সহ), `src/student.rs` আর `src/main.rs`-এ ভাগ করুন। `cargo run` দিয়ে চালান।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`src/student.rs` contains only the `pub struct Student { … }` and its `impl`, with no `mod student { }` around it: the file *is* the module. `cargo run` should print `Rina pass`.
+
+</En>
+<Bn>
+
+`src/student.rs`-এ থাকে শুধু `pub struct Student { … }` আর তার `impl`, চারপাশে কোনো `mod student { }` ছাড়া: file-টাই module। `cargo run` print করবে `Rina pass`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail?', bn: 'এটা কেন ব্যর্থ হয়?' }}
+  code={quizPrivFail}
+  options={[
+    { en: 'base is private to shop', bn: 'base, shop-এর private' },
+    { en: 'price must be called first', bn: 'আগে price ডাকতে হবে' },
+    { en: 'Modules cannot contain functions', bn: 'Module-এ function থাকতে পারে না' },
+  ]}
+  answer={0}
+  why={{ en: 'Items are private by default. price (inside shop) may call base, but main may not: error[E0603]. Call shop::price() instead, or make base pub.', bn: 'জিনিস default-এ private। price (shop-এর ভেতরে) base ডাকতে পারে, main পারে না: error[E0603]। তার বদলে shop::price() ডাকুন, নয়তো base-কে pub করুন।' }}
+/>
+
+<Quiz
+  q={{ en: 'Where does Rust look for the body of mod parser; written in src/main.rs?', bn: 'src/main.rs-এ লেখা mod parser;-এর ভেতরটা Rust কোথায় খোঁজে?' }}
+  options={['src/parser.rs', 'parser/mod.toml', 'Anywhere in the project']}
+  answer={0}
+  why={{ en: 'src/parser.rs (or the older style src/parser/mod.rs). Files are only included when a mod line names them.', bn: 'src/parser.rs (বা পুরোনো ধরনে src/parser/mod.rs)। কোনো mod লাইন নাম না বললে file যুক্তই হয় না।' }}
+/>
+
+<Quiz
+  q={{ en: 'What is the difference between a binary crate and a library crate?', bn: 'Binary crate আর library crate-এর পার্থক্য কী?' }}
+  options={[
+    { en: 'A binary has main and runs; a library has no main and is used by other crates', bn: 'Binary-তে main আছে আর চালানো যায়; library-তে main নেই, অন্য crate ব্যবহার করে' },
+    { en: 'Libraries are compiled, binaries are not', bn: 'Library compile হয়, binary হয় না' },
+    { en: 'There is no difference', bn: 'কোনো পার্থক্য নেই' },
+  ]}
+  answer={0}
+  why={{ en: 'main.rs is the root of a binary crate, lib.rs of a library crate. One package can have both.', bn: 'main.rs হলো binary crate-এর শিকড়, lib.rs library crate-এর। একটা package-এ দুটোই থাকতে পারে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `mod` groups code into a tree of modules. Items are **private by default**; `pub` makes them visible to outside code.
+- Child modules can see their ancestors' private items. Struct fields are private unless marked `pub`.
+- Paths: `crate::` (absolute), relative names, `super::` (parent). `use` (with `{}` and `as`) shortens them.
+- `mod name;` loads `src/name.rs`; nested modules live in `src/name/child.rs`.
+- A crate is a binary (`main.rs`) or a library (`lib.rs`); a package can hold both. Keep logic in the library.
+- External crates come from crates.io via `cargo add`.
+
+</En>
+<Bn>
+
+- `mod` code-কে module-এর একটা গাছে সাজায়। জিনিস **default-এ private**; `pub` বাইরের code-এর কাছে দৃশ্যমান করে।
+- Child module তার পূর্বপুরুষের private জিনিস দেখতে পায়। Struct-এর field `pub` না দিলে private।
+- Path: `crate::` (absolute), relative নাম, `super::` (parent)। `use` (`{}` আর `as`-সহ) এদের ছোট করে।
+- `mod name;` পড়ে `src/name.rs`; ভেতরের module থাকে `src/name/child.rs`-এ।
+- Crate হয় binary (`main.rs`), নয়তো library (`lib.rs`); একটা package-এ দুটোই থাকতে পারে। যুক্তি রাখুন library-তে।
+- বাইরের crate আসে crates.io থেকে, `cargo add` দিয়ে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Cargo in depth: versions, `Cargo.lock`, release builds, features, workspaces, and the tools that keep code tidy (`fmt`, `clippy`, `doc`).
+
+</En>
+<Bn>
+
+**পরের lesson:** Cargo গভীরে: version, `Cargo.lock`, release build, feature, workspace, আর code পরিপাটি রাখার tool (`fmt`, `clippy`, `doc`)।
+
+</Bn>

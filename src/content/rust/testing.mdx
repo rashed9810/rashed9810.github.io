@@ -1,0 +1,633 @@
+---
+title: 'Testing'
+titleBn: 'Testing'
+summary: 'Tests are small programs that check your program. Learn to write unit tests with #[test] and assert_eq!, test for panics, run everything with cargo test and read the results, write integration tests in the tests folder, and turn documentation examples into tests that can never go stale.'
+summaryBn: 'Test হলো ছোট ছোট program, যা আপনার program যাচাই করে। #[test] আর assert_eq! দিয়ে unit test লেখা, panic-এর test, cargo test দিয়ে সব চালিয়ে ফল পড়া, tests folder-এ integration test লেখা, আর documentation-এর উদাহরণকে এমন test বানানো, যা কখনো পুরোনো হয় না, সব শিখবেন।'
+description: 'Rust testing explained for beginners in English and Bangla: #[test], assert!, assert_eq!, assert_ne!, custom messages, #[cfg(test)] modules, should_panic, tests returning Result, reading cargo test output, filtering tests, integration tests in tests/, and doc tests, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const libCode = `pub fn grade(marks: u32) -> &'static str {
+    match marks {
+        80..=100 => "A+",
+        70..=79 => "A",
+        60..=69 => "A-",
+        50..=59 => "B",
+        40..=49 => "C",
+        33..=39 => "D",
+        0..=32 => "F",
+        _ => panic!("marks must be 0 to 100, got {marks}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boundaries() {
+        assert_eq!(grade(80), "A+");
+        assert_eq!(grade(79), "A");
+        assert_eq!(grade(33), "D");
+        assert_eq!(grade(32), "F");
+    }
+
+    #[test]
+    #[should_panic(expected = "marks must be 0 to 100")]
+    fn rejects_too_high() {
+        grade(101);
+    }
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **test** is, and why Rust programmers write so many
+- `#[test]` functions and the assertions **`assert!`**, **`assert_eq!`**, **`assert_ne!`**
+- The **`#[cfg(test)] mod tests`** pattern for unit tests
+- Testing that code panics with **`#[should_panic]`**, and tests that return `Result`
+- Running and filtering tests with **`cargo test`**, and reading a failure
+- **Integration tests** in `tests/` and **doc tests** in `///` comments
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Test** কী, আর Rust programmer-রা কেন এত test লেখেন
+- `#[test]` function আর assertion: **`assert!`**, **`assert_eq!`**, **`assert_ne!`**
+- Unit test-এর জন্য **`#[cfg(test)] mod tests`** ধরন
+- **`#[should_panic]`** দিয়ে panic-এর test, আর `Result` ফেরত দেওয়া test
+- **`cargo test`** দিয়ে test চালানো আর বাছাই করা, আর একটা ব্যর্থতা পড়া
+- `tests/`-এ **integration test**, আর `///` comment-এ **doc test**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+The compiler already checks types, ownership and borrowing (Part 3). But it cannot know that grade 79 should be "A". That is **logic**, and logic is what tests check. Lesson 23 said "keep the real logic in `lib.rs`": this is why. Library functions are easy to test; code buried in `main` is not.
+
+</En>
+<Bn>
+
+Compiler এর মধ্যেই type, ownership আর borrowing যাচাই করে (Part 3)। কিন্তু সে জানতে পারে না যে ৭৯ নম্বরের grade হওয়া উচিত "A"। এটা হলো **যুক্তি**, আর যুক্তি যাচাই করে test। Lesson 23 বলেছিল "আসল যুক্তি রাখুন `lib.rs`-এ": কারণ এটাই। Library-র function test করা সহজ; `main`-এ চাপা পড়া code নয়।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="A test is a tiny program with an expectation" bn="Test হলো প্রত্যাশাসহ ছোট্ট একটা program" />
+
+<En>
+
+A test is an ordinary function marked **`#[test]`**. It calls your code and **asserts** what the result should be. If every assertion holds, the test **passes**. If an assertion fails, it panics, and the test **fails**, with a message showing what was expected and what really happened.
+
+</En>
+<Bn>
+
+Test হলো **`#[test]`** চিহ্ন দেওয়া একটা সাধারণ function। এটা আপনার code ডাকে আর ফল কী হওয়া উচিত তা **assert** করে। প্রতিটা assertion সত্য হলে test **pass** করে। কোনো assertion ব্যর্থ হলে panic হয়, আর test **fail** করে, সাথে এমন বার্তা, যা দেখায় কী প্রত্যাশিত ছিল আর আসলে কী হলো।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Tests are a **checklist a mechanic runs after every repair**: brakes work, lights work, horn works. It takes a minute, and it catches the day a repair to the lights accidentally disconnected the horn. In code, that "repair" is any change you make, and `cargo test` runs the whole checklist in seconds.
+
+</En>
+<Bn>
+
+Test হলো প্রতিটা মেরামতের পর **mechanic-এর মিলিয়ে দেখা চেকলিস্ট**: brake কাজ করে, বাতি কাজ করে, হর্ন কাজ করে। এক মিনিট লাগে, আর সেই দিনটা ধরে ফেলে, যেদিন বাতি সারাতে গিয়ে ভুলে হর্নের তার খুলে গিয়েছিল। Code-এ সেই "মেরামত" হলো আপনার করা যেকোনো পরিবর্তন, আর `cargo test` কয়েক সেকেন্ডে পুরো চেকলিস্ট চালিয়ে দেয়।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'src/lib.rs with the code and its unit tests side by side. cargo test runs every #[test] function.', bn: 'Code আর তার unit test পাশাপাশি, src/lib.rs-এ। cargo test প্রতিটা #[test] function চালায়।' }} hint={{ en: 'The output panel shows what cargo test prints.', bn: 'Output প্যানেল দেখায় cargo test কী print করে।' }}>
+<CodeTrace
+  code={libCode}
+  file="src/lib.rs"
+  steps={[
+    { line: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], title: { en: 'The code under test', bn: 'যে code test হবে' }, note: { en: 'The grading function from lesson 15, in a library crate.', bn: 'Lesson 15-এর grade দেওয়ার function, একটা library crate-এ।' } },
+    { line: [14, 15, 16], title: '#[cfg(test)]', note: { en: 'This module is compiled only when running tests, so it adds nothing to your real program. use super::* brings grade into scope (super = the parent module, lesson 23).', bn: 'এই module compile হয় শুধু test চালানোর সময়, তাই আসল program-এ কিছুই যোগ করে না। use super::* grade-কে scope-এ আনে (super = parent module, lesson 23)।' } },
+    { line: [18, 19, 20, 21, 22, 23, 24], title: 'assert_eq!', tone: 'ok', note: { en: 'Each assert_eq!(actual, expected) compares two values. Good tests check the edges: 80 and 79, 33 and 32 are exactly where off-by-one bugs hide.', bn: 'প্রতিটা assert_eq!(actual, expected) দুটো value তুলনা করে। ভালো test সীমানা যাচাই করে: 80 আর 79, 33 আর 32, ঠিক এখানেই off-by-one bug লুকিয়ে থাকে।' }, print: 'running 2 tests\ntest tests::boundaries ... ok\n' },
+    { line: [26, 27, 28, 29, 30], title: '#[should_panic]', tone: 'ok', note: { en: 'This test passes only if the code panics, and expected checks that the panic message contains that text.', bn: 'এই test pass করে শুধু তখনই, যখন code panic করে, আর expected যাচাই করে যে panic-এর বার্তায় ওই লেখাটা আছে।' }, print: 'test tests::rejects_too_high - should panic ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="asserts" en="The assertions" bn="Assertion-গুলো" />
+
+<En>
+
+| Macro | Passes when | Example |
+|---|---|---|
+| `assert!(cond)` | `cond` is `true` | `assert!(avg > 60.0)` |
+| `assert_eq!(a, b)` | `a == b` | `assert_eq!(grade(80), "A+")` |
+| `assert_ne!(a, b)` | `a != b` | `assert_ne!(id1, id2)` |
+
+All three accept an extra message, written like `format!`, shown only on failure: `assert!(avg > 60.0, "average was {avg}")`. To compare with `assert_eq!`, the type must support `==` and `{:?}`, which is why your structs need `#[derive(PartialEq, Debug)]` (lesson 30).
+
+</En>
+<Bn>
+
+| Macro | Pass করে যখন | উদাহরণ |
+|---|---|---|
+| `assert!(cond)` | `cond` হলো `true` | `assert!(avg > 60.0)` |
+| `assert_eq!(a, b)` | `a == b` | `assert_eq!(grade(80), "A+")` |
+| `assert_ne!(a, b)` | `a != b` | `assert_ne!(id1, id2)` |
+
+তিনটেই একটা বাড়তি বার্তা নেয়, `format!`-এর মতো লেখা, যা দেখায় শুধু ব্যর্থ হলে: `assert!(avg > 60.0, "average was {avg}")`। `assert_eq!` দিয়ে তুলনা করতে type-কে `==` আর `{:?}` দুটোই মানতে হয়, এই কারণেই আপনার struct-এ লাগে `#[derive(PartialEq, Debug)]` (lesson 30)।
+
+</Bn>
+
+<H2 id="failure" en="Reading a failing test" bn="ব্যর্থ test পড়া" />
+
+<En>
+
+Here is a real story. Someone "tidies" line 4 from `70..=79` to `70..79`. That range no longer contains 79, so `grade(79)` falls through to the last arm and panics. The compiler even warns about it ("multiple ranges are one apart"), but warnings are easy to miss. The test is not:
+
+```text
+running 2 tests
+test tests::boundaries ... FAILED
+test tests::rejects_too_high - should panic ... ok
+
+failures:
+
+---- tests::boundaries stdout ----
+
+thread 'tests::boundaries' (9259) panicked at src/lib.rs:10:14:
+marks must be 0 to 100, got 79
+
+failures:
+    tests::boundaries
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+When an `assert_eq!` fails, the message shows both sides:
+
+```text
+assertion `left == right` failed
+  left: "A"
+ right: "B"
+```
+
+`left` is the first argument (what your code returned) and `right` the second (what you expected). Read the test name, the file and line, then left versus right.
+
+</En>
+<Bn>
+
+একটা সত্যি গল্প। কেউ ৪ নম্বর লাইন "পরিপাটি" করতে গিয়ে `70..=79` থেকে `70..79` বানাল। সেই range-এ আর 79 নেই, তাই `grade(79)` গড়িয়ে শেষ arm-এ গিয়ে panic করে। Compiler এ নিয়ে সতর্কও করে ("multiple ranges are one apart"), কিন্তু সতর্কবার্তা চোখ এড়িয়ে যাওয়া সহজ। Test এড়ায় না:
+
+```text
+running 2 tests
+test tests::boundaries ... FAILED
+test tests::rejects_too_high - should panic ... ok
+
+failures:
+
+---- tests::boundaries stdout ----
+
+thread 'tests::boundaries' (9259) panicked at src/lib.rs:10:14:
+marks must be 0 to 100, got 79
+
+failures:
+    tests::boundaries
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+একটা `assert_eq!` ব্যর্থ হলে বার্তা দুই পাশই দেখায়:
+
+```text
+assertion `left == right` failed
+  left: "A"
+ right: "B"
+```
+
+`left` হলো প্রথম argument (আপনার code যা ফেরত দিল) আর `right` দ্বিতীয়টা (আপনি যা আশা করেছিলেন)। Test-এর নাম, file আর লাইন পড়ুন, তারপর left বনাম right।
+
+</Bn>
+
+<H2 id="running" en="Running tests" bn="Test চালানো" />
+
+<En>
+
+- **`cargo test`** builds a special test program and runs every test, in parallel.
+- **`cargo test boundaries`** runs only tests whose name contains "boundaries".
+- **`cargo test -- --nocapture`** shows `println!` output from passing tests (normally hidden to keep the report clean).
+- Mark a slow test `#[ignore]`, and run those with `cargo test -- --ignored`.
+
+A test can also return `Result<(), E>`. Then you may use `?` inside, and returning an `Err` fails the test:
+
+```rust
+#[test]
+fn parses() -> Result<(), std::num::ParseIntError> {
+    let n: u32 = "42".parse()?;
+    assert_eq!(n, 42);
+    Ok(())
+}
+```
+
+</En>
+<Bn>
+
+- **`cargo test`** একটা বিশেষ test program বানিয়ে প্রতিটা test চালায়, সমান্তরালে।
+- **`cargo test boundaries`** চালায় শুধু সেই test, যার নামে "boundaries" আছে।
+- **`cargo test -- --nocapture`** pass করা test-এর `println!` output-ও দেখায় (রিপোর্ট পরিষ্কার রাখতে সাধারণত লুকানো থাকে)।
+- ধীর test-এ `#[ignore]` দিন, আর সেগুলো চালান `cargo test -- --ignored` দিয়ে।
+
+Test `Result<(), E>`-ও ফেরত দিতে পারে। তখন ভেতরে `?` ব্যবহার করা যায়, আর `Err` ফেরত দিলে test fail করে:
+
+```rust
+#[test]
+fn parses() -> Result<(), std::num::ParseIntError> {
+    let n: u32 = "42".parse()?;
+    assert_eq!(n, 42);
+    Ok(())
+}
+```
+
+</Bn>
+
+<H2 id="kinds" en="Three kinds of tests" bn="তিন রকম test" />
+
+<Figure caption={{ en: 'Where each kind lives, and what it checks.', bn: 'প্রতিটা রকম কোথায় থাকে, আর কী যাচাই করে।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Unit tests', bn: 'Unit test' },
+      tag: 'src/*.rs',
+      tone: 'good',
+      points: [
+        { en: 'In a #[cfg(test)] mod tests next to the code', bn: 'Code-এর পাশে একটা #[cfg(test)] mod tests-এ' },
+        { en: 'Test one small piece; may use private functions', bn: 'ছোট একটা টুকরো যাচাই; private function-ও ব্যবহার করতে পারে' },
+        { en: 'Most of your tests', bn: 'আপনার বেশিরভাগ test' },
+      ],
+    },
+    {
+      title: { en: 'Integration tests', bn: 'Integration test' },
+      tag: 'tests/*.rs',
+      tone: 'good',
+      points: [
+        { en: 'Each file in tests/ is a separate crate', bn: 'tests/-এর প্রতিটা file আলাদা একটা crate' },
+        { en: 'Use your library like an outside user: only pub items', bn: 'বাইরের ব্যবহারকারীর মতো library ব্যবহার করে: শুধু pub জিনিস' },
+        { en: 'Check that the pieces work together', bn: 'টুকরোগুলো একসাথে কাজ করে কি না যাচাই' },
+      ],
+    },
+    {
+      title: { en: 'Doc tests', bn: 'Doc test' },
+      tag: '/// ```',
+      tone: 'good',
+      points: [
+        { en: 'Code examples inside /// documentation', bn: '/// documentation-এর ভেতরের code উদাহরণ' },
+        { en: 'cargo test compiles and runs them', bn: 'cargo test এগুলো compile করে চালায়' },
+        { en: 'Your docs can never show broken examples', bn: 'আপনার docs কখনো ভাঙা উদাহরণ দেখাতে পারে না' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+An integration test file, `tests/report.rs`, uses the crate by name:
+
+```rust
+// src/../tests/report.rs
+use grades::grade;
+
+#[test]
+fn whole_class() {
+    let marks = [85, 72, 40];
+    let avg = marks.iter().sum::<u32>() as f64 / marks.len() as f64;
+    assert!(avg > 60.0, "average was {avg}");
+    assert_eq!(grade(avg as u32), "A-");
+}
+```
+
+And a doc test is a code block in a `///` comment, which also becomes the example on your documentation page (`cargo doc`):
+
+```rust
+/// Turns marks out of 100 into a letter grade.
+///
+/// ```
+/// assert_eq!(grades::grade(85), "A+");
+/// ```
+pub fn grade(marks: u32) -> &'static str {
+    // …
+}
+```
+
+`cargo test` runs all three kinds and reports each section separately: `unittests src/lib.rs`, `tests/report.rs`, and `Doc-tests grades`.
+
+</En>
+<Bn>
+
+একটা integration test file, `tests/report.rs`, crate-টাকে নাম ধরে ব্যবহার করে:
+
+```rust
+// src/../tests/report.rs
+use grades::grade;
+
+#[test]
+fn whole_class() {
+    let marks = [85, 72, 40];
+    let avg = marks.iter().sum::<u32>() as f64 / marks.len() as f64;
+    assert!(avg > 60.0, "average was {avg}");
+    assert_eq!(grade(avg as u32), "A-");
+}
+```
+
+আর doc test হলো `///` comment-এর ভেতরের একটা code block, যা আপনার documentation পাতার (`cargo doc`) উদাহরণও হয়ে যায়:
+
+```rust
+/// Turns marks out of 100 into a letter grade.
+///
+/// ```
+/// assert_eq!(grades::grade(85), "A+");
+/// ```
+pub fn grade(marks: u32) -> &'static str {
+    // …
+}
+```
+
+`cargo test` তিন রকমই চালায়, আর প্রতিটা অংশ আলাদা করে জানায়: `unittests src/lib.rs`, `tests/report.rs`, আর `Doc-tests grades`।
+
+</Bn>
+
+<Note kind="tip">
+<En>
+
+A good habit when you find a bug: **first write a test that fails because of it**, then fix the code and watch the test pass. The test stays forever, so the same bug can never quietly return.
+
+</En>
+<Bn>
+
+Bug পেলে একটা ভালো অভ্যাস: **আগে এমন একটা test লিখুন, যা ওই bug-এর কারণে fail করে**, তারপর code ঠিক করে test-টা pass করতে দেখুন। Test-টা চিরকাল থেকে যায়, তাই একই bug আর কখনো চুপিচুপি ফিরে আসতে পারে না।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Comparing floats with assert_eq!', bn: 'assert_eq! দিয়ে float তুলনা' }}>
+<En>
+
+`assert_eq!(0.1 + 0.2, 0.3)` fails, because 0.1 + 0.2 is 0.30000000000000004 in binary floating point (lesson 4). Compare with a tolerance: `assert!((x - 0.3).abs() < 1e-9)`.
+
+</En>
+<Bn>
+
+`assert_eq!(0.1 + 0.2, 0.3)` fail করে, কারণ binary floating point-এ 0.1 + 0.2 হলো 0.30000000000000004 (lesson 4)। একটা সহনসীমা দিয়ে তুলনা করুন: `assert!((x - 0.3).abs() < 1e-9)`।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Testing only the happy path', bn: 'শুধু সফল পথ test করা' }}>
+<En>
+
+A test for `grade(85)` alone would pass even with the `70..79` bug. Test **edges** (0, 32, 33, 79, 80, 100), **empty input**, and **bad input** (101, an empty list).
+
+</En>
+<Bn>
+
+শুধু `grade(85)`-এর test থাকলে `70..79` bug থাকা অবস্থাতেও pass করত। **সীমানা** (0, 32, 33, 79, 80, 100), **খালি ইনপুট**, আর **ভুল ইনপুট** (101, খালি list) test করুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write three tests for `fn is_leap(year: u32) -> bool` (divisible by 4, except centuries, except every 400 years): 2024 is a leap year, 1900 is not, 2000 is.
+
+</En>
+<Bn>
+
+`fn is_leap(year: u32) -> bool`-এর (৪ দিয়ে বিভাজ্য, তবে শতাব্দী বাদে, তবে প্রতি ৪০০ বছর আবার হ্যাঁ) জন্য তিনটে test লিখুন: 2024 লিপ ইয়ার, 1900 নয়, 2000 হ্যাঁ।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+pub fn is_leap(year: u32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_leap_year() {
+        assert!(is_leap(2024));
+    }
+
+    #[test]
+    fn century_is_not_leap() {
+        assert!(!is_leap(1900));
+    }
+
+    #[test]
+    fn every_400_years_is_leap() {
+        assert!(is_leap(2000));
+    }
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn average(marks: &[u32]) -> Option<f64>` (from lesson 18) and test three cases: an empty slice gives `None`, `[70, 80]` gives `Some(75.0)`, and a single mark gives itself.
+
+</En>
+<Bn>
+
+`fn average(marks: &[u32]) -> Option<f64>` (lesson 18 থেকে) লিখুন আর তিনটে অবস্থা test করুন: খালি slice দেয় `None`, `[70, 80]` দেয় `Some(75.0)`, আর একটা মাত্র নম্বর দেয় সেটাই।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+pub fn average(marks: &[u32]) -> Option<f64> {
+    if marks.is_empty() {
+        return None;
+    }
+    let sum: u32 = marks.iter().sum();
+    Some(sum as f64 / marks.len() as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_is_none() {
+        assert_eq!(average(&[]), None);
+    }
+
+    #[test]
+    fn two_marks() {
+        assert_eq!(average(&[70, 80]), Some(75.0));
+    }
+
+    #[test]
+    fn single_mark() {
+        assert_eq!(average(&[64]), Some(64.0));
+    }
+}
+```
+
+<En>
+
+Comparing `Some(75.0)` exactly is safe here, because 75.0 is represented exactly in binary. For results like 1/3, use a tolerance.
+
+</En>
+<Bn>
+
+এখানে `Some(75.0)` হুবহু তুলনা নিরাপদ, কারণ binary-তে 75.0 হুবহু প্রকাশ করা যায়। 1/3-এর মতো ফলের জন্য সহনসীমা ব্যবহার করুন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Test-first: write tests for a function `fn initials(full_name: &str) -> String` that turns `"Md. Rashed Miah"` into `"M.R.M."` and `""` into `""`. Watch them fail (start with `todo!()` as the body), then write the function until they pass.
+
+</En>
+<Bn>
+
+আগে test: `fn initials(full_name: &str) -> String`-এর test লিখুন, যা `"Md. Rashed Miah"`-কে বানায় `"M.R.M."`, আর `""`-কে `""`। এগুলো fail করতে দেখুন (body হিসেবে `todo!()` দিয়ে শুরু করুন), তারপর pass না করা পর্যন্ত function-টা লিখুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+pub fn initials(full_name: &str) -> String {
+    full_name
+        .split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .map(|c| format!("{}.", c.to_uppercase()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn three_words() {
+        assert_eq!(initials("Md. Rashed Miah"), "M.R.M.");
+    }
+
+    #[test]
+    fn empty_name() {
+        assert_eq!(initials(""), "");
+    }
+
+    #[test]
+    fn extra_spaces() {
+        assert_eq!(initials("  rina   akter "), "R.A.");
+    }
+}
+```
+
+<En>
+
+`todo!()` compiles anywhere and panics when reached, which is perfect for test-first work. The third test was added for an edge case: extra spaces.
+
+</En>
+<Bn>
+
+`todo!()` যেকোনো জায়গায় compile হয় আর পৌঁছালে panic করে, আগে-test ধরনের কাজের জন্য একদম উপযুক্ত। তৃতীয় test-টা যোগ হয়েছে একটা সীমানার অবস্থার জন্য: বাড়তি space।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does #[cfg(test)] on mod tests do?', bn: 'mod tests-এর ওপর #[cfg(test)] কী করে?' }}
+  options={[
+    { en: 'Compiles the module only when running tests', bn: 'Module-টা compile করে শুধু test চালানোর সময়' },
+    { en: 'Makes the tests run faster', bn: 'Test দ্রুত চালায়' },
+    { en: 'Makes the module public', bn: 'Module-কে public করে' },
+  ]}
+  answer={0}
+  why={{ en: 'cfg means "configuration". With cfg(test), the test code is left out of normal builds, so your program does not grow.', bn: 'cfg মানে "configuration"। cfg(test) থাকলে সাধারণ build-এ test code বাদ পড়ে, তাই আপনার program বড় হয় না।' }}
+/>
+
+<Quiz
+  q={{ en: 'An assert_eq!(total(&v), 10) fails with left: 9, right: 10. What does that tell you?', bn: 'একটা assert_eq!(total(&v), 10) fail করল, left: 9, right: 10 দেখিয়ে। এটা কী বলে?' }}
+  options={[
+    { en: 'total returned 9, but the test expected 10', bn: 'total ফেরত দিয়েছে 9, কিন্তু test আশা করেছিল 10' },
+    { en: 'total returned 10, but the test expected 9', bn: 'total ফেরত দিয়েছে 10, কিন্তু test আশা করেছিল 9' },
+    { en: 'The test itself has a syntax error', bn: 'Test-এর নিজেরই syntax error' },
+  ]}
+  answer={0}
+  why={{ en: 'left is the first argument (the actual value here), right is the second (the expected value).', bn: 'left হলো প্রথম argument (এখানে আসল value), right দ্বিতীয়টা (প্রত্যাশিত value)।' }}
+/>
+
+<Quiz
+  q={{ en: 'Where do integration tests go, and what can they use?', bn: 'Integration test কোথায় থাকে, আর কী ব্যবহার করতে পারে?' }}
+  options={[
+    { en: 'In tests/, using only the pub API of your library', bn: 'tests/-এ, শুধু আপনার library-র pub API ব্যবহার করে' },
+    { en: 'In src/main.rs, using anything', bn: 'src/main.rs-এ, যেকোনো কিছু ব্যবহার করে' },
+    { en: 'In Cargo.toml', bn: 'Cargo.toml-এ' },
+  ]}
+  answer={0}
+  why={{ en: 'Each file in tests/ is its own crate that uses your library from the outside, like a real user would.', bn: 'tests/-এর প্রতিটা file আলাদা একটা crate, যা বাইরে থেকে আপনার library ব্যবহার করে, আসল ব্যবহারকারীর মতো।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A test is a `#[test]` function that panics on failure; use `assert!`, `assert_eq!`, `assert_ne!`, with optional messages.
+- Unit tests live in `#[cfg(test)] mod tests { use super::*; … }` next to the code.
+- `#[should_panic(expected = "…")]` tests panics; tests may return `Result` and use `?`.
+- `cargo test` runs unit tests, integration tests (`tests/`) and doc tests (`///` examples). Filter by name; `--nocapture` shows prints.
+- Test the edges and bad input, and write a failing test before fixing a bug.
+
+</En>
+<Bn>
+
+- Test হলো একটা `#[test]` function, যা ব্যর্থ হলে panic করে; `assert!`, `assert_eq!`, `assert_ne!` ব্যবহার করুন, ঐচ্ছিক বার্তাসহ।
+- Unit test থাকে code-এর পাশে, `#[cfg(test)] mod tests { use super::*; … }`-এ।
+- `#[should_panic(expected = "…")]` panic test করে; test `Result` ফেরত দিয়ে `?` ব্যবহার করতে পারে।
+- `cargo test` চালায় unit test, integration test (`tests/`) আর doc test (`///` উদাহরণ)। নাম দিয়ে বাছাই করুন; `--nocapture` print দেখায়।
+- সীমানা আর ভুল ইনপুট test করুন, আর bug ঠিক করার আগে একটা fail করা test লিখুন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** debugging. When a test fails and you don't know why: `dbg!`, reading backtraces, logging, and stepping through code in a real debugger.
+
+</En>
+<Bn>
+
+**পরের lesson:** debugging। Test fail করল আর কেন, জানেন না: `dbg!`, backtrace পড়া, logging, আর আসল debugger-এ ধাপে ধাপে code চালানো।
+
+</Bn>

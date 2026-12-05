@@ -1,0 +1,636 @@
+---
+title: 'Rc and Arc: shared ownership'
+titleBn: 'Rc আর Arc: ভাগের ownership'
+summary: 'Ownership says every value has exactly one owner. Sometimes a value really has many: one class teacher shared by many students, one book on many reading lists. Learn Rc, which counts its owners and frees the value when the last one leaves, why Rc data is read-only, and Arc, the thread-safe version you will use with threads.'
+summaryBn: 'Ownership বলে প্রতিটা value-র মালিক ঠিক একজন। কখনো একটা value-র সত্যিই অনেক মালিক: অনেক ছাত্রের একজনই class teacher, অনেক পড়ার তালিকায় একটাই বই। Rc শিখবেন, যা তার মালিক গোনে আর শেষজন চলে গেলে value মুক্ত করে, Rc-এর data কেন শুধু-পড়া, আর Arc, thread-এর সাথে ব্যবহারের নিরাপদ version।'
+description: 'Rust Rc and Arc for beginners in English and Bangla: shared ownership, Rc::new, Rc::clone and strong_count, when the value is freed, why Rc is read-only (E0596), why Rc cannot cross threads (Send, E0277), Arc for threads, and shared list tails, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const rcCode = `use std::rc::Rc;
+
+struct Teacher {
+    name: String,
+}
+
+struct Student {
+    name: String,
+    teacher: Rc<Teacher>,
+}
+
+fn main() {
+    let t = Rc::new(Teacher { name: String::from("Ms. Selina") });
+    println!("count = {}", Rc::strong_count(&t));
+    let a = Student { name: String::from("Rahim"), teacher: Rc::clone(&t) };
+    let b = Student { name: String::from("Karim"), teacher: Rc::clone(&t) };
+    println!("count = {}", Rc::strong_count(&t));
+    drop(a);
+    println!("count = {}", Rc::strong_count(&t));
+    println!("{}'s teacher: {}", b.name, b.teacher.name);
+}`;
+
+export const quizMutFail = `use std::rc::Rc;
+
+fn main() {
+    let t = Rc::new(String::from("Ms. Selina"));
+    t.push_str(" Akter");
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why a value sometimes needs **more than one owner**
+- **`Rc<T>`**: reference counting with `Rc::new`, `Rc::clone` and `Rc::strong_count`
+- Exactly **when** the shared value is freed
+- Why data inside an `Rc` is **read-only** (and what to do about it next lesson)
+- Why `Rc` cannot cross threads, and **`Arc<T>`**, the thread-safe version
+- Sharing the tail of a list between two lists
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- একটা value-র কখনো কেন **একাধিক মালিক** লাগে
+- **`Rc<T>`**: `Rc::new`, `Rc::clone` আর `Rc::strong_count` দিয়ে reference counting
+- ভাগ করা value ঠিক **কখন** মুক্ত হয়
+- `Rc`-এর ভেতরের data কেন **শুধু-পড়া** (আর পরের lesson-এ এর কী করবেন)
+- `Rc` কেন thread পার হতে পারে না, আর **`Arc<T>`**, thread-এ নিরাপদ version
+- দুটো list-এর মধ্যে একটা list-এর লেজ ভাগ করা
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 9's first rule: **each value has exactly one owner**, and when the owner goes away, the value is dropped. `Box` (lesson 32) follows it strictly. References (lesson 10) let others look without owning, but they must not outlive the owner, which can get hard when there is no clear "main" owner. `Rc` bends the rule safely: many owners, and the value lives until the **last** one is gone.
+
+</En>
+<Bn>
+
+Lesson 9-এর প্রথম নিয়ম: **প্রতিটা value-র মালিক ঠিক একজন**, আর মালিক চলে গেলে value drop হয়। `Box` (lesson 32) এটা কঠোরভাবে মানে। Reference (lesson 10) মালিক না হয়েও দেখতে দেয়, কিন্তু মালিকের চেয়ে বেশি বাঁচতে পারে না, আর স্পষ্ট "প্রধান" মালিক না থাকলে এটা কঠিন হয়ে যায়। `Rc` নিয়মটা নিরাপদে বাঁকায়: অনেক মালিক, আর value বাঁচে **শেষ** মালিক চলে যাওয়া পর্যন্ত।
+
+</Bn>
+</Note>
+
+<H2 id="problem" en="One teacher, many students" bn="একজন teacher, অনেক ছাত্র" />
+
+<En>
+
+Two students share one class teacher. With a `Box`, the teacher can be moved into only one student:
+
+```text
+error[E0382]: use of moved value: `t`
+ --> src/main.rs:6:32
+  |
+4 |     let t = Box::new(Teacher { name: String::from("Ms. Selina") });
+  |         - move occurs because `t` has type `Box<Teacher>`, which does not implement the `Copy` trait
+5 |     let a = Student { teacher: t };
+  |                                - value moved here
+6 |     let b = Student { teacher: t };
+  |                                ^ value used here after move
+```
+
+Cloning the teacher would make **two** teachers, and a change to one would not show in the other. We want **one** teacher with **two** owners.
+
+</En>
+<Bn>
+
+দুজন ছাত্রের একজনই class teacher। `Box` দিয়ে teacher-কে শুধু একজন ছাত্রের ভেতরেই move করা যায়:
+
+```text
+error[E0382]: use of moved value: `t`
+ --> src/main.rs:6:32
+  |
+4 |     let t = Box::new(Teacher { name: String::from("Ms. Selina") });
+  |         - move occurs because `t` has type `Box<Teacher>`, which does not implement the `Copy` trait
+5 |     let a = Student { teacher: t };
+  |                                - value moved here
+6 |     let b = Student { teacher: t };
+  |                                ^ value used here after move
+```
+
+Teacher-কে clone করলে **দুজন** teacher হতো, আর একজনের পরিবর্তন অন্যজনে দেখা যেত না। আমরা চাই **একজন** teacher, **দুজন** মালিক।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`Rc` works like the **lights in a shared study room**. The first student to arrive turns them on. Everyone who comes in adds a tick to the sign-in sheet; everyone who leaves crosses one off. Nobody turns the lights off while someone is still inside. When the **last** person leaves and the sheet shows zero, the lights go off. The sign-in sheet is the **reference count**.
+
+</En>
+<Bn>
+
+`Rc` কাজ করে **একটা ভাগের পড়ার ঘরের বাতির** মতো। প্রথম যে ছাত্র আসে, সে বাতি জ্বালায়। যে-ই ঢোকে, হাজিরা খাতায় একটা দাগ দেয়; যে-ই বেরোয়, একটা দাগ কেটে দেয়। কেউ ভেতরে থাকতে কেউ বাতি নেভায় না। **শেষ** জন বেরোলে আর খাতায় শূন্য দেখালে বাতি নেভে। হাজিরা খাতাটাই **reference count**।
+
+</Bn>
+</Note>
+
+<H2 id="rc" en="Rc: counting the owners" bn="Rc: মালিক গোনা" />
+
+<Figure caption={{ en: 'One Teacher on the heap, with a counter of how many owners it has.', bn: 'Heap-এ একজন Teacher, সাথে তার কতজন মালিক তার একটা counter।' }} hint={{ en: 'Watch the count go up with each Rc::clone and down with each drop.', bn: 'খেয়াল করুন, প্রতিটা Rc::clone-এ count বাড়ে আর প্রতিটা drop-এ কমে।' }}>
+<CodeTrace
+  code={rcCode}
+  steps={[
+    { line: 13, title: 'Rc::new', note: { en: 'The Teacher goes on the heap together with a counter, starting at 1. t is the first owner.', bn: 'Teacher heap-এ যায় একটা counter-সহ, শুরু 1 থেকে। t হলো প্রথম মালিক।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 1', 'Ms. Selina'], state: 'new' }] },
+    { line: 14, tone: 'ok', stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 1', 'Ms. Selina'] }], print: 'count = 1\n', note: { en: 'strong_count reads the counter.', bn: 'strong_count counter পড়ে।' } },
+    { line: [15, 16], title: 'Rc::clone', note: { en: 'Rc::clone does NOT copy the teacher. It copies the pointer and adds 1 to the count. Cheap, no matter how big Teacher is.', bn: 'Rc::clone teacher-কে copy করে না। এটা pointer copy করে আর count-এ 1 যোগ করে। সস্তা, Teacher যত বড়ই হোক।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }, { name: 'a.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'b.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 3', 'Ms. Selina'], state: 'changed' }] },
+    { line: 17, tone: 'ok', note: { en: 'Three owners: t, a and b.', bn: 'তিনজন মালিক: t, a আর b।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }, { name: 'a.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }, { name: 'b.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 3', 'Ms. Selina'] }], print: 'count = 3\n' },
+    { line: [18, 19], title: 'drop(a)', note: { en: 'Dropping a drops its Rc, which subtracts 1. The teacher stays: two owners are left.', bn: 'a drop করলে তার Rc drop হয়, যা 1 বিয়োগ করে। Teacher থেকে যায়: দুজন মালিক বাকি।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }, { name: 'a.teacher', type: 'Rc<Teacher>', value: 'dropped', state: 'dead' }, { name: 'b.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 2', 'Ms. Selina'], state: 'changed' }], print: 'count = 2\n' },
+    { line: 20, tone: 'ok', note: { en: 'b.teacher.name: Rc derefs to Teacher, so you use it like a normal value.', bn: 'b.teacher.name: Rc deref হয়ে Teacher-এ যায়, তাই সাধারণ value-র মতোই ব্যবহার করেন।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }, { name: 'b.teacher', type: 'Rc<Teacher>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 2', 'Ms. Selina'] }], print: "Karim's teacher: Ms. Selina\n" },
+    { line: 21, title: { en: 'Last owner leaves', bn: 'শেষ মালিক বেরোয়' }, tone: 'ok', note: { en: 'main ends: b drops (count 1), then t drops (count 0). At zero, the Teacher itself is dropped and the heap memory freed.', bn: 'main শেষ: b drop হয় (count 1), তারপর t drop হয় (count 0)। শূন্যে পৌঁছালে Teacher নিজেই drop হয় আর heap memory মুক্ত হয়।' }, stack: [{ fn: 'main', vars: [{ name: 't', type: 'Rc<Teacher>', value: 'dropped', state: 'dead' }, { name: 'b.teacher', type: 'Rc<Teacher>', value: 'dropped', state: 'dead' }] }], heap: [{ id: 'h1', label: 'Rc', cells: ['count 0', 'Ms. Selina'], state: 'dead' }] },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip">
+<En>
+
+`Rc::clone(&t)` and `t.clone()` do exactly the same thing. Rust programmers usually write `Rc::clone(&t)` on purpose: it shouts "this is a cheap count increase", so readers do not mistake it for an expensive deep copy when looking for slow code.
+
+</En>
+<Bn>
+
+`Rc::clone(&t)` আর `t.clone()` হুবহু একই কাজ করে। Rust programmer-রা সাধারণত ইচ্ছে করেই `Rc::clone(&t)` লেখেন: এটা চেঁচিয়ে বলে "এটা সস্তা একটা count বাড়ানো", যাতে ধীর code খুঁজতে গিয়ে পাঠক একে দামি গভীর copy ভেবে ভুল না করেন।
+
+</Bn>
+</Note>
+
+<H2 id="readonly" en="Rc is read-only" bn="Rc শুধু-পড়া" />
+
+<En>
+
+If one owner could change the teacher while another owner is reading it, we would have exactly the data race that the borrowing rules forbid (lesson 10: many readers **or** one writer). So `Rc<T>` only hands out **shared** access. Trying to change the inside fails:
+
+```text
+error[E0596]: cannot borrow data in an `Rc` as mutable
+ --> src/main.rs:5:5
+  |
+5 |     t.push_str(" Akter");
+  |     ^ cannot borrow as mutable
+  |
+  = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `Rc<String>`
+```
+
+Shared **and** changeable is possible, but needs one more tool, `RefCell`, which checks the borrowing rules while the program runs. That is the next lesson, and `Rc<RefCell<T>>` is one of Rust's most common combinations.
+
+</En>
+<Bn>
+
+একজন মালিক যদি teacher-কে বদলাতে পারত, যখন আরেকজন পড়ছে, তাহলে ঠিক সেই data race হতো, যা borrowing-এর নিয়ম নিষেধ করে (lesson 10: অনেক পাঠক **অথবা** একজন লেখক)। তাই `Rc<T>` শুধু **ভাগের** access দেয়। ভেতরটা বদলাতে চাইলে ব্যর্থ হয়:
+
+```text
+error[E0596]: cannot borrow data in an `Rc` as mutable
+ --> src/main.rs:5:5
+  |
+5 |     t.push_str(" Akter");
+  |     ^ cannot borrow as mutable
+  |
+  = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `Rc<String>`
+```
+
+ভাগের **আর** বদলানো যায় এমন, দুটোই সম্ভব, তবে আরও একটা হাতিয়ার লাগে, `RefCell`, যা program চলার সময় borrowing-এর নিয়ম যাচাই করে। সেটাই পরের lesson, আর `Rc<RefCell<T>>` Rust-এর সবচেয়ে প্রচলিত জুটিগুলোর একটা।
+
+</Bn>
+
+<H2 id="arc" en="Arc: Rc for threads" bn="Arc: thread-এর জন্য Rc" />
+
+<En>
+
+`Rc` updates its counter with ordinary `+1` and `-1`. If two threads did that at the same moment, one update could be lost, the count would be wrong, and the value might be freed while still in use. So Rust **refuses** to send an `Rc` to another thread:
+
+```text
+error[E0277]: `Rc<String>` cannot be sent between threads safely
+  = help: within `{closure@src/main.rs:6:27: 6:34}`, the trait `Send` is not implemented for `Rc<String>`
+```
+
+**`Arc<T>`** ("atomically reference counted") is the same idea with a counter that uses special **atomic** CPU instructions, safe even when many threads change it at once. The API is the same: `Arc::new`, `Arc::clone`, `Arc::strong_count`.
+
+```rust
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let notice = Arc::new(String::from("Exam on Sunday"));
+    let mut handles = Vec::new();
+    for class in 1..=3 {
+        let n = Arc::clone(&notice);
+        handles.push(thread::spawn(move || {
+            println!("class {class} read: {n}");
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("count = {}", Arc::strong_count(&notice));
+}
+```
+
+One real run printed:
+
+```text
+class 1 read: Exam on Sunday
+class 3 read: Exam on Sunday
+class 2 read: Exam on Sunday
+count = 1
+```
+
+The three threads can finish in any order, so your run may differ; `count = 1` is always last, because every thread's clone has been dropped by then. Threads get their own lesson (36); for now, just remember which one to pick.
+
+</En>
+<Bn>
+
+`Rc` তার counter বদলায় সাধারণ `+1` আর `-1` দিয়ে। দুটো thread একই মুহূর্তে এটা করলে একটা পরিবর্তন হারিয়ে যেতে পারত, count ভুল হতো, আর value ব্যবহারে থাকতেই মুক্ত হয়ে যেতে পারত। তাই Rust আরেকটা thread-এ `Rc` পাঠাতে **রাজি হয় না**:
+
+```text
+error[E0277]: `Rc<String>` cannot be sent between threads safely
+  = help: within `{closure@src/main.rs:6:27: 6:34}`, the trait `Send` is not implemented for `Rc<String>`
+```
+
+**`Arc<T>`** ("atomically reference counted") একই ধারণা, তবে এর counter বিশেষ **atomic** CPU instruction ব্যবহার করে, অনেক thread একসাথে বদলালেও নিরাপদ। API একই: `Arc::new`, `Arc::clone`, `Arc::strong_count`।
+
+```rust
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let notice = Arc::new(String::from("Exam on Sunday"));
+    let mut handles = Vec::new();
+    for class in 1..=3 {
+        let n = Arc::clone(&notice);
+        handles.push(thread::spawn(move || {
+            println!("class {class} read: {n}");
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("count = {}", Arc::strong_count(&notice));
+}
+```
+
+একবার আসলে চালিয়ে print হয়েছিল:
+
+```text
+class 1 read: Exam on Sunday
+class 3 read: Exam on Sunday
+class 2 read: Exam on Sunday
+count = 1
+```
+
+তিনটে thread যেকোনো ক্রমে শেষ হতে পারে, তাই আপনার ফল আলাদা হতে পারে; `count = 1` সবসময় শেষে, কারণ ততক্ষণে প্রতিটা thread-এর clone drop হয়ে গেছে। Thread-এর নিজের lesson আছে (36); আপাতত শুধু মনে রাখুন কোনটা বাছবেন।
+
+</Bn>
+
+<Figure caption={{ en: 'Same idea, different counters.', bn: 'একই ধারণা, আলাদা counter।' }}>
+  <Compare sides={[
+    {
+      title: 'Rc<T>',
+      tag: 'std::rc',
+      tone: 'good',
+      points: [
+        { en: 'One thread only', bn: 'শুধু একটা thread' },
+        { en: 'Plain counter: slightly faster', bn: 'সাধারণ counter: সামান্য দ্রুত' },
+        { en: 'The compiler stops you from sending it to another thread', bn: 'অন্য thread-এ পাঠাতে গেলে compiler থামায়' },
+      ],
+    },
+    {
+      title: 'Arc<T>',
+      tag: 'std::sync',
+      tone: 'good',
+      points: [
+        { en: 'Safe to share between threads', bn: 'Thread-এর মধ্যে ভাগ করা নিরাপদ' },
+        { en: 'Atomic counter: a tiny bit slower', bn: 'Atomic counter: সামান্য একটু ধীর' },
+        { en: 'Also read-only; add Mutex for changes (lesson 38)', bn: 'এটাও শুধু-পড়া; বদলাতে Mutex যোগ করুন (lesson 38)' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Using `Rc` when one owner is enough.** If there is a clear owner, use plain ownership and lend references. `Rc` is for genuinely shared ownership.
+- **Expecting `Rc::clone` to make an independent copy.** It is the **same** value. For a separate copy, clone the inside: `(*t).clone()`.
+- **Trying to mutate through `Rc`.** Error E0596. Use `Rc<RefCell<T>>` (lesson 34), or `Arc<Mutex<T>>` across threads (lesson 38).
+- **Two `Rc`s pointing at each other.** Neither count ever reaches zero, so the memory is never freed: a **reference cycle**. Lesson 35 shows how `Weak` breaks it.
+
+</En>
+<Bn>
+
+- **একজন মালিক যথেষ্ট হলেও `Rc` ব্যবহার।** স্পষ্ট মালিক থাকলে সাধারণ ownership নিন আর reference ধার দিন। `Rc` সত্যিকারের ভাগের ownership-এর জন্য।
+- **`Rc::clone` থেকে স্বাধীন copy আশা করা।** এটা **একই** value। আলাদা copy চাইলে ভেতরটা clone করুন: `(*t).clone()`।
+- **`Rc` দিয়ে বদলানোর চেষ্টা।** Error E0596। `Rc<RefCell<T>>` নিন (lesson 34), বা thread-এ `Arc<Mutex<T>>` (lesson 38)।
+- **দুটো `Rc` একে অপরকে দেখানো।** কোনো count কখনো শূন্যে পৌঁছায় না, তাই memory কখনো মুক্ত হয় না: একটা **reference cycle**। Lesson 35 দেখায় `Weak` কীভাবে এটা ভাঙে।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Predict both lines before running:
+
+```rust
+use std::rc::Rc;
+
+fn main() {
+    let a = Rc::new(5);
+    let b = Rc::clone(&a);
+    {
+        let c = Rc::clone(&a);
+        println!("{} {}", Rc::strong_count(&a), c);
+    }
+    println!("{} {}", Rc::strong_count(&b), *a + *b);
+}
+```
+
+</En>
+<Bn>
+
+চালানোর আগে দুটো লাইনই অনুমান করুন:
+
+```rust
+use std::rc::Rc;
+
+fn main() {
+    let a = Rc::new(5);
+    let b = Rc::clone(&a);
+    {
+        let c = Rc::clone(&a);
+        println!("{} {}", Rc::strong_count(&a), c);
+    }
+    println!("{} {}", Rc::strong_count(&b), *a + *b);
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```text
+3 5
+2 10
+```
+
+Inside the block there are three owners (`a`, `b`, `c`). When the block ends, `c` is dropped and the count goes to 2. All three point to the **same** 5, so `*a + *b` is 10. Asking any of them for the count gives the same answer, because they share one counter.
+
+</En>
+<Bn>
+
+```text
+3 5
+2 10
+```
+
+Block-এর ভেতরে তিনজন মালিক (`a`, `b`, `c`)। Block শেষ হলে `c` drop হয় আর count নামে 2-এ। তিনজনই **একই** 5 দেখায়, তাই `*a + *b` হলো 10। যার কাছেই count চান, একই উত্তর পাবেন, কারণ তারা একটাই counter ভাগ করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Lists can share a tail. Change lesson 32's `List` to use `Rc<List>` instead of `Box<List>`. Make one shared tail `40 → End`, then two lists: `85 → shared` and `72 → shared`. Print the sum of each list and the shared tail's count. Expected: `125 112 3`.
+
+</En>
+<Bn>
+
+List তাদের লেজ ভাগ করতে পারে। Lesson 32-এর `List`-এ `Box<List>`-এর বদলে `Rc<List>` ব্যবহার করুন। ভাগের একটা লেজ বানান `40 → End`, তারপর দুটো list: `85 → shared` আর `72 → shared`। প্রতিটা list-এর যোগফল আর ভাগের লেজের count print করুন। প্রত্যাশিত: `125 112 3`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::rc::Rc;
+
+enum List {
+    Node(u32, Rc<List>),
+    End,
+}
+
+use List::{End, Node};
+
+fn sum(list: &List) -> u32 {
+    match list {
+        Node(v, rest) => v + sum(rest),
+        End => 0,
+    }
+}
+
+fn main() {
+    let shared = Rc::new(Node(40, Rc::new(End)));
+    let a = Node(85, Rc::clone(&shared));
+    let b = Node(72, Rc::clone(&shared));
+    println!("{} {} {}", sum(&a), sum(&b), Rc::strong_count(&shared));
+}
+```
+
+The count is 3: `shared` itself, plus one inside `a` and one inside `b`. The `40` node exists only once in memory. With `Box`, this was impossible, because a box can have only one owner.
+
+</En>
+<Bn>
+
+```rust
+use std::rc::Rc;
+
+enum List {
+    Node(u32, Rc<List>),
+    End,
+}
+
+use List::{End, Node};
+
+fn sum(list: &List) -> u32 {
+    match list {
+        Node(v, rest) => v + sum(rest),
+        End => 0,
+    }
+}
+
+fn main() {
+    let shared = Rc::new(Node(40, Rc::new(End)));
+    let a = Node(85, Rc::clone(&shared));
+    let b = Node(72, Rc::clone(&shared));
+    println!("{} {} {}", sum(&a), sum(&b), Rc::strong_count(&shared));
+}
+```
+
+Count 3: `shared` নিজে, আর একটা `a`-এর ভেতরে, একটা `b`-এর ভেতরে। `40` node memory-তে আছে মাত্র একবার। `Box` দিয়ে এটা অসম্ভব ছিল, কারণ একটা box-এর মালিক মাত্র একজন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+A school library keeps its books in a `Vec<Rc<Book>>`. Members keep the books they borrowed in their own `Vec<Rc<Book>>`. Rahim borrows "Gitanjali"; Karim borrows "Gitanjali" and "Agnibina". For each book in the library, print how many members are reading it, using `strong_count`. Expected: `Gitanjali: 2 reader(s)` and `Agnibina: 1 reader(s)`.
+
+</En>
+<Bn>
+
+একটা স্কুল লাইব্রেরি তার বই রাখে একটা `Vec<Rc<Book>>`-এ। সদস্যরা ধার নেওয়া বই রাখে নিজেদের `Vec<Rc<Book>>`-এ। রহিম ধার নেয় "Gitanjali"; করিম নেয় "Gitanjali" আর "Agnibina"। `strong_count` দিয়ে লাইব্রেরির প্রতিটা বইয়ের জন্য print করুন কতজন সদস্য সেটা পড়ছে। প্রত্যাশিত: `Gitanjali: 2 reader(s)` আর `Agnibina: 1 reader(s)`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::rc::Rc;
+
+struct Book {
+    title: String,
+}
+
+struct Member {
+    name: String,
+    borrowed: Vec<Rc<Book>>,
+}
+
+fn main() {
+    let library = vec![
+        Rc::new(Book { title: String::from("Gitanjali") }),
+        Rc::new(Book { title: String::from("Agnibina") }),
+    ];
+    let rahim = Member { name: String::from("Rahim"), borrowed: vec![Rc::clone(&library[0])] };
+    let karim = Member {
+        name: String::from("Karim"),
+        borrowed: vec![Rc::clone(&library[0]), Rc::clone(&library[1])],
+    };
+    for book in &library {
+        println!("{}: {} reader(s)", book.title, Rc::strong_count(book) - 1);
+    }
+    println!("{} has {}, {} has {}", rahim.name, rahim.borrowed.len(), karim.name, karim.borrowed.len());
+}
+```
+
+It also prints `Rahim has 1, Karim has 2`. We subtract 1 because the library itself is one of the owners. Each book exists once; the library and the members all own it together, and it would stay alive even if the library threw its copy away while a member still had it.
+
+</En>
+<Bn>
+
+```rust
+use std::rc::Rc;
+
+struct Book {
+    title: String,
+}
+
+struct Member {
+    name: String,
+    borrowed: Vec<Rc<Book>>,
+}
+
+fn main() {
+    let library = vec![
+        Rc::new(Book { title: String::from("Gitanjali") }),
+        Rc::new(Book { title: String::from("Agnibina") }),
+    ];
+    let rahim = Member { name: String::from("Rahim"), borrowed: vec![Rc::clone(&library[0])] };
+    let karim = Member {
+        name: String::from("Karim"),
+        borrowed: vec![Rc::clone(&library[0]), Rc::clone(&library[1])],
+    };
+    for book in &library {
+        println!("{}: {} reader(s)", book.title, Rc::strong_count(book) - 1);
+    }
+    println!("{} has {}, {} has {}", rahim.name, rahim.borrowed.len(), karim.name, karim.borrowed.len());
+}
+```
+
+এটা `Rahim has 1, Karim has 2`-ও print করে। 1 বিয়োগ করি, কারণ লাইব্রেরি নিজেও একজন মালিক। প্রতিটা বই আছে একবারই; লাইব্রেরি আর সদস্যরা মিলে তার মালিক, আর লাইব্রেরি তার copy ফেলে দিলেও কোনো সদস্যের কাছে থাকা পর্যন্ত বইটা বেঁচে থাকত।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does Rc::clone(&t) do?', bn: 'Rc::clone(&t) কী করে?' }}
+  options={[
+    { en: 'Copies the pointer and adds 1 to the shared count', bn: 'Pointer copy করে আর ভাগের count-এ 1 যোগ করে' },
+    { en: 'Makes a deep copy of the value inside', bn: 'ভেতরের value-র গভীর copy বানায়' },
+    { en: 'Moves t into a new variable', bn: 't-কে নতুন variable-এ move করে' },
+  ]}
+  answer={0}
+  why={{ en: 'All clones point to the same value. It is cheap, whatever the size of T.', bn: 'সব clone একই value দেখায়। T যত বড়ই হোক, এটা সস্তা।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizMutFail}
+  options={[
+    { en: 'Rc only gives shared access, so the String inside cannot be changed', bn: 'Rc শুধু ভাগের access দেয়, তাই ভেতরের String বদলানো যায় না' },
+    { en: 't is not declared mut', bn: 't mut ঘোষণা করা হয়নি' },
+    { en: 'push_str does not exist', bn: 'push_str বলে কিছু নেই' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0596: cannot borrow data in an `Rc` as mutable. Even let mut t would not help. RefCell (lesson 34) is the tool for this.', bn: 'Error E0596: cannot borrow data in an `Rc` as mutable। let mut t দিলেও কাজ হতো না। এর হাতিয়ার হলো RefCell (lesson 34)।' }}
+/>
+
+<Quiz
+  q={{ en: 'You need to share read-only data between several threads. Which do you use?', bn: 'কয়েকটা thread-এর মধ্যে শুধু-পড়া data ভাগ করতে হবে। কোনটা ব্যবহার করবেন?' }}
+  options={[
+    { en: 'Arc<T>', bn: 'Arc<T>' },
+    { en: 'Rc<T>', bn: 'Rc<T>' },
+    { en: 'Box<T>', bn: 'Box<T>' },
+  ]}
+  answer={0}
+  why={{ en: 'Arc\'s counter is atomic, so it is safe across threads. Rc is not Send, and the compiler refuses to send it to another thread.', bn: 'Arc-এর counter atomic, তাই thread-এর মধ্যে নিরাপদ। Rc Send নয়, আর compiler তাকে অন্য thread-এ পাঠাতে রাজি হয় না।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `Rc<T>` allows many owners of one heap value; it keeps a count of them.
+- `Rc::clone(&x)` adds an owner cheaply; dropping an `Rc` removes one; at zero the value is dropped.
+- `Rc::strong_count(&x)` shows the current count.
+- Data in an `Rc` is read-only; to change it, combine with `RefCell` (next lesson).
+- `Rc` is for one thread; `Arc` is the thread-safe version with an atomic counter.
+
+</En>
+<Bn>
+
+- `Rc<T>` একটা heap value-র অনেক মালিক হতে দেয়; তাদের একটা গণনা রাখে।
+- `Rc::clone(&x)` সস্তায় একজন মালিক যোগ করে; একটা `Rc` drop করলে একজন কমে; শূন্যে value drop হয়।
+- `Rc::strong_count(&x)` বর্তমান count দেখায়।
+- `Rc`-এর data শুধু-পড়া; বদলাতে `RefCell`-এর সাথে জুড়ুন (পরের lesson)।
+- `Rc` একটা thread-এর জন্য; `Arc` atomic counter-সহ thread-এ নিরাপদ version।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** `RefCell` and interior mutability. How do you change something that several owners share, while keeping Rust's "many readers or one writer" promise?
+
+</En>
+<Bn>
+
+**পরের lesson:** `RefCell` আর interior mutability। কয়েকজন মালিকের ভাগের কোনো কিছু কীভাবে বদলাবেন, Rust-এর "অনেক পাঠক অথবা একজন লেখক" প্রতিশ্রুতি বজায় রেখে?
+
+</Bn>

@@ -1,0 +1,593 @@
+---
+title: 'Structs and methods'
+titleBn: 'Struct আর method'
+summary: 'Group related data into a type of your own. Define structs, create and update them, print them with Debug, and give them behaviour with impl blocks: methods that take &self, &mut self or self, and associated functions like new.'
+summaryBn: 'সম্পর্কিত data এক করে নিজের একটা type বানান। Struct সংজ্ঞায়িত করবেন, বানাবেন আর বদলাবেন, Debug দিয়ে print করবেন, আর impl block দিয়ে তাদের আচরণ দেবেন: &self, &mut self বা self নেওয়া method, আর new-এর মতো associated function।'
+description: 'Rust structs and methods explained for beginners in English and Bangla: defining and instantiating structs, field init shorthand, struct update syntax, tuple and unit structs, derive Debug, impl blocks, &self vs &mut self vs self, associated functions, with animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const studentCode = `#[derive(Debug)]
+struct Student {
+    name: String,
+    roll: u32,
+    marks: f64,
+}
+
+fn main() {
+    let mut s = Student {
+        name: String::from("Rina"),
+        roll: 7,
+        marks: 81.5,
+    };
+    s.marks = 84.0;
+    println!("{} got {}", s.name, s.marks);
+    println!("{:?}", s);
+}`;
+
+export const accountCode = `struct Account {
+    owner: String,
+    balance: u64,
+}
+
+impl Account {
+    fn new(owner: &str) -> Account {
+        Account { owner: owner.to_string(), balance: 0 }
+    }
+
+    fn deposit(&mut self, amount: u64) {
+        self.balance += amount;
+    }
+
+    fn report(&self) {
+        println!("{}: {} taka", self.owner, self.balance);
+    }
+}
+
+fn main() {
+    let mut acc = Account::new("Karim");
+    acc.deposit(500);
+    acc.report();
+}`;
+
+export const quizSelfFail = `struct Counter { n: u32 }
+
+impl Counter {
+    fn add(&mut self) { self.n += 1; }
+}
+
+fn main() {
+    let c = Counter { n: 0 };
+    c.add();
+}`;
+
+export const quizUpdate = `#[derive(Debug)]
+struct Point { x: i32, y: i32, z: i32 }
+
+fn main() {
+    let a = Point { x: 1, y: 2, z: 3 };
+    let b = Point { y: 9, ..a };
+    println!("{:?}", b);
+}`;
+
+<En>
+
+**What you will learn**
+
+- How to define a **struct**: a named group of fields
+- How to create one, read and change its fields, and use the handy shortcuts
+- How to print a struct with `#[derive(Debug)]` and `{:?}`
+- **Tuple structs** and **unit structs**
+- How to add **methods** with `impl`, and the difference between `&self`, `&mut self` and `self`
+- **Associated functions** like `Account::new`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Struct** কীভাবে সংজ্ঞায়িত করবেন: নাম দেওয়া কিছু field-এর একটা দল
+- কীভাবে বানাবেন, field পড়বেন ও বদলাবেন, আর কাজের shortcut-গুলো
+- `#[derive(Debug)]` আর `{:?}` দিয়ে struct কীভাবে print করবেন
+- **Tuple struct** আর **unit struct**
+- `impl` দিয়ে কীভাবে **method** যোগ করবেন, আর `&self`, `&mut self` ও `self`-এর পার্থক্য
+- `Account::new`-এর মতো **associated function**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 4 you used a **tuple** to group values, like `(name, age)`, and read them with `.0` and `.1`. That works for two items, but `.0` says nothing about meaning. A struct is a tuple whose parts have **names**. Everything from Part 3 still applies: a struct owns its fields, so a struct holding a `String` is moved, not copied, and methods borrow it with `&` or `&mut`.
+
+</En>
+<Bn>
+
+Lesson 4-এ value এক করতে **tuple** ব্যবহার করেছিলেন, যেমন `(name, age)`, আর `.0`, `.1` দিয়ে পড়েছিলেন। দুটো জিনিসের জন্য চলে, কিন্তু `.0` কোনো মানে বলে না। Struct হলো এমন একটা tuple, যার অংশগুলোর **নাম** আছে। Part 3-এর সবকিছু এখানেও খাটে: struct তার field-গুলোর owner, তাই `String` রাখা struct copy নয়, move হয়, আর method তাকে `&` বা `&mut` দিয়ে borrow করে।
+
+</Bn>
+</Note>
+
+<H2 id="define" en="Defining and creating a struct" bn="Struct সংজ্ঞায়িত করা আর বানানো" />
+
+<En>
+
+A struct definition is a **blueprint**: it says which fields exist and what type each one has. It creates no data by itself. You create an actual value (an *instance*) by filling in every field:
+
+</En>
+<Bn>
+
+Struct-এর সংজ্ঞা হলো একটা **নকশা**: কোন কোন field আছে আর প্রতিটার type কী, সেটা বলে। নিজে থেকে কোনো data বানায় না। আসল একটা value (একটা *instance*) বানাতে প্রতিটা field পূরণ করতে হয়:
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A struct is a **form with labelled boxes**, like an admission form: Name, Roll, Marks. The blank form is the struct definition. Each filled-in form is an instance. Every box must be filled before the form is accepted, and you read a box by its label (`s.name`), not by its position.
+
+</En>
+<Bn>
+
+Struct হলো **label দেওয়া ঘরওয়ালা একটা ফর্ম**, যেমন ভর্তির ফর্ম: নাম, রোল, নম্বর। ফাঁকা ফর্মটা হলো struct-এর সংজ্ঞা। প্রতিটা পূরণ করা ফর্ম একটা instance। ফর্ম জমা নেওয়ার আগে প্রতিটা ঘর পূরণ করতেই হবে, আর ঘর পড়েন তার label দিয়ে (`s.name`), অবস্থান দিয়ে নয়।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'A Student instance: roll and marks sit inside it on the stack, and name is a String handle pointing to the heap.', bn: 'একটা Student instance: roll আর marks stack-এ তার ভেতরেই বসে, আর name হলো heap-এর দিকে দেখানো একটা String হাতল।' }}>
+<CodeTrace
+  code={studentCode}
+  steps={[
+    { line: [1, 2, 3, 4, 5, 6], title: { en: 'The blueprint', bn: 'নকশা' }, note: { en: 'Three named fields with types. #[derive(Debug)] asks the compiler to write printing code for us. No memory is used yet.', bn: 'Type-সহ নাম দেওয়া তিনটে field। #[derive(Debug)] compiler-কে বলে আমাদের হয়ে print করার code লিখে দিতে। এখনো কোনো memory লাগেনি।' }, stack: [], heap: [] },
+    { line: [9, 10, 11, 12, 13], title: { en: 'An instance', bn: 'একটা instance' }, note: { en: 'Every field is filled in. The struct is one value in main\'s frame; its name field owns heap text, so s owns it too.', bn: 'প্রতিটা field পূরণ করা হলো। Struct-টা main-এর frame-এ একটা value; এর name field heap-এর লেখার owner, তাই s-ও তার owner।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'Student', value: 'roll 7 · marks 81.5', mut: true, to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 's.name', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 14, note: { en: 'Change one field with dot syntax. This needs let mut: in Rust the whole instance is mutable or not, never just one field.', bn: 'Dot দিয়ে একটা field বদলানো। এর জন্য let mut লাগে: Rust-এ পুরো instance mutable হয় বা হয় না, শুধু একটা field আলাদা করে কখনো না।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'Student', value: 'roll 7 · marks 84', mut: true, to: 'h1', state: 'changed' }] }] },
+    { line: 15, note: { en: 'Reading fields.', bn: 'Field পড়া।' }, print: 'Rina got 84\n' },
+    { line: 16, tone: 'ok', title: { en: 'Debug printing', bn: 'Debug print' }, note: { en: '{:?} prints the whole struct, thanks to derive(Debug). Try {:#?} for a multi-line version.', bn: 'derive(Debug)-এর কল্যাণে {:?} পুরো struct print করে। বহু-লাইনের রূপের জন্য {:#?} চেষ্টা করুন।' }, print: 'Student { name: "Rina", roll: 7, marks: 84.0 }\n' },
+    { line: 17, note: { en: 'main ends; s is dropped, and with it every field, including the heap text.', bn: 'main শেষ; s drop হয়, আর তার সাথে প্রতিটা field, heap-এর লেখাসহ।' }, stack: [], heap: [{ id: 'h1', label: 's.name', cells: ['R', 'i', 'n', 'a'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Without `#[derive(Debug)]`, `{:?}` fails, and the compiler tells you exactly what to add:
+
+```text
+error[E0277]: `Student` doesn't implement `Debug`
+  = note: add `#[derive(Debug)]` to `Student` or manually `impl Debug for Student`
+```
+
+`derive` is your first glimpse of **traits** (lesson 28): it asks the compiler to generate standard behaviour for your type.
+
+</En>
+<Bn>
+
+`#[derive(Debug)]` না থাকলে `{:?}` ব্যর্থ হয়, আর compiler ঠিক কী যোগ করতে হবে বলে দেয়:
+
+```text
+error[E0277]: `Student` doesn't implement `Debug`
+  = note: add `#[derive(Debug)]` to `Student` or manually `impl Debug for Student`
+```
+
+`derive` হলো **trait**-এর (lesson 28) প্রথম ঝলক: আপনার type-এর জন্য প্রচলিত আচরণ তৈরি করে দিতে compiler-কে বলে।
+
+</Bn>
+
+<H2 id="shortcuts" en="Two handy shortcuts" bn="দুটো কাজের shortcut" />
+
+<En>
+
+**Field init shorthand.** When a variable has the same name as a field, write it once:
+
+```rust
+fn make(name: String, roll: u32) -> Student {
+    Student { name, roll, marks: 0.0 } // same as name: name, roll: roll
+}
+```
+
+**Struct update syntax.** Build a new instance from an old one, changing only some fields. `..old` fills in the rest:
+
+```rust
+let b = Student { roll: 8, ..a };
+```
+
+Careful: this **moves** the fields it takes from `a`. If one of them is a `String` (like `name`), `a.name` is moved into `b`, and `a` can no longer be used as a whole. Fields that are `Copy` (numbers) are just copied.
+
+</En>
+<Bn>
+
+**Field init shorthand।** কোনো variable-এর নাম আর field-এর নাম এক হলে একবারই লিখুন:
+
+```rust
+fn make(name: String, roll: u32) -> Student {
+    Student { name, roll, marks: 0.0 } // name: name, roll: roll-এর সমান
+}
+```
+
+**Struct update syntax।** পুরোনো instance থেকে নতুন বানান, শুধু কয়েকটা field বদলে। বাকিটা পূরণ করে `..old`:
+
+```rust
+let b = Student { roll: 8, ..a };
+```
+
+সাবধান: এটা `a` থেকে নেওয়া field-গুলো **move** করে। তার একটা যদি `String` হয় (যেমন `name`), তাহলে `a.name` move হয়ে `b`-তে চলে যায়, আর `a`-কে পুরোটা হিসেবে আর ব্যবহার করা যায় না। `Copy` field (সংখ্যা) শুধু copy হয়।
+
+</Bn>
+
+<H2 id="kinds" en="Tuple structs and unit structs" bn="Tuple struct আর unit struct" />
+
+<En>
+
+A **tuple struct** has a name but unnamed fields. It is perfect for giving a meaning to a plain value, so that you cannot mix things up:
+
+```rust
+struct Taka(u64);
+struct Celsius(f64);
+
+let price = Taka(250);
+let temp = Celsius(31.5);
+println!("{} {}", price.0, temp.0);
+```
+
+Both hold a number, but a function that wants `Taka` will refuse a `Celsius`. The compiler now catches mix-ups that comments never could.
+
+A **unit struct** has no fields at all: `struct Marker;`. It sounds useless, but it is handy with traits later.
+
+</En>
+<Bn>
+
+**Tuple struct**-এর নাম থাকে, কিন্তু field-গুলোর নাম থাকে না। সাধারণ একটা value-কে মানে দিতে এটা দারুণ, যাতে গুলিয়ে ফেলা না যায়:
+
+```rust
+struct Taka(u64);
+struct Celsius(f64);
+
+let price = Taka(250);
+let temp = Celsius(31.5);
+println!("{} {}", price.0, temp.0);
+```
+
+দুটোতেই একটা সংখ্যা, কিন্তু যে function `Taka` চায়, সে `Celsius` নেবে না। যে গোলমাল comment কখনো ধরতে পারত না, compiler এখন সেটা ধরে।
+
+**Unit struct**-এ কোনো field-ই নেই: `struct Marker;`। শুনে অকাজের মনে হয়, কিন্তু পরে trait-এর সাথে কাজে লাগে।
+
+</Bn>
+
+<H2 id="methods" en="Methods: giving a struct behaviour" bn="Method: struct-কে আচরণ দেওয়া" />
+
+<En>
+
+Data alone is half the story. A bank account should know how to take a deposit. You attach functions to a type in an **`impl` block** (short for *implementation*). Inside it:
+
+- A **method** has `self` as its first parameter, and you call it with a dot: `acc.deposit(500)`.
+- An **associated function** has no `self`; you call it with `::`, like `Account::new("Karim")`. `new` is the conventional name for a constructor, just as you used `String::new()` in lesson 7.
+
+</En>
+<Bn>
+
+শুধু data গল্পের অর্ধেক। একটা bank account-এর জানা উচিত টাকা জমা কীভাবে নিতে হয়। একটা type-এর সাথে function জোড়া হয় **`impl` block**-এ (*implementation*-এর সংক্ষেপ)। এর ভেতরে:
+
+- **Method**-এর প্রথম parameter হলো `self`, আর ডাকা হয় dot দিয়ে: `acc.deposit(500)`।
+- **Associated function**-এ কোনো `self` নেই; ডাকা হয় `::` দিয়ে, যেমন `Account::new("Karim")`। Constructor-এর প্রচলিত নাম `new`, ঠিক যেমন lesson 7-এ `String::new()` ব্যবহার করেছিলেন।
+
+</Bn>
+
+<Figure caption={{ en: 'new builds an Account and moves it out. deposit borrows it mutably; report borrows it to read.', bn: 'new একটা Account বানিয়ে move করে বাইরে দেয়। deposit তাকে mutable ভাবে borrow করে; report পড়ার জন্য borrow করে।' }} hint={{ en: 'Watch the self arrows.', bn: 'self-এর তীরগুলো দেখুন।' }}>
+<CodeTrace
+  code={accountCode}
+  steps={[
+    { line: [21, 7, 8], title: { en: 'Associated function', bn: 'Associated function' }, note: { en: 'Account::new has no self. It builds a fresh Account (copying "Karim" into an owned String) and returns it.', bn: 'Account::new-এ কোনো self নেই। নতুন একটা Account বানায় ("Karim"-কে owned String-এ copy করে) আর ফেরত দেয়।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'Account::new', vars: [{ name: 'owner', type: '&str', value: '"Karim"' }] }], heap: [{ id: 'h1', cells: ['K', 'a', 'r', 'i', 'm'], state: 'new' }] },
+    { line: 21, note: { en: 'The Account is moved out into acc.', bn: 'Account move হয়ে acc-তে আসে।' }, stack: [{ fn: 'main', vars: [{ name: 'acc', type: 'Account', value: 'balance 0', mut: true, to: 'h1', state: 'new' }] }] },
+    { line: [22, 11, 12], title: { en: '&mut self', bn: '&mut self' }, tone: 'warn', note: { en: 'acc.deposit(500) is really Account::deposit(&mut acc, 500). Rust adds the &mut for you. self is a mutable borrow of acc.', bn: 'acc.deposit(500) আসলে Account::deposit(&mut acc, 500)। &mut-টা Rust নিজেই যোগ করে। self হলো acc-এর একটা mutable borrow।' }, stack: [{ fn: 'main', vars: [{ name: 'acc', type: 'Account', value: 'balance 500', mut: true, to: 'h1', state: 'changed' }] }, { fn: 'deposit', vars: [{ name: 'self', type: '&mut Account', ref: 'acc', tag: '&mut' }, { name: 'amount', type: 'u64', value: '500' }] }] },
+    { line: [23, 15, 16], title: { en: '&self', bn: '&self' }, note: { en: 'report only reads, so it takes &self: a shared borrow.', bn: 'report শুধু পড়ে, তাই নেয় &self: একটা shared borrow।' }, stack: [{ fn: 'main', vars: [{ name: 'acc', type: 'Account', value: 'balance 500', mut: true, to: 'h1', state: 'borrowed' }] }, { fn: 'report', vars: [{ name: 'self', type: '&Account', ref: 'acc', tag: '&' }] }], print: 'Karim: 500 taka\n' },
+    { line: 24, tone: 'ok', note: { en: 'main ends; acc is dropped along with its owner String.', bn: 'main শেষ; acc drop হয়, তার owner String-সহ।' }, stack: [], heap: [{ id: 'h1', cells: ['K', 'a', 'r', 'i', 'm'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<H2 id="self" en="&self, &mut self, or self?" bn="&self, &mut self, নাকি self?" />
+
+<En>
+
+The first parameter is ownership from Part 3 all over again. Pick the weakest one that works:
+
+| First parameter | Means | Typical use |
+|---|---|---|
+| `&self` | borrow to read | getters, reports, calculations: `area()`, `report()` |
+| `&mut self` | borrow to change | `deposit()`, `push()`, `clear()` |
+| `self` | take ownership | turn the value into something else, e.g. `into_string()`; the caller can't use it afterwards |
+
+Calling a `&mut self` method needs the instance to be declared `let mut`, just like `&mut` in lesson 10. Otherwise: `error[E0596]: cannot borrow c as mutable, as it is not declared as mutable`.
+
+</En>
+<Bn>
+
+প্রথম parameter-টা আসলে আবারও Part 3-এর ownership। কাজ চলে এমন সবচেয়ে কম ক্ষমতারটা বাছুন:
+
+| প্রথম parameter | মানে | সাধারণ ব্যবহার |
+|---|---|---|
+| `&self` | পড়ার জন্য borrow | getter, report, হিসাব: `area()`, `report()` |
+| `&mut self` | বদলানোর জন্য borrow | `deposit()`, `push()`, `clear()` |
+| `self` | ownership নেওয়া | value-কে অন্য কিছুতে বদলে ফেলা, যেমন `into_string()`; caller পরে আর ব্যবহার করতে পারে না |
+
+`&mut self` method ডাকতে instance-কে `let mut` দিয়ে ঘোষণা করতে হয়, ঠিক lesson 10-এর `&mut`-এর মতো। নইলে: `error[E0596]: cannot borrow c as mutable, as it is not declared as mutable`।
+
+</Bn>
+
+<Figure caption={{ en: 'Plain functions versus methods: same work, different home.', bn: 'সাধারণ function বনাম method: একই কাজ, আলাদা ঠিকানা।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Loose functions', bn: 'আলগা function' },
+      tone: 'neutral',
+      flow: ['deposit(&mut acc, 500)', 'report(&acc)'],
+      points: [
+        { en: 'Works, but scattered around the file', bn: 'চলে, কিন্তু file জুড়ে ছড়ানো' },
+        { en: 'Name clashes: deposit for which type?', bn: 'নামের সংঘর্ষ: কোন type-এর deposit?' },
+      ],
+    },
+    {
+      title: { en: 'Methods in impl', bn: 'impl-এর ভেতরে method' },
+      tone: 'good',
+      flow: ['acc.deposit(500)', 'acc.report()'],
+      points: [
+        { en: 'Everything an Account can do lives in one place', bn: 'Account যা পারে, সব এক জায়গায়' },
+        { en: 'Reads naturally: the account deposits', bn: 'স্বাভাবিকভাবে পড়া যায়: account-টা জমা নেয়' },
+        { en: 'Rust adds & or &mut automatically at the call', bn: 'Call-এর সময় & বা &mut Rust নিজেই যোগ করে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="why">
+<En>
+
+Why can't you mark just one field as `mut`? Because mutability in Rust belongs to the **binding** (the variable), not to the data. That keeps the rule simple: if you hold `&Account`, *nothing* inside can change; if you hold `&mut Account`, you have exclusive access to all of it. Lesson 34 shows the controlled exceptions (`RefCell`).
+
+</En>
+<Bn>
+
+শুধু একটা field-কে কেন `mut` করা যায় না? কারণ Rust-এ mutability থাকে **binding**-এর (variable-এর) কাছে, data-র কাছে নয়। এতে নিয়মটা সহজ থাকে: হাতে `&Account` থাকলে ভেতরের *কিছুই* বদলাতে পারে না; `&mut Account` থাকলে পুরোটার ওপর একচেটিয়া access। নিয়ন্ত্রিত ব্যতিক্রমগুলো (`RefCell`) দেখাবে lesson 34।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Leaving a field out', bn: 'কোনো field বাদ দেওয়া' }}>
+<En>
+
+`Student { name, roll }` without `marks` is `error[E0063]: missing field marks`. Rust has no "default zero" for fields, so nothing is ever left uninitialised. (Lesson 30 shows `Default` for when you want defaults on purpose.)
+
+</En>
+<Bn>
+
+`marks` ছাড়া `Student { name, roll }` হলো `error[E0063]: missing field marks`। Rust-এ field-এর কোনো "স্বয়ংক্রিয় শূন্য" নেই, তাই কিছুই কখনো অপূর্ণ থাকে না। (ইচ্ছে করে default চাইলে `Default`, lesson 30-এ।)
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Using &str fields too early', bn: 'খুব আগেভাগে &str field ব্যবহার' }}>
+<En>
+
+`struct Student { name: &str }` fails with "missing lifetime specifier", because a struct that *borrows* needs lifetimes (lesson 31). For now, make structs **own** their data: use `String`, not `&str`, for text fields.
+
+</En>
+<Bn>
+
+`struct Student { name: &str }` ব্যর্থ হয় "missing lifetime specifier" বলে, কারণ যে struct *borrow* করে তার lifetime লাগে (lesson 31)। আপাতত struct-কে তার data-র **owner** বানান: লেখার field-এর জন্য `&str` নয়, `String` ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Define `struct Rect { w: u32, h: u32 }` with methods `area(&self) -> u32` and `is_square(&self) -> bool`. Print both for a 3 × 4 rectangle.
+
+</En>
+<Bn>
+
+`struct Rect { w: u32, h: u32 }` সংজ্ঞায়িত করুন, method `area(&self) -> u32` আর `is_square(&self) -> bool` সহ। ৩ × ৪ আয়তক্ষেত্রের জন্য দুটোই print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+struct Rect {
+    w: u32,
+    h: u32,
+}
+
+impl Rect {
+    fn area(&self) -> u32 {
+        self.w * self.h
+    }
+    fn is_square(&self) -> bool {
+        self.w == self.h
+    }
+}
+
+fn main() {
+    let r = Rect { w: 3, h: 4 };
+    println!("{} {}", r.area(), r.is_square()); // 12 false
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Add `fn square(size: u32) -> Rect` (an associated function) and `fn scale(&mut self, k: u32)` that multiplies both sides. Make a 2 × 2 square, scale it by 3, and print its area.
+
+</En>
+<Bn>
+
+`fn square(size: u32) -> Rect` (একটা associated function) আর `fn scale(&mut self, k: u32)` যোগ করুন, যা দুটো বাহুই গুণ করে। একটা ২ × ২ বর্গ বানিয়ে ৩ দিয়ে scale করুন, তারপর তার ক্ষেত্রফল print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+struct Rect {
+    w: u32,
+    h: u32,
+}
+
+impl Rect {
+    fn square(size: u32) -> Rect {
+        Rect { w: size, h: size }
+    }
+    fn scale(&mut self, k: u32) {
+        self.w *= k;
+        self.h *= k;
+    }
+    fn area(&self) -> u32 {
+        self.w * self.h
+    }
+}
+
+fn main() {
+    let mut sq = Rect::square(2);
+    sq.scale(3);
+    println!("{}", sq.area()); // 36
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Extend `Account` with `fn withdraw(&mut self, amount: u64) -> bool` that refuses (returns `false` and changes nothing) when the balance is too low. Test a successful and a refused withdrawal.
+
+</En>
+<Bn>
+
+`Account`-এ `fn withdraw(&mut self, amount: u64) -> bool` যোগ করুন, যা balance কম থাকলে রাজি হয় না (`false` ফেরত দেয়, কিছুই বদলায় না)। একটা সফল আর একটা প্রত্যাখ্যাত তোলা পরীক্ষা করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+struct Account {
+    owner: String,
+    balance: u64,
+}
+
+impl Account {
+    fn new(owner: &str) -> Account {
+        Account { owner: owner.to_string(), balance: 0 }
+    }
+    fn deposit(&mut self, amount: u64) {
+        self.balance += amount;
+    }
+    fn withdraw(&mut self, amount: u64) -> bool {
+        if amount > self.balance {
+            return false;
+        }
+        self.balance -= amount;
+        true
+    }
+}
+
+fn main() {
+    let mut acc = Account::new("Karim");
+    acc.deposit(500);
+    println!("{}", acc.withdraw(200)); // true
+    println!("{}", acc.withdraw(900)); // false
+    println!("{} has {}", acc.owner, acc.balance); // Karim has 300
+}
+```
+
+<En>
+
+Because `balance` is a `u64`, subtracting too much would overflow (a panic in debug builds, lesson 4). Checking first keeps the account valid. Lesson 16 shows a better way to say *why* it failed: `Result`.
+
+</En>
+<Bn>
+
+`balance` যেহেতু `u64`, বেশি বিয়োগ করলে overflow হতো (debug build-এ panic, lesson 4)। আগে যাচাই করলে account বৈধ থাকে। ব্যর্থ হলে *কেন* হলো, সেটা বলার আরও ভালো উপায় দেখাবে lesson 16: `Result`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizSelfFail}
+  options={[
+    { en: 'add takes &mut self, but c is not declared mut', bn: 'add নেয় &mut self, কিন্তু c-কে mut ঘোষণা করা হয়নি' },
+    { en: 'Methods cannot change fields', bn: 'Method field বদলাতে পারে না' },
+    { en: 'Counter needs #[derive(Debug)]', bn: 'Counter-এর #[derive(Debug)] লাগবে' },
+  ]}
+  answer={0}
+  why={{ en: 'c.add() needs &mut c, and you can only borrow mutably from a mut binding. Fix: let mut c = …', bn: 'c.add()-এর দরকার &mut c, আর mutable borrow নেওয়া যায় শুধু mut binding থেকে। সমাধান: let mut c = …' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizUpdate}
+  options={['Point { x: 1, y: 9, z: 3 }', 'Point { x: 1, y: 2, z: 3 }', 'Point { x: 0, y: 9, z: 0 }']}
+  answer={0}
+  why={{ en: 'y is set explicitly; ..a fills x and z from a.', bn: 'y সরাসরি দেওয়া; বাকি x আর z, ..a দিয়ে a থেকে আসে।' }}
+/>
+
+<Quiz
+  q={{ en: 'How do you call an associated function named new on a type Account?', bn: 'Account type-এর new নামের associated function কীভাবে ডাকবেন?' }}
+  options={['Account.new()', 'Account::new()', 'new Account()']}
+  answer={1}
+  why={{ en: 'Associated functions belong to the type, so you use ::. A dot is for methods called on a value.', bn: 'Associated function type-এর, তাই :: ব্যবহার হয়। Dot হলো কোনো value-র ওপর ডাকা method-এর জন্য।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A **struct** groups named fields into your own type. Create an instance by filling every field; read and write with `.field`.
+- `#[derive(Debug)]` + `{:?}` (or `{:#?}`) prints a struct.
+- Shortcuts: field init shorthand (`Student { name, roll, … }`) and update syntax (`..other`, which moves non-Copy fields).
+- **Tuple structs** (`struct Taka(u64);`) give meaning to plain values and prevent mix-ups.
+- `impl` blocks hold **methods** (`&self` to read, `&mut self` to change, `self` to consume) and **associated functions** (`Type::new`).
+- Prefer owned fields (`String`) for now.
+
+</En>
+<Bn>
+
+- **Struct** নাম দেওয়া field এক করে আপনার নিজের type বানায়। প্রতিটা field পূরণ করে instance বানান; `.field` দিয়ে পড়ুন আর লিখুন।
+- `#[derive(Debug)]` + `{:?}` (বা `{:#?}`) struct print করে।
+- Shortcut: field init shorthand (`Student { name, roll, … }`) আর update syntax (`..other`, যা non-Copy field move করে)।
+- **Tuple struct** (`struct Taka(u64);`) সাধারণ value-কে মানে দেয় আর গোলমাল আটকায়।
+- `impl` block-এ থাকে **method** (পড়তে `&self`, বদলাতে `&mut self`, খেয়ে ফেলতে `self`) আর **associated function** (`Type::new`)।
+- আপাতত owned field (`String`) বেছে নিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** enums and `Option`. A struct says "this AND that". An enum says "this OR that", and it is how Rust gets rid of null.
+
+</En>
+<Bn>
+
+**পরের lesson:** enum আর `Option`। Struct বলে "এটা আর ওটা"। Enum বলে "এটা অথবা ওটা", আর এভাবেই Rust null থেকে মুক্তি পায়।
+
+</Bn>

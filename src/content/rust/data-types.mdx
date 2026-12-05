@@ -20,7 +20,7 @@ import Quiz from '../../components/learn/rust/Quiz.astro';
 import Exercise from '../../components/learn/rust/Exercise.astro';
 import Reveal from '../../components/learn/rust/Reveal.astro';
 
-export const groupCode = `fn main() {
+export const groupFail = `fn main() {
     let person = ("Rina", 25);
     let (name, age) = person;
     println!("{name} is {age}");
@@ -394,7 +394,7 @@ Both have a **fixed size** decided at compile time, and both sit directly on the
 
 <Figure caption={{ en: 'A tuple and an array on the stack. Asking for slot 3 of a 3-slot array is caught before the program runs.', bn: 'Stack-এ একটা tuple আর একটা array। তিন ঘরের array-র ৩ নম্বর ঘর চাইলে program চলার আগেই ধরা পড়ে।' }} hint={{ en: 'The small numbers under each cell are the positions (indexes).', bn: 'প্রতিটা ঘরের নিচের ছোট সংখ্যাগুলো অবস্থান (index)।' }}>
 <CodeTrace
-  code={groupCode}
+  code={groupFail}
   steps={[
     { line: 2, title: { en: 'A tuple', bn: 'একটা tuple' }, note: { en: 'person is one value made of two parts of different types: text and a number. Its type is (&str, i32). Position 0 is the name, position 1 is the age.', bn: 'person হলো দুটো আলাদা type-এর অংশ দিয়ে তৈরি একটা value: লেখা আর সংখ্যা। এর type (&str, i32)। ০ নম্বর অবস্থানে নাম, ১ নম্বরে বয়স।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'], state: 'new' }] }] },
     { line: 3, title: { en: 'Destructuring', bn: 'Destructuring' }, note: { en: 'let (name, age) = person unpacks the tuple: the first part goes into name, the second into age. The shapes on both sides of = match.', bn: 'let (name, age) = person tuple-টা খুলে দেয়: প্রথম অংশ যায় name-এ, দ্বিতীয়টা age-এ। = চিহ্নের দুই পাশের গড়ন মিলে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'] }, { name: 'name', type: '&str', value: '"Rina"', state: 'new' }, { name: 'age', type: 'i32', value: '25', state: 'new' }] }] },
@@ -419,7 +419,7 @@ Index যদি শুধু program চলার সময় জানা য�
 </Bn>
 
 ```text
-thread 'main' panicked at src/main.rs:4:20:
+thread 'main' (4127) panicked at src/main.rs:4:20:
 index out of bounds: the len is 5 but the index is 10
 ```
 

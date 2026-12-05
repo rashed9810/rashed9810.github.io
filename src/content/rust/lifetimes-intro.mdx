@@ -1,0 +1,524 @@
+---
+title: 'Lifetimes, gently'
+titleBn: 'Lifetime, ধীরে ধীরে'
+summary: 'Every reference is valid for some stretch of the program: its lifetime. Usually the compiler works it out alone. Learn what a lifetime is, why a function like longest needs the annotation ''a, how to read it out loud, and the three elision rules that let you skip it most of the time.'
+summaryBn: 'প্রতিটা reference program-এর একটা নির্দিষ্ট অংশ জুড়ে বৈধ থাকে: সেটাই তার lifetime। সাধারণত compiler নিজেই এটা বের করে নেয়। Lifetime কী, longest-এর মতো function-এ কেন ''a লিখতে হয়, সেটা কীভাবে মুখে পড়বেন, আর বেশিরভাগ সময় কেন লিখতে হয় না, সেই তিনটে elision নিয়ম শিখবেন।'
+description: 'Rust lifetimes introduced from zero in English and Bangla: what a lifetime is, the borrow checker comparing scopes, does not live long enough errors, the longest example with a lifetime annotation, how to read it, and lifetime elision, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const shortFail = `fn main() {
+    let r;
+    {
+        let x = 5;
+        r = &x;
+    }
+    println!("{r}");
+}`;
+
+export const longestCode = `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if a.len() >= b.len() { a } else { b }
+}
+
+fn main() {
+    let a = String::from("Dhaka");
+    let b = String::from("Rajshahi");
+    let result = longest(&a, &b);
+    println!("{result}");
+}`;
+
+export const scopeFail = `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if a.len() >= b.len() { a } else { b }
+}
+
+fn main() {
+    let a = String::from("Dhaka");
+    let result;
+    {
+        let b = String::from("Rajshahi");
+        result = longest(&a, &b);
+    }
+    println!("{result}");
+}`;
+
+export const quizElide = `fn first<'a>(items: &'a [i32]) -> &'a i32 {
+    &items[0]
+}
+
+fn main() {
+    let v = vec![7, 8, 9];
+    println!("{}", first(&v));
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **lifetime** is: the stretch of code where a reference is valid
+- How the borrow checker compares lifetimes, and what "does not live long enough" means
+- Why a function that returns one of two references needs a **lifetime annotation** like `'a`
+- How to read `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str` in plain words
+- That annotations **describe**, they never change how long anything lives
+- The **elision rules** that let you skip annotations most of the time
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Lifetime** কী: code-এর যে অংশ জুড়ে একটা reference বৈধ
+- Borrow checker কীভাবে lifetime তুলনা করে, আর "does not live long enough" মানে কী
+- দুটো reference-এর একটা ফেরত দেওয়া function-এ কেন `'a`-র মতো **lifetime annotation** লাগে
+- `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str` সহজ ভাষায় কীভাবে পড়বেন
+- Annotation শুধু **বর্ণনা করে**, কোনো কিছু কতক্ষণ বাঁচবে তা কখনো বদলায় না
+- যে **elision নিয়মের** কারণে বেশিরভাগ সময় annotation লিখতেই হয় না
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 10 promised that a reference can never dangle, and lesson 11 returned a slice from `first_word`. Behind both is the same machinery: the compiler tracks **how long each reference is valid**. Most of the time you never see it. This lesson shows you the few cases where you have to help.
+
+</En>
+<Bn>
+
+Lesson 10 কথা দিয়েছিল যে reference কখনো ঝুলে থাকতে পারে না, আর lesson 11-এ `first_word` একটা slice ফেরত দিয়েছিল। দুটোর পেছনেই একই ব্যবস্থা: compiler হিসাব রাখে **প্রতিটা reference কতক্ষণ বৈধ**। বেশিরভাগ সময় এটা চোখেই পড়ে না। এই lesson দেখাবে সেই অল্প কয়েকটা ক্ষেত্র, যেখানে আপনাকে একটু সাহায্য করতে হয়।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="What is a lifetime?" bn="Lifetime কী?" />
+
+<En>
+
+A **lifetime** is the region of code during which a reference may be used. The rule is simple: **a reference must not outlive the value it points to.** The borrow checker draws two spans for every borrow, one for the value and one for the reference, and checks that the reference's span fits inside the value's.
+
+Here is the smallest program that breaks the rule:
+
+</En>
+<Bn>
+
+**Lifetime** হলো code-এর সেই এলাকা, যেখানে একটা reference ব্যবহার করা যায়। নিয়মটা সহজ: **reference তার দেখানো value-র চেয়ে বেশি দিন বাঁচতে পারবে না।** Borrow checker প্রতিটা borrow-এর জন্য দুটো সময়-সীমা আঁকে, একটা value-র, একটা reference-এর, আর যাচাই করে reference-এর সীমা value-র সীমার ভেতরে আঁটে কি না।
+
+এই হলো নিয়ম ভাঙা সবচেয়ে ছোট program:
+
+</Bn>
+
+<Figure caption={{ en: 'x lives only inside the inner block, but r is used after it. The reference would outlive its value.', bn: 'x বাঁচে শুধু ভেতরের block-এ, কিন্তু r ব্যবহার হয় তার পরে। Reference তার value-র চেয়ে বেশি বাঁচত।' }}>
+<CodeTrace
+  code={shortFail}
+  steps={[
+    { line: 2, note: { en: 'r is declared but has no value yet.', bn: 'r ঘোষণা হলো, এখনো কোনো value নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'r', type: '&i32', value: '?', state: 'new' }] }] },
+    { line: [4, 5], note: { en: 'x lives in the inner block. r borrows it.', bn: 'x থাকে ভেতরের block-এ। r তাকে borrow করে।' }, stack: [{ fn: 'main', vars: [{ name: 'r', type: '&i32', ref: 'x', state: 'changed' }, { name: 'x', type: 'i32', value: '5', state: 'borrowed' }] }] },
+    { line: 6, tone: 'warn', note: { en: 'The inner block ends and x is dropped. r still points at the spot where x was.', bn: 'ভেতরের block শেষ, x drop হলো। r এখনো দেখাচ্ছে x যেখানে ছিল সেই জায়গার দিকে।' }, stack: [{ fn: 'main', vars: [{ name: 'r', type: '&i32', ref: 'x', state: 'error', tag: { en: 'dangling', bn: 'ঝুলন্ত' } }, { name: 'x', type: 'i32', value: 'gone', state: 'dropped' }] }] },
+    { line: [5, 6, 7], tone: 'danger', title: { en: 'error[E0597]', bn: 'error[E0597]' }, note: { en: 'So the compiler refuses. Read its labels: where x is declared, where it is dropped "while still borrowed", and where the borrow is "later used".', bn: 'তাই compiler রাজি হয় না। তার label-গুলো পড়ুন: x কোথায় ঘোষণা হলো, কোথায় "while still borrowed" অবস্থায় drop হলো, আর borrow কোথায় "later used"।' }, error: 'error[E0597]: `x` does not live long enough\n --> src/main.rs:5:13\n  |\n4 |         let x = 5;\n  |             - binding `x` declared here\n5 |         r = &x;\n  |             ^^ borrowed value does not live long enough\n6 |     }\n  |     - `x` dropped here while still borrowed\n7 |     println!("{r}");\n  |                - borrow later used here' },
+  ]}
+/>
+</Figure>
+
+<Note kind="analogy">
+<En>
+
+A lifetime is like the **validity dates on a visitor pass**. The building (the value) is open from 9 to 5. A pass (the reference) printed "valid 9 to 6" is refused at the door, because the building closes at 5. The borrow checker is the security guard who reads the dates on every pass before anyone gets in, which is to say, before the program runs.
+
+</En>
+<Bn>
+
+Lifetime হলো **visitor pass-এ লেখা মেয়াদের মতো**। ভবনটা (value) খোলা ৯টা থেকে ৫টা। "৯টা থেকে ৬টা বৈধ" লেখা একটা pass (reference) দরজাতেই আটকে যায়, কারণ ভবন ৫টায় বন্ধ। Borrow checker হলো সেই নিরাপত্তারক্ষী, যে কেউ ঢোকার আগে, মানে program চলার আগে, প্রতিটা pass-এর তারিখ পড়ে নেয়।
+
+</Bn>
+</Note>
+
+<H2 id="why" en="When the compiler needs your help" bn="কখন compiler-এর আপনার সাহায্য লাগে" />
+
+<En>
+
+Inside one function, the compiler can see everything, so it never asks. The trouble starts with a function that **returns a reference** and takes **more than one** reference. Try writing "return the longer of two strings":
+
+```rust
+fn longest(a: &str, b: &str) -> &str { // error[E0106]
+    if a.len() >= b.len() { a } else { b }
+}
+```
+
+The compiler checks each function on its own, by looking only at its signature. From the signature alone it cannot tell whether the returned reference comes from `a` or from `b`, so it cannot tell the *caller* how long the result may be used. The error says exactly that:
+
+```text
+error[E0106]: missing lifetime specifier
+ --> src/main.rs:1:33
+  |
+1 | fn longest(a: &str, b: &str) -> &str {
+  |               ----     ----     ^ expected named lifetime parameter
+  |
+  = help: this function's return type contains a borrowed value, but the
+          signature does not say whether it is borrowed from `a` or `b`
+help: consider introducing a named lifetime parameter
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |           ++++     ++          ++          ++
+```
+
+</En>
+<Bn>
+
+একটা function-এর ভেতরে compiler সবকিছু দেখতে পায়, তাই কখনো জিজ্ঞেস করে না। ঝামেলা শুরু হয় এমন function-এ, যা **একটা reference ফেরত দেয়** আর **একাধিক** reference নেয়। "দুটো লেখার মধ্যে লম্বাটা ফেরত দাও" লিখে দেখুন:
+
+```rust
+fn longest(a: &str, b: &str) -> &str { // error[E0106]
+    if a.len() >= b.len() { a } else { b }
+}
+```
+
+Compiler প্রতিটা function আলাদা করে যাচাই করে, শুধু তার signature দেখে। শুধু signature থেকে সে বলতে পারে না ফেরত আসা reference `a` থেকে আসছে না `b` থেকে, তাই *caller*-কেও বলতে পারে না ফলটা কতক্ষণ ব্যবহার করা যাবে। Error ঠিক এটাই বলে:
+
+```text
+error[E0106]: missing lifetime specifier
+ --> src/main.rs:1:33
+  |
+1 | fn longest(a: &str, b: &str) -> &str {
+  |               ----     ----     ^ expected named lifetime parameter
+  |
+  = help: this function's return type contains a borrowed value, but the
+          signature does not say whether it is borrowed from `a` or `b`
+help: consider introducing a named lifetime parameter
+  |
+1 | fn longest<'a>(a: &'a str, b: &'a str) -> &'a str {
+  |           ++++     ++          ++          ++
+```
+
+</Bn>
+
+<H2 id="annotate" en="Reading 'a out loud" bn="'a মুখে পড়া" />
+
+<En>
+
+The fix the compiler suggests is a **lifetime annotation**. A lifetime name starts with an apostrophe, and by habit is short: `'a`, `'b`. Here is how to read the fixed signature:
+
+```rust
+fn longest<'a>(a: &'a str, b: &'a str) -> &'a str
+```
+
+> "For some lifetime `'a`, `longest` takes two string slices that are both valid for at least `'a`, and returns a string slice that is also valid for `'a`."
+
+In practice, `'a` becomes **the shorter of the two inputs' lifetimes**, and the result may be used only that long. That is the honest promise: the result might be either input, so it is only safe while *both* are alive.
+
+</En>
+<Bn>
+
+Compiler যে সমাধান বলে, সেটা একটা **lifetime annotation**। Lifetime-এর নাম শুরু হয় একটা apostrophe দিয়ে, আর অভ্যাসবশত ছোট হয়: `'a`, `'b`। ঠিক করা signature-টা এভাবে পড়ুন:
+
+```rust
+fn longest<'a>(a: &'a str, b: &'a str) -> &'a str
+```
+
+> "কোনো একটা lifetime `'a`-র জন্য, `longest` দুটো string slice নেয়, যারা দুজনেই অন্তত `'a` পর্যন্ত বৈধ, আর এমন একটা string slice ফেরত দেয়, যা-ও `'a` পর্যন্ত বৈধ।"
+
+বাস্তবে `'a` হয়ে যায় **দুটো ইনপুটের lifetime-এর মধ্যে ছোটটা**, আর ফলটা শুধু ততক্ষণই ব্যবহার করা যায়। এটাই সৎ প্রতিশ্রুতি: ফলটা যেকোনো একটা ইনপুট হতে পারে, তাই *দুটোই* বেঁচে থাকা পর্যন্তই নিরাপদ।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+**Lifetime annotations do not change how long anything lives.** They are labels that *connect* lifetimes so the compiler can check calls. Think of them as the wiring diagram: "the output is tied to these inputs". The values still live exactly as long as their owners' scopes, as in lesson 9.
+
+</En>
+<Bn>
+
+**Lifetime annotation কোনো কিছু কতক্ষণ বাঁচবে, তা বদলায় না।** এগুলো হলো label, যা lifetime-গুলোকে *জুড়ে দেয়*, যাতে compiler call যাচাই করতে পারে। এগুলোকে ভাবুন তারের নকশা হিসেবে: "output এই ইনপুটগুলোর সাথে বাঁধা"। Value-গুলো ঠিক lesson 9-এর মতোই তাদের owner-এর scope যতক্ষণ, ততক্ষণই বাঁচে।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Both inputs live until the end of main, so the result may be used anywhere in main.', bn: 'দুটো ইনপুটই main-এর শেষ পর্যন্ত বাঁচে, তাই ফলটা main-এর যেকোনো জায়গায় ব্যবহার করা যায়।' }}>
+<CodeTrace
+  code={longestCode}
+  steps={[
+    { line: [6, 7], note: { en: 'Two Strings, both owned by main until its end.', bn: 'দুটো String, দুটোরই owner main, তার শেষ পর্যন্ত।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Dhaka"', state: 'new' }, { name: 'b', type: 'String', value: '"Rajshahi"', state: 'new' }] }] },
+    { line: [8, 1], title: { en: "Choosing 'a", bn: "'a বাছাই" }, note: { en: "The compiler picks 'a = the part of main where both a and b are alive. Here that is the rest of main.", bn: "Compiler 'a বাছে = main-এর সেই অংশ, যেখানে a আর b দুটোই বেঁচে আছে। এখানে সেটা main-এর বাকিটা।" }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Dhaka"', state: 'borrowed' }, { name: 'b', type: 'String', value: '"Rajshahi"', state: 'borrowed' }] }, { fn: "longest<'a>", vars: [{ name: 'a', type: "&'a str", value: 'len 5' }, { name: 'b', type: "&'a str", value: 'len 8' }] }] },
+    { line: 2, note: { en: '8 > 5, so it returns b.', bn: '8 > 5, তাই b ফেরত দেয়।' } },
+    { line: 9, tone: 'ok', note: { en: "result is a &'a str: valid while both inputs live, which covers this line.", bn: "result হলো একটা &'a str: দুটো ইনপুট বেঁচে থাকা পর্যন্ত বৈধ, আর এই লাইন সেই সীমার মধ্যেই।" }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Dhaka"', state: 'borrowed' }, { name: 'b', type: 'String', value: '"Rajshahi"', state: 'borrowed' }, { name: 'result', type: '&str', ref: 'b', state: 'new' }] }], print: 'Rajshahi\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Now watch the promise protect you. Put `b` in a shorter inner block, and use `result` after the block ends:
+
+</En>
+<Bn>
+
+এবার দেখুন প্রতিশ্রুতিটা কীভাবে আপনাকে রক্ষা করে। `b`-কে একটা ছোট ভেতরের block-এ রাখুন, আর block শেষ হওয়ার পর `result` ব্যবহার করুন:
+
+</Bn>
+
+<Figure caption={{ en: "'a is the shorter lifetime, b's. result is used after b is gone, so this is refused, even though here the longer string happens to be b.", bn: "'a হলো ছোট lifetime-টা, b-এর। b চলে যাওয়ার পর result ব্যবহার হয়েছে, তাই এটা বাতিল, যদিও এখানে লম্বা লেখাটা ঘটনাচক্রে b-ই।" }}>
+<CodeTrace
+  code={scopeFail}
+  steps={[
+    { line: [9, 10], note: { en: "b lives only inside the inner block, so 'a can be at most that long.", bn: "b বাঁচে শুধু ভেতরের block-এ, তাই 'a বড়জোর ততটাই লম্বা হতে পারে।" }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Dhaka"', state: 'borrowed' }, { name: 'result', type: '&str', ref: 'b', state: 'new' }, { name: 'b', type: 'String', value: '"Rajshahi"', state: 'borrowed' }] }] },
+    { line: 11, tone: 'warn', note: { en: 'b is dropped here.', bn: 'এখানে b drop হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: '"Dhaka"' }, { name: 'result', type: '&str', ref: 'b', state: 'error' }, { name: 'b', type: 'String', value: 'gone', state: 'dropped' }] }] },
+    { line: [9, 10, 11, 12], tone: 'danger', title: { en: 'error[E0597]', bn: 'error[E0597]' }, note: { en: 'Using result here would be using b after it was freed. The signature told the compiler that result may point into b, and that was enough to catch it.', bn: 'এখানে result ব্যবহার মানে b ছেড়ে দেওয়ার পর তাকে ব্যবহার করা। Signature compiler-কে বলেছিল যে result, b-এর ভেতরে দেখাতে পারে, আর সেটুকুতেই ধরা পড়ল।' }, error: 'error[E0597]: `b` does not live long enough\n  --> src/main.rs:10:30\n   |\n 9 |         let b = String::from("Rajshahi");\n   |             - binding `b` declared here\n10 |         result = longest(&a, &b);\n   |                              ^^ borrowed value does not live long enough\n11 |     }\n   |     - `b` dropped here while still borrowed\n12 |     println!("{result}");\n   |                ------ borrow later used here' },
+  ]}
+/>
+</Figure>
+
+<H2 id="elision" en="Why you rarely write them: elision" bn="কেন খুব কম লিখতে হয়: elision" />
+
+<En>
+
+`first_word(s: &str) -> &str` in lesson 11 returned a reference with no `'a` anywhere. That worked because the compiler applies three **elision rules** (elision means "leaving out"). If they settle every lifetime, you write nothing:
+
+</En>
+<Bn>
+
+Lesson 11-এর `first_word(s: &str) -> &str` কোথাও কোনো `'a` ছাড়াই reference ফেরত দিয়েছিল। এটা চলেছিল, কারণ compiler তিনটে **elision নিয়ম** খাটায় (elision মানে "বাদ দেওয়া")। এগুলো দিয়ে সব lifetime মিটে গেলে আপনাকে কিছুই লিখতে হয় না:
+
+</Bn>
+
+<Figure caption={{ en: 'The compiler tries these in order. Only if the output is still unknown do you need to write an annotation.', bn: 'Compiler এগুলো ক্রমানুসারে চেষ্টা করে। তারপরও output অজানা থাকলে তবেই annotation লিখতে হয়।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Each input gets its own lifetime', bn: 'প্রতিটা ইনপুট নিজের lifetime পায়' }, sub: "fn f(a: &'x str, b: &'y str)", note: { en: 'Every reference parameter is given a separate lifetime name behind the scenes.', bn: 'প্রতিটা reference parameter-কে আড়ালে আলাদা একটা lifetime নাম দেওয়া হয়।' } },
+    { title: { en: 'Exactly one input? The output gets it', bn: 'ইনপুট ঠিক একটা? Output সেটাই পায়' }, sub: 'fn first_word(s: &str) -> &str', tone: 'ok', note: { en: 'If there is only one reference coming in, a returned reference must come from it. That covers most functions.', bn: 'Reference যদি মাত্র একটা ঢোকে, ফেরত আসা reference তার থেকেই আসতে হবে। বেশিরভাগ function এতেই মিটে যায়।' } },
+    { title: { en: 'A method with &self? The output gets self\'s', bn: '&self-ওয়ালা method? Output পায় self-এরটা' }, sub: 'fn name(&self) -> &str', tone: 'ok', note: { en: 'For methods (lesson 13), a returned reference is assumed to come from self.', bn: 'Method-এর ক্ষেত্রে (lesson 13) ধরে নেওয়া হয় ফেরত আসা reference self থেকে আসে।' } },
+    { title: { en: 'Still unknown? You write it', bn: 'তবুও অজানা? আপনি লেখেন' }, sub: "fn longest<'a>(…)", tone: 'warn', note: { en: 'Two or more inputs and no self: the compiler asks you to connect the output to the right inputs.', bn: 'দুই বা ততোধিক ইনপুট, কোনো self নেই: compiler চায় আপনি output-কে ঠিক ইনপুটের সাথে জুড়ে দিন।' } },
+  ]} />
+</Figure>
+
+<Note kind="tip">
+<En>
+
+When in doubt, remember the simplest escape: **return an owned value** (`String`, `Vec<T>`) instead of a reference. It costs a copy, but needs no lifetimes at all. Lifetimes are worth learning so you can read signatures in libraries; lesson 31 covers structs that hold references and the remaining details.
+
+</En>
+<Bn>
+
+সন্দেহ হলে সবচেয়ে সহজ পথটা মনে রাখুন: reference-এর বদলে **owned value ফেরত দিন** (`String`, `Vec<T>`)। একটা copy-র খরচ হয়, কিন্তু কোনো lifetime-ই লাগে না। Lifetime শেখা দরকার যাতে library-র signature পড়তে পারেন; reference রাখা struct আর বাকি খুঁটিনাটি আসবে lesson 31-এ।
+
+</Bn>
+</Note>
+
+<Note kind="story">
+<En>
+
+You may also see `'static`. It is the lifetime of "the whole program". String literals are `&'static str`, because their text is stored inside the program file. When a compiler help line suggests `'static`, it is usually not what you want; returning an owned value is the better fix.
+
+</En>
+<Bn>
+
+`'static`-ও দেখতে পারেন। এটা "পুরো program" জুড়ে থাকা lifetime। String literal হলো `&'static str`, কারণ তাদের লেখা program file-এর ভেতরেই রাখা। Compiler-এর help লাইন `'static` বললে সাধারণত সেটা আপনার চাওয়া জিনিস নয়; owned value ফেরত দেওয়াই ভালো সমাধান।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Adding lifetimes to "make it live longer"', bn: '"বেশি দিন বাঁচাতে" lifetime যোগ করা' }}>
+<En>
+
+No annotation can make a local variable survive its scope. If the compiler says a value does not live long enough, the fix is to change *where the value is owned* (move it to an outer scope, or return it owned), not to add more `'a`s.
+
+</En>
+<Bn>
+
+কোনো annotation একটা local variable-কে তার scope পেরিয়ে বাঁচাতে পারে না। Compiler যদি বলে কোনো value যথেষ্ট দিন বাঁচে না, তাহলে সমাধান হলো value-টার *owner কোথায়* সেটা বদলানো (বাইরের scope-এ নিয়ে যাওয়া, বা owned অবস্থায় ফেরত দেওয়া), আরও `'a` যোগ করা নয়।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Thinking lifetimes cost something at run time', bn: 'ভাবা যে lifetime-এর চলার সময় খরচ আছে' }}>
+<En>
+
+Lifetimes exist only during compilation. They are erased before the machine code is written, so they cost nothing.
+
+</En>
+<Bn>
+
+Lifetime থাকে শুধু compile-এর সময়। Machine code লেখার আগেই মুছে ফেলা হয়, তাই কোনো খরচ নেই।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Read this signature out loud in plain words: `fn pick<'a>(x: &'a str, y: &str) -> &'a str`. Can it return `y`?
+
+</En>
+<Bn>
+
+এই signature-টা সহজ ভাষায় মুখে পড়ুন: `fn pick<'a>(x: &'a str, y: &str) -> &'a str`। এটা কি `y` ফেরত দিতে পারে?
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+"pick takes x, valid for 'a, and some y with its own unrelated lifetime, and returns a slice valid for 'a." The output is tied only to `x`, so returning `y` is a compile error: `y` might not live as long as `'a`. Returning `x` (or a slice of it) is fine.
+
+</En>
+<Bn>
+
+"pick নেয় x, যা 'a পর্যন্ত বৈধ, আর কোনো একটা y, যার নিজের আলাদা lifetime, আর ফেরত দেয় 'a পর্যন্ত বৈধ একটা slice।" Output বাঁধা শুধু `x`-এর সাথে, তাই `y` ফেরত দিলে compile error: `y` হয়তো `'a` পর্যন্ত বাঁচবে না। `x` (বা তার slice) ফেরত দেওয়া ঠিক আছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn shorter<'a>(a: &'a str, b: &'a str) -> &'a str` that returns the shorter text, and call it from `main` with two Strings.
+
+</En>
+<Bn>
+
+`fn shorter<'a>(a: &'a str, b: &'a str) -> &'a str` লিখুন, যা ছোট লেখাটা ফেরত দেয়, আর `main` থেকে দুটো String দিয়ে ডাকুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn shorter<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if a.len() <= b.len() { a } else { b }
+}
+
+fn main() {
+    let x = String::from("Sylhet");
+    let y = String::from("Khulna city");
+    println!("{}", shorter(&x, &y)); // Sylhet
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+The program with `b` in the inner block was refused. Fix it in two ways: (a) by moving one line, (b) by making `longest` return an owned `String`.
+
+</En>
+<Bn>
+
+ভেতরের block-এ `b` থাকা program-টা বাতিল হয়েছিল। দুইভাবে ঠিক করুন: (ক) একটা লাইন সরিয়ে, (খ) `longest`-কে owned `String` ফেরত দেওয়া বানিয়ে।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+(a) Move `println!("{result}");` inside the inner block, before `}`, so `result` is used while `b` is alive. (b) Return an owned copy, which no longer borrows anything:
+
+</En>
+<Bn>
+
+(ক) `println!("{result}");` ভেতরের block-এ, `}`-এর আগে নিয়ে যান, যাতে `b` বেঁচে থাকতেই `result` ব্যবহার হয়। (খ) একটা owned copy ফেরত দিন, যা আর কিছুই borrow করে না:
+
+</Bn>
+
+```rust
+fn longest(a: &str, b: &str) -> String {
+    if a.len() >= b.len() { a.to_string() } else { b.to_string() }
+}
+
+fn main() {
+    let a = String::from("Dhaka");
+    let result;
+    {
+        let b = String::from("Rajshahi");
+        result = longest(&a, &b);
+    }
+    println!("{result}"); // Rajshahi
+}
+```
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What do lifetime annotations do?', bn: 'Lifetime annotation কী করে?' }}
+  options={[
+    { en: 'Make values live longer', bn: 'Value-কে বেশি দিন বাঁচায়' },
+    { en: 'Describe how the lifetimes of inputs and outputs are connected, so calls can be checked', bn: 'ইনপুট আর output-এর lifetime কীভাবে জোড়া, তা বর্ণনা করে, যাতে call যাচাই করা যায়' },
+    { en: 'Free memory early', bn: 'আগেভাগে memory ছেড়ে দেয়' },
+  ]}
+  answer={1}
+  why={{ en: 'They are a description for the checker, erased before the program runs. How long values live is still decided by ownership and scopes.', bn: 'এগুলো checker-এর জন্য একটা বর্ণনা, program চলার আগেই মুছে যায়। Value কতক্ষণ বাঁচবে, তা এখনো ঠিক করে ownership আর scope।' }}
+/>
+
+<Quiz
+  q={{ en: "Are the 'a annotations in this function necessary?", bn: "এই function-এর 'a annotation কি দরকারি?" }}
+  code={quizElide}
+  options={[
+    { en: 'Yes, every returned reference needs one', bn: 'হ্যাঁ, ফেরত আসা প্রতিটা reference-এ লাগে' },
+    { en: 'No: there is exactly one input reference, so elision fills them in', bn: 'না: ইনপুট reference ঠিক একটা, তাই elision নিজেই বসিয়ে দেয়' },
+  ]}
+  answer={1}
+  why={{ en: 'With one input reference, the output must come from it. fn first(items: &[i32]) -> &i32 means the same thing.', bn: 'ইনপুট reference একটা হলে output তার থেকেই আসতে হবে। fn first(items: &[i32]) -> &i32 লিখলেও একই মানে।' }}
+/>
+
+<Quiz
+  q={{ en: "In longest<'a>, if a lives until the end of main and b only inside a small block, how long can the result be used?", bn: "longest<'a>-এ a যদি main-এর শেষ পর্যন্ত বাঁচে আর b শুধু একটা ছোট block-এ, তাহলে ফল কতক্ষণ ব্যবহার করা যাবে?" }}
+  options={[
+    { en: 'Until the end of main', bn: 'main-এর শেষ পর্যন্ত' },
+    { en: 'Only inside the small block, where both are alive', bn: 'শুধু ছোট block-টার ভেতরে, যেখানে দুটোই বেঁচে আছে' },
+    { en: 'Forever', bn: 'চিরকাল' },
+  ]}
+  answer={1}
+  why={{ en: "'a becomes the shorter of the two lifetimes, because the result could be either input.", bn: "'a হয় দুটো lifetime-এর মধ্যে ছোটটা, কারণ ফলটা যেকোনো ইনপুট হতে পারে।" }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A **lifetime** is how long a reference may be used. A reference must never outlive its value; "does not live long enough" means it would.
+- The compiler checks each function by its **signature**, so when a returned reference could come from several inputs, you connect them with `'a`.
+- `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str`: the result is valid as long as **both** inputs are.
+- Annotations **describe**; they never extend a lifetime.
+- **Elision** fills them in for the common cases (one input, or `&self`).
+- When stuck, return an owned value.
+
+**Part 3 complete.** You now know Rust's central idea: ownership, borrowing, slices and lifetimes. Everything else builds on this.
+
+</En>
+<Bn>
+
+- **Lifetime** হলো একটা reference কতক্ষণ ব্যবহার করা যাবে। Reference কখনো তার value-র চেয়ে বেশি বাঁচবে না; "does not live long enough" মানে সেটাই ঘটতে যাচ্ছিল।
+- Compiler প্রতিটা function যাচাই করে তার **signature** দেখে, তাই ফেরত আসা reference একাধিক ইনপুট থেকে আসতে পারলে `'a` দিয়ে জুড়ে দেন।
+- `fn longest<'a>(a: &'a str, b: &'a str) -> &'a str`: ফল ততক্ষণ বৈধ, যতক্ষণ **দুটো** ইনপুটই বৈধ।
+- Annotation **বর্ণনা করে**; কখনো lifetime বাড়ায় না।
+- সাধারণ ক্ষেত্রগুলোতে (একটা ইনপুট, বা `&self`) **elision** নিজেই বসিয়ে দেয়।
+- আটকে গেলে owned value ফেরত দিন।
+
+**Part 3 শেষ।** Rust-এর কেন্দ্রীয় ধারণা এখন আপনার জানা: ownership, borrowing, slice আর lifetime। বাকি সবকিছু এর ওপরেই দাঁড়িয়ে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 4 begins with structs. You will group related data into your own types and give them methods with `impl`.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 4 শুরু হচ্ছে struct দিয়ে। সম্পর্কিত data এক করে নিজের type বানাবেন, আর `impl` দিয়ে তাদের method দেবেন।
+
+</Bn>

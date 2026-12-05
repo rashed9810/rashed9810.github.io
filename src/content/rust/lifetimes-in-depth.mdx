@@ -1,0 +1,688 @@
+---
+title: 'Lifetimes in depth'
+titleBn: 'Lifetime আরও গভীরে'
+summary: 'Lesson 12 showed lifetimes on functions. Now go further: structs that hold references, lifetimes on impl blocks, the three elision rules in full, using two different lifetimes, what ''static really means (and the common myth about it), and a step-by-step way to read the four lifetime errors you will meet most.'
+summaryBn: 'Lesson 12 function-এ lifetime দেখিয়েছিল। এবার আরও এগোনো: reference রাখে এমন struct, impl block-এ lifetime, elision-এর তিনটে নিয়ম পুরোপুরি, দুটো আলাদা lifetime ব্যবহার, ''static আসলে কী বোঝায় (আর এ নিয়ে প্রচলিত ভুল ধারণা), আর সবচেয়ে বেশি দেখা চারটে lifetime error ধাপে ধাপে পড়ার উপায়।'
+description: 'Rust lifetimes in depth for beginners in English and Bangla: structs with references (struct Notice<''a>), impl<''a>, the three elision rules, multiple lifetime parameters, &''static str and T: ''static, and reading E0597, E0106, E0515 and borrowed-for-static errors, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const noticeCode = `struct Notice<'a> {
+    title: &'a str,
+    body: &'a str,
+}
+
+impl<'a> Notice<'a> {
+    fn parse(text: &'a str) -> Option<Notice<'a>> {
+        let (title, body) = text.split_once(": ")?;
+        Some(Notice { title, body })
+    }
+
+    fn shout(&self) -> String {
+        self.title.to_uppercase()
+    }
+}
+
+fn main() {
+    let text = String::from("Holiday: School is closed on Friday");
+    let n = Notice::parse(&text).unwrap();
+    println!("{} | {}", n.shout(), n.body);
+}`;
+
+export const outliveFail = `struct Notice<'a> {
+    title: &'a str,
+}
+
+fn main() {
+    let n;
+    {
+        let text = String::from("Holiday");
+        n = Notice { title: &text };
+    }
+    println!("{}", n.title);
+}`;
+
+export const quizLocalFail = `fn make_title(name: &str) -> &str {
+    let t = format!("Notice: {name}");
+    &t
+}`;
+
+<En>
+
+**What you will learn**
+
+- **Structs that hold references**, like `struct Notice<'a>`, and what the `'a` promises
+- Lifetimes on **`impl` blocks** and methods
+- The three **elision rules**, in full
+- When to use **two different lifetimes**, `'a` and `'b`
+- What **`'static`** really means, for references and as a bound
+- How to read the **four lifetime errors** you will meet most, and when to just own the data
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Reference রাখে এমন struct**, যেমন `struct Notice<'a>`, আর `'a` কী প্রতিশ্রুতি দেয়
+- **`impl` block** আর method-এ lifetime
+- **Elision**-এর তিনটে নিয়ম, পুরোপুরি
+- কখন **দুটো আলাদা lifetime**, `'a` আর `'b`, ব্যবহার করবেন
+- **`'static`** আসলে কী বোঝায়, reference-এ আর bound হিসেবে
+- সবচেয়ে বেশি দেখা **চারটে lifetime error** কীভাবে পড়বেন, আর কখন data-র মালিক হয়ে যাওয়াই ভালো
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 12 in one line: a reference must never outlive the value it points to, and `'a` in a signature **describes** how the lifetimes of inputs and outputs are connected. Since then you have learned generics (lesson 27): a lifetime parameter `<'a>` is a generic parameter too, just for "how long" instead of "which type". Everything here uses that same idea.
+
+</En>
+<Bn>
+
+এক লাইনে lesson 12: একটা reference কখনো তার দেখানো value-র চেয়ে বেশি দিন বাঁচবে না, আর signature-এর `'a` **বর্ণনা করে** input আর output-এর lifetime কীভাবে জোড়া। তারপর আপনি generic শিখেছেন (lesson 27): lifetime parameter `<'a>`-ও একটা generic parameter, শুধু "কোন type"-এর বদলে "কতক্ষণ"-এর জন্য। এখানের সবকিছু সেই একই ধারণা ব্যবহার করে।
+
+</Bn>
+</Note>
+
+<H2 id="structs" en="Structs that hold references" bn="Reference রাখে এমন struct" />
+
+<En>
+
+So far every struct **owned** its data: `name: String`. Sometimes you want a struct that just **looks at** data owned by someone else, for example to split a long text into parts without copying it. Then a field is a reference, and the struct needs a lifetime parameter:
+
+</En>
+<Bn>
+
+এখন পর্যন্ত প্রতিটা struct তার data-র **মালিক** ছিল: `name: String`। কখনো এমন struct চান, যা শুধু অন্যের মালিকানার data-র দিকে **তাকিয়ে থাকে**, যেমন একটা লম্বা লেখাকে copy না করে কয়েক ভাগে ভাগ করতে। তখন একটা field হয় reference, আর struct-এর একটা lifetime parameter লাগে:
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A struct with a reference is like a **bookmark**. It is useful only while the book exists. `Notice<'a>` says: "this notice is a set of bookmarks into some text, and it cannot be kept after that text is gone". The `'a` is the label on the bookmark that says which book it belongs to.
+
+</En>
+<Bn>
+
+Reference-ওয়ালা struct হলো একটা **বুকমার্কের** মতো। বইটা যতক্ষণ আছে, ততক্ষণই এর কাজ। `Notice<'a>` বলে: "এই notice হলো কোনো একটা লেখার ভেতরে কয়েকটা বুকমার্ক, আর সেই লেখা চলে গেলে একে রাখা যাবে না"। `'a` হলো বুকমার্কের গায়ের লেবেল, যা বলে এটা কোন বইয়ের।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'A Notice that borrows both its fields from one String.', bn: 'একটা Notice, যা তার দুটো field-ই একটা String থেকে ধার করে।' }} hint={{ en: 'No text is copied: title and body point into the same heap buffer.', bn: 'কোনো লেখা copy হয় না: title আর body একই heap buffer-এর ভেতরে দেখায়।' }}>
+<CodeTrace
+  code={noticeCode}
+  steps={[
+    { line: [1, 2, 3, 4], title: "struct Notice<'a>", note: { en: "Read it as: a Notice cannot outlive the text its fields point into. Both fields share the same 'a.", bn: "পড়ুন: একটা Notice তার field-গুলো যে লেখার ভেতরে দেখায়, তার চেয়ে বেশি বাঁচতে পারে না। দুটো field একই 'a ভাগ করে।" } },
+    { line: [6, 7], title: "impl<'a>", note: { en: "Like impl<T> in lesson 27: first declare 'a, then use it. parse says: the Notice it returns borrows from text.", bn: "Lesson 27-এর impl<T>-এর মতো: আগে 'a ঘোষণা, তারপর ব্যবহার। parse বলে: যে Notice ফেরত দেয়, সেটা text থেকে ধার করে।" } },
+    { line: 18, note: { en: 'The owner: one String on the heap.', bn: 'মালিক: heap-এ একটা String।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 35', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['Holiday', ': ', 'School is closed on Friday'], state: 'new' }] },
+    { line: [19, 8, 9], title: { en: 'Borrow, do not copy', bn: 'ধার, copy নয়' }, tone: 'ok', note: { en: 'split_once returns two &str slices of the same buffer (lesson 11). The Notice just holds those two fat pointers.', bn: 'split_once একই buffer-এর দুটো &str slice ফেরত দেয় (lesson 11)। Notice শুধু ওই দুটো fat pointer রাখে।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 35', to: 'h1' }, { name: 'n.title', type: "&'a str", value: '"Holiday"', to: 'h1', state: 'new' }, { name: 'n.body', type: "&'a str", value: '"School is…"', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['Holiday', ': ', 'School is closed on Friday'] }] },
+    { line: [20, 12, 13, 14], tone: 'ok', note: { en: 'shout makes a new owned String; body is printed straight from the original buffer.', bn: 'shout নতুন একটা নিজস্ব String বানায়; body print হয় সরাসরি আসল buffer থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 35', to: 'h1' }, { name: 'n.title', type: "&'a str", value: '"Holiday"', to: 'h1' }, { name: 'n.body', type: "&'a str", value: '"School is…"', to: 'h1' }] }], heap: [{ id: 'h1', cells: ['Holiday', ': ', 'School is closed on Friday'] }], print: 'HOLIDAY | School is closed on Friday\n' },
+    { line: 21, title: { en: 'Drop order', bn: 'Drop-এর ক্রম' }, note: { en: 'Variables are dropped in reverse order: n first, then text. The bookmarks go before the book, so everything is safe.', bn: 'Variable drop হয় উল্টো ক্রমে: আগে n, তারপর text। বুকমার্ক যায় বইয়ের আগে, তাই সব নিরাপদ।' } },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Now break it on purpose. Here the text lives in an inner block, but the notice is used after the block ends:
+
+</En>
+<Bn>
+
+এবার ইচ্ছে করে ভাঙুন। এখানে লেখাটা থাকে ভেতরের একটা block-এ, কিন্তু notice ব্যবহার হয় block শেষ হওয়ার পরে:
+
+</Bn>
+
+<Figure caption={{ en: 'The bookmark would outlive the book.', bn: 'বুকমার্ক বইয়ের চেয়ে বেশি দিন বাঁচত।' }}>
+<CodeTrace
+  code={outliveFail}
+  steps={[
+    { line: [8, 9], note: { en: 'n.title borrows from text, which lives only inside the braces.', bn: 'n.title ধার করে text থেকে, যা বাঁচে শুধু বন্ধনীর ভেতরে।' }, stack: [{ fn: 'main', vars: [{ name: 'n.title', type: "&'a str", value: '&text', to: 'h1', state: 'new' }, { name: 'text', type: 'String', value: 'len 7', to: 'h1', tag: { en: 'inner block', bn: 'ভেতরের block' }, state: 'new' }] }], heap: [{ id: 'h1', cells: ['H', 'o', 'l', 'i', 'd', 'a', 'y'] }] },
+    { line: 10, tone: 'warn', note: { en: 'The block ends: text is dropped and its heap memory freed. n.title would now point at nothing.', bn: 'Block শেষ: text drop হয় আর তার heap memory মুক্ত হয়। n.title এখন কিছুই দেখাত না।' }, stack: [{ fn: 'main', vars: [{ name: 'n.title', type: "&'a str", value: 'dangling', state: 'dead' }] }], heap: [{ id: 'h1', cells: ['H', 'o', 'l', 'i', 'd', 'a', 'y'], state: 'dead' }] },
+    { line: 11, tone: 'danger', title: 'E0597', note: { en: 'Rust refuses to compile. The full message is shown below the animation.', bn: 'Rust compile করতে রাজি হয় না। পুরো বার্তা animation-এর নিচে দেওয়া আছে।' }, error: "error[E0597]: `text` does not live long enough" },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The three labels tell the whole story: where `text` is **declared**, where it is **dropped**, and where the borrow is **used later**:
+
+```text
+error[E0597]: `text` does not live long enough
+  --> src/main.rs:9:29
+   |
+ 8 |         let text = String::from("Holiday");
+   |             ---- binding `text` declared here
+ 9 |         n = Notice { title: &text };
+   |                             ^^^^^ borrowed value does not live long enough
+10 |     }
+   |     - `text` dropped here while still borrowed
+11 |     println!("{}", n.title);
+   |                    ------- borrow later used here
+```
+
+</En>
+<Bn>
+
+তিনটে লেবেলই পুরো গল্প বলে: `text` কোথায় **ঘোষণা** হয়েছে, কোথায় **drop** হয়েছে, আর ধার কোথায় **পরে ব্যবহার** হয়েছে:
+
+```text
+error[E0597]: `text` does not live long enough
+  --> src/main.rs:9:29
+   |
+ 8 |         let text = String::from("Holiday");
+   |             ---- binding `text` declared here
+ 9 |         n = Notice { title: &text };
+   |                             ^^^^^ borrowed value does not live long enough
+10 |     }
+   |     - `text` dropped here while still borrowed
+11 |     println!("{}", n.title);
+   |                    ------- borrow later used here
+```
+
+</Bn>
+
+<H2 id="elision" en="The three elision rules" bn="Elision-এর তিনটে নিয়ম" />
+
+<En>
+
+Notice that `shout(&self) -> String` and many methods have no `'a` at all. Lesson 12 called this **elision**: the compiler fills lifetimes in for you. Here are its exact rules, applied in order to function signatures:
+
+1. **Each reference parameter gets its own lifetime.** `fn f(a: &str, b: &str)` becomes `fn f<'a, 'b>(a: &'a str, b: &'b str)`.
+2. **If there is exactly one input lifetime, every output reference gets it.** `fn first(s: &str) -> &str` means the result borrows from `s`.
+3. **If one of the inputs is `&self` or `&mut self`, outputs get `self`'s lifetime.** A method that returns a reference is assumed to borrow from the struct.
+
+If outputs still have no lifetime after these three rules, you get error E0106, "missing lifetime specifier", and must write them yourself. Struct fields have **no** elision: a reference field always needs a named lifetime.
+
+</En>
+<Bn>
+
+খেয়াল করুন, `shout(&self) -> String` আর অনেক method-এ কোনো `'a`-ই নেই। Lesson 12 একে বলেছিল **elision**: compiler আপনার হয়ে lifetime বসিয়ে দেয়। এর হুবহু নিয়মগুলো, function signature-এ ক্রমানুসারে প্রয়োগ হয়:
+
+1. **প্রতিটা reference parameter নিজের lifetime পায়।** `fn f(a: &str, b: &str)` হয়ে যায় `fn f<'a, 'b>(a: &'a str, b: &'b str)`।
+2. **ঠিক একটা input lifetime থাকলে প্রতিটা output reference সেটাই পায়।** `fn first(s: &str) -> &str` মানে ফলটা `s` থেকে ধার করা।
+3. **Input-এর একটা যদি `&self` বা `&mut self` হয়, output পায় `self`-এর lifetime।** Reference ফেরত দেওয়া method ধরে নেওয়া হয় struct থেকে ধার করছে।
+
+এই তিন নিয়মের পরেও output-এর lifetime না থাকলে error E0106 আসে, "missing lifetime specifier", আর আপনাকে নিজে লিখতে হয়। Struct field-এ elision **নেই**: reference field-এর সবসময় একটা নামওয়ালা lifetime লাগে।
+
+</Bn>
+
+<Note kind="tip">
+<En>
+
+Inside an `impl<'a> Notice<'a>`, a method like `fn title(&self) -> &str` gets `self`'s lifetime by rule 3, which is usually what you want. If you need the result to live as long as the **original text** (even after the `Notice` is gone), write it explicitly: `fn title(&self) -> &'a str`.
+
+</En>
+<Bn>
+
+একটা `impl<'a> Notice<'a>`-এর ভেতরে `fn title(&self) -> &str`-এর মতো method নিয়ম ৩ অনুযায়ী পায় `self`-এর lifetime, যা সাধারণত আপনি চান। যদি ফলটাকে **আসল লেখার** সমান দিন বাঁচতে হয় (`Notice` চলে যাওয়ার পরেও), তাহলে স্পষ্ট করে লিখুন: `fn title(&self) -> &'a str`।
+
+</Bn>
+</Note>
+
+<H2 id="two" en="Two different lifetimes" bn="দুটো আলাদা lifetime" />
+
+<En>
+
+In lesson 12, `longest` used one `'a` for both inputs, because the result could come from either. But if the result only ever comes from **one** input, tying them together is too strict. This function returns the part of `text` before a separator. The result never borrows from `sep`, so `sep` gets its own lifetime `'b`:
+
+```rust
+fn before<'a, 'b>(text: &'a str, sep: &'b str) -> &'a str {
+    match text.find(sep) {
+        Some(i) => &text[..i],
+        None => text,
+    }
+}
+
+fn main() {
+    let text = String::from("Rahim, Karim");
+    let first;
+    {
+        let sep = String::from(", ");
+        first = before(&text, &sep);
+    }
+    println!("{first}");
+}
+```
+
+It prints `Rahim`. With a single `'a` for both, Rust would believe `first` might borrow from `sep`, and refuse: "`sep` does not live long enough". The signature is a **contract**; make it say exactly what is true.
+
+</En>
+<Bn>
+
+Lesson 12-এ `longest` দুটো input-এর জন্য একটাই `'a` ব্যবহার করেছিল, কারণ ফল যেকোনোটা থেকে আসতে পারত। কিন্তু ফল যদি সবসময় **একটাই** input থেকে আসে, তাহলে দুটোকে বেঁধে দেওয়া বেশি কড়া। এই function একটা separator-এর আগের অংশটুকু `text` থেকে ফেরত দেয়। ফল কখনো `sep` থেকে ধার করে না, তাই `sep` পায় নিজের lifetime `'b`:
+
+```rust
+fn before<'a, 'b>(text: &'a str, sep: &'b str) -> &'a str {
+    match text.find(sep) {
+        Some(i) => &text[..i],
+        None => text,
+    }
+}
+
+fn main() {
+    let text = String::from("Rahim, Karim");
+    let first;
+    {
+        let sep = String::from(", ");
+        first = before(&text, &sep);
+    }
+    println!("{first}");
+}
+```
+
+এটা print করে `Rahim`। দুটোর জন্য একটাই `'a` হলে Rust ভাবত `first` হয়তো `sep` থেকে ধার করছে, আর রাজি হতো না: "`sep` does not live long enough"। Signature হলো একটা **চুক্তি**; এতে ঠিক যা সত্য, তাই লিখুন।
+
+</Bn>
+
+<H2 id="static" en="What 'static really means" bn="'static আসলে কী বোঝায়" />
+
+<En>
+
+`'static` appears in two places, with two related meanings:
+
+**1. `&'static str`: a reference valid for the whole program.** String literals like `"Holiday"` are stored inside the program file itself, so they never go away. That is why `fn greeting() -> &'static str { "Assalamu alaikum" }` is fine with no input at all.
+
+**2. `T: 'static`: a type that holds no short-lived borrows.** This bound does **not** mean "the value lives forever". It means "the value does not depend on anything that could disappear", so it is safe to keep for as long as you like. Every **owned** type qualifies: a `String`, a `Vec<u32>`, your own `Student`. Only types containing non-static references fail. You will meet this bound in lesson 36, because a new thread may outlive the function that started it:
+
+</En>
+<Bn>
+
+`'static` দুই জায়গায় আসে, কাছাকাছি দুটো মানে নিয়ে:
+
+**১. `&'static str`: পুরো program জুড়ে বৈধ একটা reference।** `"Holiday"`-এর মতো string literal program file-এর ভেতরেই রাখা থাকে, তাই কখনো হারায় না। এজন্যই কোনো input ছাড়াই `fn greeting() -> &'static str { "Assalamu alaikum" }` ঠিক আছে।
+
+**২. `T: 'static`: এমন type, যা কোনো স্বল্পস্থায়ী ধার রাখে না।** এই bound-এর মানে **নয়** "value চিরকাল বাঁচে"। এর মানে "value এমন কিছুর ওপর নির্ভর করে না, যা হারিয়ে যেতে পারে", তাই যতক্ষণ খুশি রাখা নিরাপদ। প্রতিটা **নিজস্ব** (owned) type এতে পড়ে: একটা `String`, একটা `Vec<u32>`, আপনার নিজের `Student`। ব্যর্থ হয় শুধু non-static reference ধারণ করা type। এই bound দেখবেন lesson 36-এ, কারণ একটা নতুন thread তাকে শুরু করা function-এর চেয়ে বেশি দিন বাঁচতে পারে:
+
+</Bn>
+
+<Figure caption={{ en: 'The bound T: \'static accepts owned values and literals, and rejects borrows of local variables.', bn: 'T: \'static bound নিজস্ব value আর literal নেয়, আর local variable-এর ধার বাতিল করে।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Accepted', bn: 'গ্রহণযোগ্য' },
+      tone: 'good',
+      points: [
+        { en: 'String::from("owned"): owns its data', bn: 'String::from("owned"): নিজের data-র মালিক' },
+        { en: '"a literal": a &\'static str', bn: '"a literal": একটা &\'static str' },
+        { en: 'vec![1, 2, 3], 42, your own structs without references', bn: 'vec![1, 2, 3], 42, reference ছাড়া আপনার নিজের struct' },
+      ],
+    },
+    {
+      title: { en: 'Rejected', bn: 'বাতিল' },
+      tone: 'bad',
+      points: [
+        { en: '&local: a borrow of a local variable', bn: '&local: একটা local variable-এর ধার' },
+        { en: 'Notice<\'a> built from a local String', bn: 'Local String থেকে বানানো Notice<\'a>' },
+        { en: 'Error: "argument requires that `local` is borrowed for `\'static`"', bn: 'Error: "argument requires that `local` is borrowed for `\'static`"' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="mistake">
+<En>
+
+When a lifetime error appears, it is tempting to sprinkle `'static` everywhere until it compiles. It rarely works, and when it does, it usually means you are now forced to use only literals. If the compiler asks for `'static`, the real fix is usually to pass **owned** data (`String` instead of `&str`, or `.clone()` / `.to_string()`).
+
+</En>
+<Bn>
+
+Lifetime error এলে compile না হওয়া পর্যন্ত সব জায়গায় `'static` ছিটিয়ে দেওয়ার লোভ হয়। এটা কদাচিৎ কাজ করে, আর করলেও সাধারণত মানে দাঁড়ায় আপনি এখন শুধু literal ব্যবহারে বাধ্য। Compiler `'static` চাইলে আসল সমাধান সাধারণত **নিজস্ব** data পাঠানো (`&str`-এর বদলে `String`, বা `.clone()` / `.to_string()`)।
+
+</Bn>
+</Note>
+
+<H2 id="errors" en="Reading lifetime errors" bn="Lifetime error পড়া" />
+
+<En>
+
+Four errors cover almost every lifetime problem a beginner meets. Each one tells you a short story; learn to read the story.
+
+**E0597, "does not live long enough".** You saw it above. Find the three labels: where the value is **declared**, where it is **dropped**, and where the borrow is **used later**. Fix: make the owner live longer (move it to an outer scope), or stop using the borrow so late.
+
+**E0106, "missing lifetime specifier".** The elision rules could not decide. The help shows exactly what to add:
+
+```text
+error[E0106]: missing lifetime specifier
+ --> src/main.rs:2:12
+  |
+2 |     title: &str,
+  |            ^ expected named lifetime parameter
+  |
+help: consider introducing a named lifetime parameter
+  |
+1 ~ struct Notice<'a> {
+2 ~     title: &'a str,
+```
+
+**E0515, "cannot return reference to local variable".** A function created a value and tried to return a reference to it, but the value dies when the function returns. No annotation can fix this; **return the owned value** instead (`String`, not `&str`).
+
+**"borrowed for `'static`".** Something (often `thread::spawn`, lesson 36) needs `T: 'static`, and you passed a borrow. Pass owned data, or use `move` (lesson 36).
+
+</En>
+<Bn>
+
+চারটে error প্রায় প্রতিটা lifetime সমস্যা ঢেকে দেয়, যা একজন নতুন শিক্ষার্থী দেখেন। প্রতিটা একটা ছোট গল্প বলে; গল্পটা পড়তে শিখুন।
+
+**E0597, "does not live long enough"।** ওপরে দেখেছেন। তিনটে লেবেল খুঁজুন: value কোথায় **ঘোষণা** হয়েছে, কোথায় **drop** হয়েছে, আর ধার কোথায় **পরে ব্যবহার** হয়েছে। সমাধান: মালিককে বেশি দিন বাঁচান (বাইরের scope-এ সরান), বা এত দেরিতে ধার ব্যবহার বন্ধ করুন।
+
+**E0106, "missing lifetime specifier"।** Elision-এর নিয়ম সিদ্ধান্ত নিতে পারেনি। Help ঠিক দেখিয়ে দেয় কী যোগ করতে হবে:
+
+```text
+error[E0106]: missing lifetime specifier
+ --> src/main.rs:2:12
+  |
+2 |     title: &str,
+  |            ^ expected named lifetime parameter
+  |
+help: consider introducing a named lifetime parameter
+  |
+1 ~ struct Notice<'a> {
+2 ~     title: &'a str,
+```
+
+**E0515, "cannot return reference to local variable"।** একটা function একটা value বানিয়ে তার reference ফেরত দিতে চেয়েছে, কিন্তু function ফিরলেই value মরে যায়। কোনো annotation এটা ঠিক করতে পারে না; তার বদলে **নিজস্ব value ফেরত দিন** (`&str` নয়, `String`)।
+
+**"borrowed for `'static`"।** কোনো কিছুর (প্রায়ই `thread::spawn`, lesson 36) `T: 'static` লাগে, আর আপনি একটা ধার পাঠিয়েছেন। নিজস্ব data পাঠান, বা `move` ব্যবহার করুন (lesson 36)।
+
+</Bn>
+
+<Figure caption={{ en: 'Should your struct borrow or own?', bn: 'আপনার struct ধার করবে, নাকি মালিক হবে?' }}>
+  <DecisionTree start="short" nodes={{
+    short: { q: { en: 'Is the struct used only briefly, while the original data is clearly still around (for example, parsing a text you already hold)?', bn: 'Struct কি অল্প সময়ের জন্য ব্যবহার হয়, যখন আসল data স্পষ্টতই আছে (যেমন, হাতে থাকা একটা লেখা parse করা)?' }, yes: 'big', no: 'own' },
+    big: { q: { en: 'Is copying the data expensive (large text, many items) or done very often?', bn: 'Data copy করা কি দামি (বড় লেখা, অনেক item) বা খুব ঘন ঘন হয়?' }, yes: 'borrow', no: 'own' },
+    borrow: { answer: { en: "Borrow: struct Notice<'a> { title: &'a str }", bn: "ধার: struct Notice<'a> { title: &'a str }" }, detail: { en: 'Zero copying; the compiler makes sure it never outlives the text.', bn: 'কোনো copy নেই; compiler নিশ্চিত করে এটা কখনো লেখার চেয়ে বেশি বাঁচবে না।' }, tone: 'ok' },
+    own: { answer: { en: 'Own: struct Notice { title: String }', bn: 'মালিক: struct Notice { title: String }' }, detail: { en: 'No lifetimes at all; store it, return it, send it to a thread. The usual choice for beginners.', bn: 'কোনো lifetime-ই নেই; রাখুন, ফেরত দিন, thread-এ পাঠান। নতুনদের জন্য স্বাভাবিক পছন্দ।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Thinking `'a` makes something live longer.** Annotations only describe; they never change when a value is dropped.
+- **Adding `'static` to silence an error.** Usually the fix is owned data.
+- **Forgetting `<'a>` after `impl`.** Write `impl<'a> Notice<'a>`, just like `impl<T> Point<T>`.
+- **Using one lifetime for unrelated inputs.** If the result comes from only one input, give the others their own lifetime (or let elision do it).
+- **Putting references in structs by default.** Start with owned fields. Borrow only when you have a reason.
+
+</En>
+<Bn>
+
+- **ভাবা যে `'a` কোনো কিছুকে বেশি দিন বাঁচায়।** Annotation শুধু বর্ণনা করে; value কখন drop হবে, তা কখনো বদলায় না।
+- **Error চুপ করাতে `'static` যোগ করা।** সাধারণত সমাধান হলো নিজস্ব data।
+- **`impl`-এর পরে `<'a>` ভুলে যাওয়া।** লিখুন `impl<'a> Notice<'a>`, ঠিক `impl<T> Point<T>`-এর মতো।
+- **সম্পর্কহীন input-এ একটাই lifetime।** ফল যদি শুধু একটা input থেকে আসে, বাকিদের নিজস্ব lifetime দিন (বা elision-কে করতে দিন)।
+- **অভ্যাসবশে struct-এ reference রাখা।** নিজস্ব field দিয়ে শুরু করুন। কারণ থাকলে তবেই ধার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Use the three elision rules to decide which of these signatures compile **without** writing any lifetimes, and what the hidden lifetimes are:
+
+1. `fn trim_title(s: &str) -> &str`
+2. `fn pick(a: &str, b: &str) -> &str`
+3. `fn name(&self, prefix: &str) -> &str` (inside an `impl`)
+
+</En>
+<Bn>
+
+Elision-এর তিন নিয়ম দিয়ে ঠিক করুন, এর কোন signature কোনো lifetime **না লিখেই** compile হয়, আর লুকানো lifetime-গুলো কী:
+
+1. `fn trim_title(s: &str) -> &str`
+2. `fn pick(a: &str, b: &str) -> &str`
+3. `fn name(&self, prefix: &str) -> &str` (একটা `impl`-এর ভেতরে)
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+1. **Compiles.** One input lifetime, so by rule 2 the output borrows from `s`: `fn trim_title<'a>(s: &'a str) -> &'a str`.
+2. **Error E0106.** Two input lifetimes and no `self`: Rust cannot know whether the result comes from `a` or `b`. You must write it, for example `fn pick<'a>(a: &'a str, b: &'a str) -> &'a str`.
+3. **Compiles.** Rule 3: the output gets `self`'s lifetime. If the method actually returned `prefix`, it would fail, because the signature promises the result borrows from `self`.
+
+</En>
+<Bn>
+
+1. **Compile হয়।** একটা input lifetime, তাই নিয়ম ২ অনুযায়ী output ধার করে `s` থেকে: `fn trim_title<'a>(s: &'a str) -> &'a str`।
+2. **Error E0106।** দুটো input lifetime, আর `self` নেই: Rust জানতে পারে না ফল `a` থেকে আসে না `b` থেকে। আপনাকে লিখতে হবে, যেমন `fn pick<'a>(a: &'a str, b: &'a str) -> &'a str`।
+3. **Compile হয়।** নিয়ম ৩: output পায় `self`-এর lifetime। Method যদি আসলে `prefix` ফেরত দিত, তাহলে ব্যর্থ হতো, কারণ signature কথা দিয়েছে ফল `self` থেকে ধার করা।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `struct Words<'a> { text: &'a str }` with a method `fn longest(&self) -> &'a str` that returns the longest word (use `split_whitespace` and `max_by_key`, or a loop). In `main`, call it on `"Rust is a reliable language"` and print the result.
+
+</En>
+<Bn>
+
+`struct Words<'a> { text: &'a str }` লিখুন, সাথে একটা method `fn longest(&self) -> &'a str`, যা সবচেয়ে লম্বা শব্দটা ফেরত দেয় (`split_whitespace` আর `max_by_key` ব্যবহার করুন, বা একটা loop)। `main`-এ `"Rust is a reliable language"`-এর ওপর ডেকে ফল print করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+struct Words<'a> {
+    text: &'a str,
+}
+
+impl<'a> Words<'a> {
+    fn longest(&self) -> &'a str {
+        self.text
+            .split_whitespace()
+            .max_by_key(|w| w.len())
+            .unwrap_or("")
+    }
+}
+
+fn main() {
+    let w = Words { text: "Rust is a reliable language" };
+    println!("{}", w.longest());
+}
+```
+
+It prints `language`. "reliable" and "language" both have 8 letters, and when there is a tie, `max_by_key` returns the **last** one. The return type is `&'a str`, not plain `&str`, so the word stays valid as long as the text, even if `w` is dropped first.
+
+</En>
+<Bn>
+
+```rust
+struct Words<'a> {
+    text: &'a str,
+}
+
+impl<'a> Words<'a> {
+    fn longest(&self) -> &'a str {
+        self.text
+            .split_whitespace()
+            .max_by_key(|w| w.len())
+            .unwrap_or("")
+    }
+}
+
+fn main() {
+    let w = Words { text: "Rust is a reliable language" };
+    println!("{}", w.longest());
+}
+```
+
+এটা print করে `language`। "reliable" আর "language" দুটোতেই ৮টা অক্ষর, আর সমান হলে `max_by_key` ফেরত দেয় **শেষেরটা**। Return type `&'a str`, সাধারণ `&str` নয়, তাই `w` আগে drop হলেও শব্দটা লেখার সমান দিন বৈধ থাকে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+This function does not compile (E0515). Explain why no lifetime annotation can fix it, then fix it so that `make_title("Exam")` returns `Notice: Exam`.
+
+```rust
+fn make_title(name: &str) -> &str {
+    let t = format!("Notice: {name}");
+    &t // error: E0515
+}
+
+fn main() {
+    println!("{}", make_title("Exam"));
+}
+```
+
+</En>
+<Bn>
+
+এই function compile হয় না (E0515)। ব্যাখ্যা করুন কেন কোনো lifetime annotation এটা ঠিক করতে পারে না, তারপর এমনভাবে ঠিক করুন, যাতে `make_title("Exam")` ফেরত দেয় `Notice: Exam`।
+
+```rust
+fn make_title(name: &str) -> &str {
+    let t = format!("Notice: {name}");
+    &t // error: E0515
+}
+
+fn main() {
+    println!("{}", make_title("Exam"));
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+`t` is a new `String` owned by `make_title`. When the function returns, `t` is dropped and its heap memory is freed, so a reference to it would dangle. Lifetimes only **describe** existing relationships; they cannot keep `t` alive. The result is not borrowed from `name` either, so there is nothing to connect it to. Return the owned `String`:
+
+```rust
+fn make_title(name: &str) -> String {
+    format!("Notice: {name}")
+}
+
+fn main() {
+    println!("{}", make_title("Exam"));
+}
+```
+
+Ownership moves to the caller, so the text lives as long as the caller needs it.
+
+</En>
+<Bn>
+
+`t` হলো `make_title`-এর মালিকানার নতুন একটা `String`। Function ফিরলেই `t` drop হয় আর তার heap memory মুক্ত হয়, তাই এর একটা reference ঝুলে থাকত। Lifetime শুধু আগে থেকে থাকা সম্পর্ক **বর্ণনা করে**; `t`-কে বাঁচিয়ে রাখতে পারে না। ফলটা `name` থেকেও ধার করা নয়, তাই জোড়ার মতো কিছু নেই। নিজস্ব `String` ফেরত দিন:
+
+```rust
+fn make_title(name: &str) -> String {
+    format!("Notice: {name}")
+}
+
+fn main() {
+    println!("{}", make_title("Exam"));
+}
+```
+
+Ownership caller-এর কাছে চলে যায়, তাই caller-এর যতক্ষণ দরকার, লেখাটা ততক্ষণ বাঁচে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why can no lifetime annotation make this compile?', bn: 'কোনো lifetime annotation এটা compile করাতে পারে না কেন?' }}
+  code={quizLocalFail}
+  options={[
+    { en: 't is dropped when the function returns, so any reference to it would dangle', bn: 'Function ফিরলেই t drop হয়, তাই এর যেকোনো reference ঝুলে থাকত' },
+    { en: 'format! cannot be used with &str', bn: '&str-এর সাথে format! ব্যবহার করা যায় না' },
+    { en: 'It needs \'static on name', bn: 'name-এ \'static লাগবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0515. Annotations describe; they cannot extend a lifetime. Return String instead.', bn: 'Error E0515। Annotation বর্ণনা করে; lifetime বাড়াতে পারে না। তার বদলে String ফেরত দিন।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does the bound T: \'static mean?', bn: 'T: \'static bound-এর মানে কী?' }}
+  options={[
+    { en: 'T holds no borrows that could expire; owned types like String qualify', bn: 'T এমন কোনো ধার রাখে না, যার মেয়াদ ফুরোতে পারে; String-এর মতো নিজস্ব type এতে পড়ে' },
+    { en: 'The value lives until the program ends', bn: 'Value program শেষ হওয়া পর্যন্ত বাঁচে' },
+    { en: 'T must be a string literal', bn: 'T-কে string literal হতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'A String passed to a T: \'static function can still be dropped normally. The bound only forbids short-lived borrows inside T.', bn: 'T: \'static function-এ পাঠানো একটা String তবুও স্বাভাবিকভাবে drop হতে পারে। Bound শুধু T-এর ভেতরে স্বল্পস্থায়ী ধার নিষেধ করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'fn before<\'a, \'b>(text: &\'a str, sep: &\'b str) -> &\'a str. What does the signature promise?', bn: 'fn before<\'a, \'b>(text: &\'a str, sep: &\'b str) -> &\'a str। Signature কী কথা দেয়?' }}
+  options={[
+    { en: 'The result borrows only from text, so sep may be dropped early', bn: 'ফল ধার করে শুধু text থেকে, তাই sep আগে drop হতে পারে' },
+    { en: 'The result borrows from both inputs', bn: 'ফল দুটো input থেকেই ধার করে' },
+    { en: 'text and sep must live exactly as long as each other', bn: 'text আর sep-কে ঠিক সমান দিন বাঁচতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'The output is tied only to \'a, the lifetime of text. \'b is unrelated, so sep is free to go.', bn: 'Output বাঁধা শুধু \'a-এর সাথে, text-এর lifetime। \'b সম্পর্কহীন, তাই sep চলে যেতে পারে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A struct with a reference field needs a lifetime: `struct Notice<'a> { title: &'a str }`. It can never outlive the data it borrows.
+- `impl<'a> Notice<'a>` declares the lifetime for methods, just like `impl<T>`.
+- Elision: each input gets a lifetime; one input means the output gets it; `&self` means the output gets `self`'s.
+- Use separate lifetimes (`'a`, `'b`) when the result borrows from only some inputs.
+- `&'static str` lives for the whole program; `T: 'static` means "no short-lived borrows inside", and owned types qualify.
+- E0597, E0106, E0515 and "borrowed for `'static`" all have stories to read; owning the data is always an option.
+
+**Part 8 complete.** You can now write code that works for many types (generics), share behaviour (traits), mix types at run time (trait objects), use the standard traits well, and reason about lifetimes in structs.
+
+</En>
+<Bn>
+
+- Reference field-ওয়ালা struct-এর একটা lifetime লাগে: `struct Notice<'a> { title: &'a str }`। এটা কখনো ধার করা data-র চেয়ে বেশি বাঁচতে পারে না।
+- `impl<'a> Notice<'a>` method-এর জন্য lifetime ঘোষণা করে, ঠিক `impl<T>`-এর মতো।
+- Elision: প্রতিটা input একটা lifetime পায়; একটা input মানে output সেটা পায়; `&self` মানে output পায় `self`-এর।
+- ফল যখন শুধু কিছু input থেকে ধার করে, আলাদা lifetime (`'a`, `'b`) নিন।
+- `&'static str` পুরো program জুড়ে বাঁচে; `T: 'static` মানে "ভেতরে স্বল্পস্থায়ী ধার নেই", আর নিজস্ব type এতে পড়ে।
+- E0597, E0106, E0515 আর "borrowed for `'static`" সবার পড়ার মতো গল্প আছে; data-র মালিক হওয়া সবসময় একটা পথ।
+
+**Part 8 শেষ।** এখন আপনি অনেক type-এর জন্য কাজ করে এমন code লিখতে পারেন (generic), আচরণ ভাগ করতে পারেন (trait), run time-এ type মেশাতে পারেন (trait object), standard trait ভালোভাবে ব্যবহার করতে পারেন, আর struct-এ lifetime নিয়ে যুক্তি দিতে পারেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 9, smart pointers. We start with `Box<T>`, which you have just used for trait objects, and see what else it is for: recursive types like linked lists and trees.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 9, smart pointer। শুরু `Box<T>` দিয়ে, যা এইমাত্র trait object-এর জন্য ব্যবহার করলেন, আর দেখব এটা আর কীসের জন্য: linked list আর tree-এর মতো recursive type।
+
+</Bn>

@@ -1,0 +1,789 @@
+---
+title: 'Drop, Deref and Weak'
+titleBn: 'Drop, Deref আর Weak'
+summary: 'The last smart-pointer lesson opens up the machinery. Write your own clean-up code with Drop and learn exactly when it runs, make your own pointer type behave like a reference with Deref and see deref coercion at work, and discover how two Rc values pointing at each other leak memory, and how Weak references break the cycle.'
+summaryBn: 'Smart pointer-এর শেষ lesson যন্ত্রপাতি খুলে দেখায়। Drop দিয়ে নিজের পরিষ্কারের code লিখুন আর জানুন এটা ঠিক কখন চলে, Deref দিয়ে নিজের pointer type-কে reference-এর মতো আচরণ করান আর deref coercion কাজ করতে দেখুন, আর আবিষ্কার করুন একে অপরকে দেখানো দুটো Rc কীভাবে memory leak করে, আর Weak reference কীভাবে চক্রটা ভাঙে।'
+description: 'Rust Drop, Deref and Weak for beginners in English and Bangla: implementing Drop, drop order, std::mem::drop and E0040, let _ versus let _x, implementing Deref for a custom box, deref coercion, reference cycles that leak, Weak, Rc::downgrade and upgrade, strong and weak counts, and parent pointers in a tree, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const lampCode = `struct Lamp {
+    room: String,
+}
+
+impl Drop for Lamp {
+    fn drop(&mut self) {
+        println!("lights off in {}", self.room);
+    }
+}
+
+fn main() {
+    let _a = Lamp { room: String::from("class 6") };
+    let b = Lamp { room: String::from("class 7") };
+    {
+        let _c = Lamp { room: String::from("library") };
+        println!("leaving the block");
+    }
+    drop(b);
+    println!("end of main");
+}`;
+
+export const cycleCode = `use std::cell::RefCell;
+use std::rc::Rc;
+
+struct Person {
+    name: String,
+    friend: RefCell<Option<Rc<Person>>>,
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        println!("{} dropped", self.name);
+    }
+}
+
+fn main() {
+    let a = Rc::new(Person { name: String::from("Rahim"), friend: RefCell::new(None) });
+    let b = Rc::new(Person { name: String::from("Karim"), friend: RefCell::new(Some(Rc::clone(&a))) });
+    *a.friend.borrow_mut() = Some(Rc::clone(&b));
+    println!("a: {}, b: {}", Rc::strong_count(&a), Rc::strong_count(&b));
+    println!("end of main");
+}`;
+
+export const quizDropFail = `struct Lamp {
+    room: String,
+}
+
+impl Drop for Lamp {
+    fn drop(&mut self) {}
+}
+
+fn main() {
+    let a = Lamp { room: String::from("hall") };
+    a.drop();
+}`;
+
+<En>
+
+**What you will learn**
+
+- Writing clean-up code with the **`Drop`** trait, and the exact **order** values are dropped
+- Dropping early with **`drop(x)`**, and why `x.drop()` is error **E0040**
+- The **`Deref`** trait: making your own type work with `*`
+- **Deref coercion**: why `&Box<String>` can be passed where `&str` is expected
+- **Reference cycles**: how two `Rc`s can leak memory
+- **`Weak<T>`**: `Rc::downgrade`, `upgrade`, and parent pointers in a tree
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`Drop`** trait দিয়ে পরিষ্কারের code লেখা, আর value-গুলো ঠিক কোন **ক্রমে** drop হয়
+- **`drop(x)`** দিয়ে আগেভাগে drop, আর `x.drop()` কেন error **E0040**
+- **`Deref`** trait: নিজের type-কে `*`-এর সাথে কাজ করানো
+- **Deref coercion**: যেখানে `&str` চাওয়া, সেখানে `&Box<String>` কেন দেওয়া যায়
+- **Reference cycle**: দুটো `Rc` কীভাবে memory leak করতে পারে
+- **`Weak<T>`**: `Rc::downgrade`, `upgrade`, আর tree-তে parent pointer
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 32 said a smart pointer gets its powers from two traits: **`Deref`** (behave like a reference) and **`Drop`** (clean up when going away). Now you will implement both yourself. You will also fix the danger lesson 33 warned about: two `Rc`s that own each other never reach a count of zero.
+
+</En>
+<Bn>
+
+Lesson 32 বলেছিল smart pointer তার ক্ষমতা পায় দুটো trait থেকে: **`Deref`** (reference-এর মতো আচরণ) আর **`Drop`** (চলে যাওয়ার সময় পরিষ্কার)। এবার দুটোই নিজে implement করবেন। Lesson 33 যে বিপদের কথা বলেছিল, সেটাও ঠিক করবেন: একে অপরের মালিক দুটো `Rc` কখনো শূন্য count-এ পৌঁছায় না।
+
+</Bn>
+</Note>
+
+<H2 id="drop" en="Drop: code that runs when a value goes away" bn="Drop: value চলে যাওয়ার সময় যে code চলে" />
+
+<En>
+
+Implement `Drop` and Rust calls your `drop(&mut self)` method automatically, exactly once, at the moment the value goes out of scope. You never call it yourself. This is how `Box` frees memory, how a `File` closes itself, and how a lock unlocks (lesson 38). The idea even has a name from C++: **RAII**, "the resource lives exactly as long as the value".
+
+</En>
+<Bn>
+
+`Drop` implement করলে value scope-এর বাইরে যাওয়ার মুহূর্তে Rust আপনার `drop(&mut self)` method আপনাআপনি ডাকে, ঠিক একবার। আপনি নিজে কখনো ডাকেন না। এভাবেই `Box` memory মুক্ত করে, একটা `File` নিজেকে বন্ধ করে, আর একটা lock খোলে (lesson 38)। ধারণাটার C++ থেকে আসা একটা নামও আছে: **RAII**, "resource ঠিক ততক্ষণ বাঁচে, যতক্ষণ value"।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`Drop` is the **last-person-out routine** of a classroom: whoever leaves last turns off the lights and fans. You do not need a reminder note on the door, because the routine is attached to leaving itself. You cannot forget it, and it cannot happen twice.
+
+</En>
+<Bn>
+
+`Drop` হলো ক্লাসরুমের **শেষজনের বেরোনোর নিয়ম**: যে শেষে বেরোয়, সে বাতি-পাখা বন্ধ করে। দরজায় মনে করানোর কাগজ লাগে না, কারণ নিয়মটা বেরোনোর সাথেই জোড়া। ভুলে যাওয়া যায় না, আর দুবার ঘটতে পারে না।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Every Lamp turns itself off when it goes away. Watch the order.', bn: 'প্রতিটা Lamp চলে যাওয়ার সময় নিজেকে বন্ধ করে। ক্রমটা খেয়াল করুন।' }} hint={{ en: 'Values are dropped at the end of their block, in reverse order of creation.', bn: 'Value drop হয় তাদের block-এর শেষে, তৈরির উল্টো ক্রমে।' }}>
+<CodeTrace
+  code={lampCode}
+  steps={[
+    { line: [5, 6, 7, 8, 9], title: 'impl Drop', note: { en: 'One method, drop(&mut self). Rust calls it for us.', bn: 'একটাই method, drop(&mut self)। Rust নিজেই এটা ডাকে।' } },
+    { line: [12, 13], note: { en: 'Two lamps in main. The _ in _a only silences the "unused variable" warning; _a still lives until the end of main.', bn: 'main-এ দুটো lamp। _a-এর _ শুধু "unused variable" সতর্কবার্তা চুপ করায়; _a তবুও main-এর শেষ পর্যন্ত বাঁচে।' }, stack: [{ fn: 'main', vars: [{ name: '_a', type: 'Lamp', value: '"class 6"', state: 'new' }, { name: 'b', type: 'Lamp', value: '"class 7"', state: 'new' }] }] },
+    { line: [14, 15, 16], note: { en: 'A third lamp, inside a block.', bn: 'তৃতীয় একটা lamp, একটা block-এর ভেতরে।' }, stack: [{ fn: 'main', vars: [{ name: '_a', type: 'Lamp', value: '"class 6"' }, { name: 'b', type: 'Lamp', value: '"class 7"' }, { name: '_c', type: 'Lamp', value: '"library"', tag: { en: 'block', bn: 'block' }, state: 'new' }] }], print: 'leaving the block\n' },
+    { line: 17, title: { en: 'End of block', bn: 'Block শেষ' }, tone: 'ok', note: { en: '_c goes out of scope, so its drop runs right here.', bn: '_c scope-এর বাইরে যায়, তাই তার drop ঠিক এখানেই চলে।' }, stack: [{ fn: 'main', vars: [{ name: '_a', type: 'Lamp', value: '"class 6"' }, { name: 'b', type: 'Lamp', value: '"class 7"' }, { name: '_c', type: 'Lamp', value: 'dropped', state: 'dead' }] }], print: 'lights off in library\n' },
+    { line: 18, title: 'drop(b)', tone: 'ok', note: { en: 'std::mem::drop (always in scope) takes ownership of b, so b is dropped now instead of at the end of main.', bn: 'std::mem::drop (সবসময় scope-এ থাকে) b-এর ownership নিয়ে নেয়, তাই b main-এর শেষে নয়, এখনই drop হয়।' }, stack: [{ fn: 'main', vars: [{ name: '_a', type: 'Lamp', value: '"class 6"' }, { name: 'b', type: 'Lamp', value: 'moved, dropped', state: 'dead' }] }], print: 'lights off in class 7\n' },
+    { line: [19, 20], title: { en: 'End of main', bn: 'main শেষ' }, tone: 'ok', note: { en: 'Only _a is left. It is dropped last.', bn: 'বাকি শুধু _a। এটা drop হয় সবার শেষে।' }, stack: [{ fn: 'main', vars: [{ name: '_a', type: 'Lamp', value: 'dropped', state: 'dead' }] }], print: 'end of main\nlights off in class 6\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The rules, all visible above:
+
+- Variables are dropped at the end of their block, in **reverse** order of creation (the last one made is the first one dropped, like a stack of plates).
+- A struct is dropped **before** its fields: its own `drop` runs first, then each field in the order they are declared.
+- To drop early, call **`drop(value)`**. Calling the method yourself, `b.drop()`, is error E0040, "explicit destructor calls not allowed": otherwise Rust would call it a second time at the end of the scope.
+
+</En>
+<Bn>
+
+নিয়মগুলো, সবই ওপরে দেখা যাচ্ছে:
+
+- Variable drop হয় তাদের block-এর শেষে, তৈরির **উল্টো** ক্রমে (শেষে যেটা বানানো, সেটা প্রথমে drop হয়, থালার স্তূপের মতো)।
+- একটা struct drop হয় তার field-গুলোর **আগে**: আগে তার নিজের `drop` চলে, তারপর প্রতিটা field, যে ক্রমে ঘোষণা করা।
+- আগে drop করতে **`drop(value)`** ডাকুন। নিজে method ডাকা, `b.drop()`, হলো error E0040, "explicit destructor calls not allowed": নইলে scope-এর শেষে Rust দ্বিতীয়বার এটা ডাকত।
+
+</Bn>
+
+<H2 id="deref" en="Deref: behaving like a reference" bn="Deref: reference-এর মতো আচরণ" />
+
+<En>
+
+Let's build a tiny box of our own, `MyBox<T>`, to see how `*` works. (Ours keeps the value inside itself rather than on the heap; the point here is the trait.) `Deref` has one method: given `&self`, return a reference to the inside. Then `*x` means `*(x.deref())`.
+
+```rust
+use std::ops::Deref;
+
+struct MyBox<T>(T);
+
+impl<T> Deref for MyBox<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+fn greet(name: &str) {
+    println!("Hello, {name}!");
+}
+
+fn main() {
+    let x = MyBox(5);
+    println!("{}", *x + 1);
+    let n = MyBox(String::from("Rahim"));
+    greet(&n);
+    println!("{}", n.len());
+}
+```
+
+It prints `6`, `Hello, Rahim!` and `5`. Look at `greet(&n)`: `greet` wants a `&str`, but `&n` is a `&MyBox<String>`. Rust fixes this by itself with **deref coercion**: it follows `Deref` as many times as needed, `&MyBox<String>` → `&String` → `&str`, until the types match. The same rule lets `n.len()` find `String`'s `len` method, and let lesson 32 pass a `&Box<List>` where `&List` was expected.
+
+`type Target = T;` is an **associated type**: part of the trait that each `impl` fills in. You will see more of these in lesson 46. For changing through a pointer there is a partner trait, **`DerefMut`**, which `Box` also implements.
+
+</En>
+<Bn>
+
+`*` কীভাবে কাজ করে দেখতে নিজের একটা ছোট্ট box বানাই, `MyBox<T>`। (আমাদেরটা value heap-এ না রেখে নিজের ভেতরেই রাখে; এখানে মূল কথা trait-টা।) `Deref`-এর একটাই method: `&self` পেলে ভেতরের একটা reference ফেরত দাও। তখন `*x` মানে `*(x.deref())`।
+
+```rust
+use std::ops::Deref;
+
+struct MyBox<T>(T);
+
+impl<T> Deref for MyBox<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+fn greet(name: &str) {
+    println!("Hello, {name}!");
+}
+
+fn main() {
+    let x = MyBox(5);
+    println!("{}", *x + 1);
+    let n = MyBox(String::from("Rahim"));
+    greet(&n);
+    println!("{}", n.len());
+}
+```
+
+এটা print করে `6`, `Hello, Rahim!` আর `5`। `greet(&n)` দেখুন: `greet` চায় একটা `&str`, কিন্তু `&n` হলো `&MyBox<String>`। Rust নিজেই এটা ঠিক করে **deref coercion** দিয়ে: যতবার দরকার `Deref` ধরে এগোয়, `&MyBox<String>` → `&String` → `&str`, যতক্ষণ না type মেলে। একই নিয়মে `n.len()` `String`-এর `len` method খুঁজে পায়, আর lesson 32-এ `&List` চাওয়ার জায়গায় `&Box<List>` দেওয়া গিয়েছিল।
+
+`type Target = T;` হলো একটা **associated type**: trait-এর এমন অংশ, যা প্রতিটা `impl` পূরণ করে। Lesson 46-এ এমন আরও দেখবেন। Pointer দিয়ে বদলানোর জন্য একটা সঙ্গী trait আছে, **`DerefMut`**, যা `Box`-ও implement করে।
+
+</Bn>
+
+<H2 id="cycles" en="Reference cycles leak memory" bn="Reference cycle memory leak করে" />
+
+<En>
+
+`Rc` frees a value when its count reaches zero. But what if two values own **each other**? Rahim lists Karim as a friend, and Karim lists Rahim, both with `Rc`:
+
+</En>
+<Bn>
+
+`Rc` একটা value মুক্ত করে, যখন তার count শূন্যে পৌঁছায়। কিন্তু দুটো value যদি **একে অপরের** মালিক হয়? রহিম করিমকে বন্ধু হিসেবে রাখে, আর করিম রহিমকে, দুজনেই `Rc` দিয়ে:
+
+</Bn>
+
+<Figure caption={{ en: 'Two people who own each other: their counts never reach zero.', bn: 'দুজন, যারা একে অপরের মালিক: তাদের count কখনো শূন্যে পৌঁছায় না।' }} hint={{ en: 'Notice that the "dropped" messages never appear.', bn: 'খেয়াল করুন, "dropped" বার্তা কখনো আসে না।' }}>
+<CodeTrace
+  code={cycleCode}
+  steps={[
+    { line: [16, 17], note: { en: 'Rahim (count 1) and Karim. Karim already owns a clone of Rahim, so Rahim\'s count is 2.', bn: 'রহিম আর করিম। করিম আগে থেকেই রহিমের একটা clone-এর মালিক, তাই রহিমের count 2।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Rc<Person>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'b', type: 'Rc<Person>', value: 'ptr', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', label: 'Rahim', cells: ['count 2', 'friend: None'], state: 'new' }, { id: 'h2', label: 'Karim', cells: ['count 1', 'friend: → Rahim'], state: 'new' }] },
+    { line: [18, 19], title: { en: 'The cycle closes', bn: 'চক্র বন্ধ হয়' }, tone: 'warn', note: { en: 'Now Rahim owns Karim too. Each has count 2: one from main, one from the other person.', bn: 'এবার রহিমও করিমের মালিক। দুজনেরই count 2: একটা main থেকে, একটা অন্যজনের কাছ থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Rc<Person>', value: 'ptr', to: 'h1' }, { name: 'b', type: 'Rc<Person>', value: 'ptr', to: 'h2' }] }], heap: [{ id: 'h1', label: 'Rahim', cells: ['count 2', 'friend: → Karim'], state: 'changed' }, { id: 'h2', label: 'Karim', cells: ['count 2', 'friend: → Rahim'], state: 'changed' }], print: 'a: 2, b: 2\n' },
+    { line: [20, 21], title: { en: 'Leak', bn: 'Leak' }, tone: 'danger', note: { en: 'main ends: b and a are dropped, so each count goes from 2 to 1. Neither reaches 0, so neither Person is ever dropped, and no "dropped" line is printed. The memory is lost until the program exits.', bn: 'main শেষ: b আর a drop হয়, তাই প্রতিটা count 2 থেকে 1-এ নামে। কেউই 0-তে পৌঁছায় না, তাই কোনো Person কখনো drop হয় না, আর কোনো "dropped" লাইন print হয় না। Program শেষ না হওয়া পর্যন্ত memory হারিয়ে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'Rc<Person>', value: 'dropped', state: 'dead' }, { name: 'b', type: 'Rc<Person>', value: 'dropped', state: 'dead' }] }], heap: [{ id: 'h1', label: 'Rahim', cells: ['count 1', 'friend: → Karim'], state: 'changed' }, { id: 'h2', label: 'Karim', cells: ['count 1', 'friend: → Rahim'], state: 'changed' }], print: 'end of main\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="why">
+<En>
+
+Rust promises **memory safety** (no use of freed memory, no data races), but a leak is not unsafe: nothing reads garbage, the memory is just never returned. So the compiler does not stop cycles. It is your job to design them away, and `Weak` is the tool.
+
+</En>
+<Bn>
+
+Rust **memory safety**-র প্রতিশ্রুতি দেয় (মুক্ত হওয়া memory ব্যবহার নয়, data race নয়), কিন্তু leak অনিরাপদ নয়: কেউ আবর্জনা পড়ে না, memory শুধু কখনো ফেরত যায় না। তাই compiler cycle থামায় না। Design করে এগুলো এড়ানো আপনার কাজ, আর হাতিয়ার হলো `Weak`।
+
+</Bn>
+</Note>
+
+<H2 id="weak" en="Weak: a pointer that does not own" bn="Weak: মালিক নয় এমন pointer" />
+
+<En>
+
+A **`Weak<T>`** points at an `Rc` value **without owning it**. It counts in a separate **weak count**, which does not keep the value alive. Because the value might already be gone, you cannot use a `Weak` directly: you call **`upgrade()`**, which returns `Option<Rc<T>>`: `Some` if the value still exists, `None` if it was dropped.
+
+- `Rc::downgrade(&rc)` makes a `Weak` from an `Rc`.
+- `weak.upgrade()` tries to get an `Rc` back.
+- `Rc::strong_count` and `Rc::weak_count` show both counters.
+
+The rule of thumb: **owners point down, observers point up**. In a tree, a parent owns its children (`Rc`), and a child only refers to its parent (`Weak`):
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Node {
+    name: String,
+    parent: RefCell<Weak<Node>>,
+    children: RefCell<Vec<Rc<Node>>>,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        println!("{} dropped", self.name);
+    }
+}
+
+fn node(name: &str) -> Rc<Node> {
+    Rc::new(Node {
+        name: name.to_string(),
+        parent: RefCell::new(Weak::new()),
+        children: RefCell::new(Vec::new()),
+    })
+}
+
+fn main() {
+    let school = node("School");
+    let class6 = node("Class 6");
+    *class6.parent.borrow_mut() = Rc::downgrade(&school);
+    school.children.borrow_mut().push(Rc::clone(&class6));
+
+    if let Some(p) = class6.parent.borrow().upgrade() {
+        println!("{}'s parent is {}", class6.name, p.name);
+    }
+    println!("school: strong {}, weak {}", Rc::strong_count(&school), Rc::weak_count(&school));
+    println!("class6: strong {}, weak {}", Rc::strong_count(&class6), Rc::weak_count(&class6));
+}
+```
+
+The output:
+
+```text
+Class 6's parent is School
+school: strong 1, weak 1
+class6: strong 2, weak 0
+School dropped
+Class 6 dropped
+```
+
+The school has only one owner (`school`); the child's pointer up is weak. At the end, `class6` is dropped first (count 2 → 1), then `school` (count 1 → 0), so the School is dropped, which drops its children list, which brings Class 6 to 0. Everything is cleaned up.
+
+</En>
+<Bn>
+
+একটা **`Weak<T>`** একটা `Rc` value দেখায় **মালিক না হয়ে**। এটা গোনা হয় আলাদা একটা **weak count**-এ, যা value-কে বাঁচিয়ে রাখে না। Value আগেই চলে গিয়ে থাকতে পারে বলে `Weak` সরাসরি ব্যবহার করা যায় না: ডাকতে হয় **`upgrade()`**, যা ফেরত দেয় `Option<Rc<T>>`: value এখনো থাকলে `Some`, drop হয়ে গেলে `None`।
+
+- `Rc::downgrade(&rc)` একটা `Rc` থেকে `Weak` বানায়।
+- `weak.upgrade()` আবার একটা `Rc` পাওয়ার চেষ্টা করে।
+- `Rc::strong_count` আর `Rc::weak_count` দুটো counter-ই দেখায়।
+
+চলতি নিয়ম: **মালিক নিচের দিকে দেখায়, পর্যবেক্ষক ওপরের দিকে**। Tree-তে parent তার children-এর মালিক (`Rc`), আর child তার parent-কে শুধু উল্লেখ করে (`Weak`):
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Node {
+    name: String,
+    parent: RefCell<Weak<Node>>,
+    children: RefCell<Vec<Rc<Node>>>,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        println!("{} dropped", self.name);
+    }
+}
+
+fn node(name: &str) -> Rc<Node> {
+    Rc::new(Node {
+        name: name.to_string(),
+        parent: RefCell::new(Weak::new()),
+        children: RefCell::new(Vec::new()),
+    })
+}
+
+fn main() {
+    let school = node("School");
+    let class6 = node("Class 6");
+    *class6.parent.borrow_mut() = Rc::downgrade(&school);
+    school.children.borrow_mut().push(Rc::clone(&class6));
+
+    if let Some(p) = class6.parent.borrow().upgrade() {
+        println!("{}'s parent is {}", class6.name, p.name);
+    }
+    println!("school: strong {}, weak {}", Rc::strong_count(&school), Rc::weak_count(&school));
+    println!("class6: strong {}, weak {}", Rc::strong_count(&class6), Rc::weak_count(&class6));
+}
+```
+
+Output:
+
+```text
+Class 6's parent is School
+school: strong 1, weak 1
+class6: strong 2, weak 0
+School dropped
+Class 6 dropped
+```
+
+School-এর মালিক মাত্র একজন (`school`); child-এর ওপরের দিকের pointer weak। শেষে আগে `class6` drop হয় (count 2 → 1), তারপর `school` (count 1 → 0), তাই School drop হয়, তাতে তার children-এর তালিকা drop হয়, তাতে Class 6 নামে 0-তে। সবকিছু পরিষ্কার।
+
+</Bn>
+
+<Figure caption={{ en: 'Strong pointers own; weak pointers only observe.', bn: 'Strong pointer মালিক; weak pointer শুধু পর্যবেক্ষক।' }}>
+  <Compare sides={[
+    {
+      title: 'Rc<T>',
+      tag: { en: 'strong', bn: 'strong' },
+      tone: 'good',
+      points: [
+        { en: 'Owns: keeps the value alive', bn: 'মালিক: value-কে বাঁচিয়ে রাখে' },
+        { en: 'Use directly, like a reference', bn: 'Reference-এর মতো সরাসরি ব্যবহার' },
+        { en: 'Parent → child, owner → item', bn: 'Parent → child, মালিক → জিনিস' },
+      ],
+    },
+    {
+      title: 'Weak<T>',
+      tag: { en: 'weak', bn: 'weak' },
+      tone: 'good',
+      points: [
+        { en: 'Does not own: the value may disappear', bn: 'মালিক নয়: value হারিয়ে যেতে পারে' },
+        { en: 'Must upgrade() first, which gives an Option', bn: 'আগে upgrade() করতে হয়, যা একটা Option দেয়' },
+        { en: 'Child → parent, observer → subject', bn: 'Child → parent, পর্যবেক্ষক → বিষয়' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **`let _ = value;` versus `let _x = value;`.** `_x` is a real variable that lives to the end of the block. A bare `_` binds nothing, so the value is dropped **immediately**. With a `Lamp`, `let _ = Lamp {…};` turns the lights off on the very same line.
+- **Calling `x.drop()`.** Error E0040. Use `drop(x)`.
+- **Making both directions strong.** Parent ↔ child, friend ↔ friend: one side must be `Weak`, or the memory leaks.
+- **Calling `upgrade().unwrap()` without thinking.** `upgrade` returns `None` when the value is gone. Handle it with `if let` or `match`.
+- **Implementing `Deref` to fake inheritance.** `Deref` is for pointer-like types. To share behaviour, use traits (lesson 28).
+
+</En>
+<Bn>
+
+- **`let _ = value;` বনাম `let _x = value;`।** `_x` একটা আসল variable, যা block-এর শেষ পর্যন্ত বাঁচে। শুধু `_` কিছুই বাঁধে না, তাই value **সঙ্গে সঙ্গে** drop হয়। একটা `Lamp`-এ `let _ = Lamp {…};` ওই লাইনেই বাতি নিভিয়ে দেয়।
+- **`x.drop()` ডাকা।** Error E0040। `drop(x)` ব্যবহার করুন।
+- **দুই দিকই strong করা।** Parent ↔ child, বন্ধু ↔ বন্ধু: এক দিককে `Weak` হতেই হবে, নইলে memory leak হয়।
+- **না ভেবে `upgrade().unwrap()` ডাকা।** Value চলে গেলে `upgrade` `None` ফেরত দেয়। `if let` বা `match` দিয়ে সামলান।
+- **Inheritance-এর ভান করতে `Deref` implement করা।** `Deref` pointer-এর মতো type-এর জন্য। আচরণ ভাগ করতে trait ব্যবহার করুন (lesson 28)।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Predict both lines:
+
+```rust
+use std::rc::Rc;
+
+fn main() {
+    let w;
+    {
+        let s = Rc::new(String::from("notice"));
+        w = Rc::downgrade(&s);
+        println!("{:?}", w.upgrade());
+    }
+    println!("{:?}", w.upgrade());
+}
+```
+
+</En>
+<Bn>
+
+দুটো লাইন অনুমান করুন:
+
+```rust
+use std::rc::Rc;
+
+fn main() {
+    let w;
+    {
+        let s = Rc::new(String::from("notice"));
+        w = Rc::downgrade(&s);
+        println!("{:?}", w.upgrade());
+    }
+    println!("{:?}", w.upgrade());
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```text
+Some("notice")
+None
+```
+
+Inside the block, `s` is a strong owner, so `upgrade` succeeds. When the block ends, `s` is dropped, the strong count reaches 0, and the String is freed. The weak pointer `w` survives, but `upgrade` now honestly says `None` instead of pointing at freed memory.
+
+</En>
+<Bn>
+
+```text
+Some("notice")
+None
+```
+
+Block-এর ভেতরে `s` একজন strong মালিক, তাই `upgrade` সফল। Block শেষ হলে `s` drop হয়, strong count 0-তে পৌঁছায়, আর String মুক্ত হয়। Weak pointer `w` টিকে থাকে, কিন্তু `upgrade` এবার মুক্ত memory না দেখিয়ে সৎভাবে বলে `None`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+A `School` has two `Lamp` fields, `hall` and `office`, and also implements `Drop` itself, printing `school closing`. In what order are the lines printed when a `School` goes out of scope? Write it and check.
+
+</En>
+<Bn>
+
+একটা `School`-এর দুটো `Lamp` field আছে, `hall` আর `office`, আর এটা নিজেও `Drop` implement করে, print করে `school closing`। একটা `School` scope-এর বাইরে গেলে লাইনগুলো কোন ক্রমে print হয়? লিখে যাচাই করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+struct Lamp {
+    room: String,
+}
+
+impl Drop for Lamp {
+    fn drop(&mut self) {
+        println!("lights off in {}", self.room);
+    }
+}
+
+struct School {
+    hall: Lamp,
+    office: Lamp,
+}
+
+impl Drop for School {
+    fn drop(&mut self) {
+        println!("school closing");
+    }
+}
+
+fn main() {
+    let _s = School {
+        hall: Lamp { room: String::from("hall") },
+        office: Lamp { room: String::from("office") },
+    };
+    println!("school open");
+}
+```
+
+```text
+school open
+school closing
+lights off in hall
+lights off in office
+```
+
+The struct's own `drop` runs first, while its fields are still usable inside it. Then the fields are dropped in **declaration** order (not reverse): `hall`, then `office`. Reverse order applies to local variables, not fields.
+
+</En>
+<Bn>
+
+```rust
+struct Lamp {
+    room: String,
+}
+
+impl Drop for Lamp {
+    fn drop(&mut self) {
+        println!("lights off in {}", self.room);
+    }
+}
+
+struct School {
+    hall: Lamp,
+    office: Lamp,
+}
+
+impl Drop for School {
+    fn drop(&mut self) {
+        println!("school closing");
+    }
+}
+
+fn main() {
+    let _s = School {
+        hall: Lamp { room: String::from("hall") },
+        office: Lamp { room: String::from("office") },
+    };
+    println!("school open");
+}
+```
+
+```text
+school open
+school closing
+lights off in hall
+lights off in office
+```
+
+আগে চলে struct-এর নিজের `drop`, যখন তার field-গুলো ভেতরে তখনো ব্যবহারযোগ্য। তারপর field-গুলো drop হয় **ঘোষণার** ক্রমে (উল্টো নয়): `hall`, তারপর `office`। উল্টো ক্রম খাটে local variable-এ, field-এ নয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Fix the leaking friends program from the animation. Change `friend` to `RefCell<Weak<Person>>`, connect the two people with `Rc::downgrade`, and print `Rahim's friend is Karim` using `upgrade`. Now both "dropped" lines should appear at the end. In which order, and why?
+
+</En>
+<Bn>
+
+Animation-এর leak করা বন্ধুদের program ঠিক করুন। `friend`-কে `RefCell<Weak<Person>>` বানান, `Rc::downgrade` দিয়ে দুজনকে জুড়ুন, আর `upgrade` দিয়ে print করুন `Rahim's friend is Karim`। এবার শেষে দুটো "dropped" লাইনই আসা উচিত। কোন ক্রমে, আর কেন?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Person {
+    name: String,
+    friend: RefCell<Weak<Person>>,
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        println!("{} dropped", self.name);
+    }
+}
+
+fn main() {
+    let a = Rc::new(Person { name: String::from("Rahim"), friend: RefCell::new(Weak::new()) });
+    let b = Rc::new(Person { name: String::from("Karim"), friend: RefCell::new(Rc::downgrade(&a)) });
+    *a.friend.borrow_mut() = Rc::downgrade(&b);
+    if let Some(f) = a.friend.borrow().upgrade() {
+        println!("{}'s friend is {}", a.name, f.name);
+    }
+    println!("a: {}, b: {}", Rc::strong_count(&a), Rc::strong_count(&b));
+    println!("end of main");
+}
+```
+
+```text
+Rahim's friend is Karim
+a: 1, b: 1
+end of main
+Karim dropped
+Rahim dropped
+```
+
+Each strong count is now 1 (only `main` owns them). At the end of `main`, `b` is dropped first (reverse order), its count hits 0, and Karim is dropped; then the same happens to `a`. Friendship is not ownership, so `Weak` fits it naturally. Note the `f` returned by `upgrade` is a temporary extra owner that lives only inside the `if let`.
+
+</En>
+<Bn>
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Person {
+    name: String,
+    friend: RefCell<Weak<Person>>,
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        println!("{} dropped", self.name);
+    }
+}
+
+fn main() {
+    let a = Rc::new(Person { name: String::from("Rahim"), friend: RefCell::new(Weak::new()) });
+    let b = Rc::new(Person { name: String::from("Karim"), friend: RefCell::new(Rc::downgrade(&a)) });
+    *a.friend.borrow_mut() = Rc::downgrade(&b);
+    if let Some(f) = a.friend.borrow().upgrade() {
+        println!("{}'s friend is {}", a.name, f.name);
+    }
+    println!("a: {}, b: {}", Rc::strong_count(&a), Rc::strong_count(&b));
+    println!("end of main");
+}
+```
+
+```text
+Rahim's friend is Karim
+a: 1, b: 1
+end of main
+Karim dropped
+Rahim dropped
+```
+
+প্রতিটা strong count এখন 1 (শুধু `main` মালিক)। `main`-এর শেষে আগে `b` drop হয় (উল্টো ক্রম), তার count 0 হয়, আর করিম drop হয়; তারপর `a`-এরও একই হয়। বন্ধুত্ব মালিকানা নয়, তাই `Weak` এতে স্বাভাবিকভাবে মানায়। খেয়াল করুন, `upgrade` থেকে পাওয়া `f` হলো সাময়িক একজন বাড়তি মালিক, যা বাঁচে শুধু `if let`-এর ভেতরে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizDropFail}
+  options={[
+    { en: 'You may not call drop() yourself; use drop(a) instead', bn: 'নিজে drop() ডাকা যায় না; তার বদলে drop(a) ব্যবহার করুন' },
+    { en: 'Lamp does not implement Drop', bn: 'Lamp Drop implement করে না' },
+    { en: 'a is not mut', bn: 'a mut নয়' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0040: explicit destructor calls not allowed. Otherwise drop would run twice. std::mem::drop takes ownership, so it can run only once.', bn: 'Error E0040: explicit destructor calls not allowed। নইলে drop দুবার চলত। std::mem::drop ownership নেয়, তাই মাত্র একবার চলতে পারে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why can greet(name: &str) accept &MyBox<String>?', bn: 'greet(name: &str) কেন &MyBox<String> নিতে পারে?' }}
+  options={[
+    { en: 'Deref coercion: &MyBox<String> → &String → &str', bn: 'Deref coercion: &MyBox<String> → &String → &str' },
+    { en: 'MyBox implements Display', bn: 'MyBox Display implement করে' },
+    { en: 'Rust copies the String into a &str', bn: 'Rust String-কে একটা &str-এ copy করে' },
+  ]}
+  answer={0}
+  why={{ en: 'The compiler follows Deref as many times as needed until the types match. No copying happens.', bn: 'Type না মেলা পর্যন্ত compiler যতবার দরকার Deref ধরে এগোয়। কোনো copy হয় না।' }}
+/>
+
+<Quiz
+  q={{ en: 'In a tree, which pointer should be Weak?', bn: 'একটা tree-তে কোন pointer Weak হওয়া উচিত?' }}
+  options={[
+    { en: 'Child → parent', bn: 'Child → parent' },
+    { en: 'Parent → child', bn: 'Parent → child' },
+    { en: 'Both', bn: 'দুটোই' },
+  ]}
+  answer={0}
+  why={{ en: 'Parents own their children (Rc). Children only look up to the parent (Weak), so there is no cycle of owners. If both were Weak, the children would have no owner and be dropped at once.', bn: 'Parent তার children-এর মালিক (Rc)। Children শুধু parent-এর দিকে তাকায় (Weak), তাই মালিকের কোনো চক্র হয় না। দুটোই Weak হলে children-এর কোনো মালিক থাকত না আর সঙ্গে সঙ্গে drop হতো।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `impl Drop` runs clean-up code exactly once when a value goes away. Locals drop in reverse order; a struct drops before its fields, which drop in declaration order.
+- Drop early with `drop(x)`; never call `x.drop()` (E0040). `let _ = v;` drops at once; `let _v = v;` does not.
+- `impl Deref` (`type Target`, `fn deref`) makes `*` work; deref coercion turns `&MyBox<String>` into `&str` automatically.
+- `Rc` cycles leak: counts never reach zero.
+- `Weak` observes without owning: `Rc::downgrade` to make, `upgrade()` to use (an `Option`). Owners point down, observers point up.
+
+**Part 9 complete.** You can now choose the right pointer: `Box` for one owner on the heap, `Rc`/`Arc` for shared owners, `RefCell`/`Cell` for changing shared data, and `Weak` to avoid cycles.
+
+</En>
+<Bn>
+
+- `impl Drop` value চলে যাওয়ার সময় ঠিক একবার পরিষ্কারের code চালায়। Local drop হয় উল্টো ক্রমে; struct drop হয় তার field-এর আগে, আর field-গুলো ঘোষণার ক্রমে।
+- আগে drop করতে `drop(x)`; কখনো `x.drop()` নয় (E0040)। `let _ = v;` সঙ্গে সঙ্গে drop করে; `let _v = v;` করে না।
+- `impl Deref` (`type Target`, `fn deref`) `*`-কে কাজ করায়; deref coercion `&MyBox<String>`-কে আপনাআপনি `&str` বানায়।
+- `Rc` cycle leak করে: count কখনো শূন্যে পৌঁছায় না।
+- `Weak` মালিক না হয়ে পর্যবেক্ষণ করে: বানাতে `Rc::downgrade`, ব্যবহারে `upgrade()` (একটা `Option`)। মালিক নিচের দিকে দেখায়, পর্যবেক্ষক ওপরের দিকে।
+
+**Part 9 শেষ।** এখন ঠিক pointer বাছতে পারেন: heap-এ একজন মালিকের জন্য `Box`, ভাগের মালিকের জন্য `Rc`/`Arc`, ভাগের data বদলাতে `RefCell`/`Cell`, আর cycle এড়াতে `Weak`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 10, concurrency. Lesson 36 starts real threads with `thread::spawn`, and you will see why `move` closures, `Arc`, and the `Send` trait matter.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 10, concurrency। Lesson 36 `thread::spawn` দিয়ে আসল thread চালু করে, আর দেখবেন `move` closure, `Arc` আর `Send` trait কেন গুরুত্বপূর্ণ।
+
+</Bn>

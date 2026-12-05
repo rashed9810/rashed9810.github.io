@@ -1,0 +1,459 @@
+---
+title: 'Cargo in depth'
+titleBn: 'Cargo গভীরে'
+summary: 'Cargo is more than build and run. Read a Cargo.toml line by line, understand version requirements and Cargo.lock, switch between debug and release builds, turn on crate features, and keep code clean with cargo fmt, cargo clippy and cargo doc. Plus workspaces for bigger projects.'
+summaryBn: 'Cargo শুধু build আর run নয়। একটা Cargo.toml লাইন ধরে পড়বেন, version-এর শর্ত আর Cargo.lock বুঝবেন, debug আর release build-এর মধ্যে বদলাবেন, crate-এর feature চালু করবেন, আর cargo fmt, cargo clippy ও cargo doc দিয়ে code পরিষ্কার রাখবেন। সাথে বড় project-এর জন্য workspace।'
+description: 'Cargo explained in depth for Rust beginners in English and Bangla: Cargo.toml sections, semantic versioning and caret requirements, Cargo.lock, cargo update, debug vs release profiles, features, cargo fmt, cargo clippy with real lint output, cargo doc, cargo tree and workspaces, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const tomlCode = `[package]
+name = "marksheet"
+version = "0.3.1"
+edition = "2024"
+description = "Print a class marksheet"
+
+[dependencies]
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+pretty_assertions = "1"
+
+[profile.release]
+lto = true`;
+
+export const clippyCode = `fn total(marks: &Vec<i32>) -> i32 {
+    let mut sum = 0;
+    for i in 0..marks.len() {
+        sum += marks[i];
+    }
+    return sum;
+}
+
+fn main() {
+    let v = vec![1, 2, 3];
+    println!("{}", total(&v));
+}`;
+
+<En>
+
+**What you will learn**
+
+- Every common section of **`Cargo.toml`**
+- How **version requirements** like `"0.9"` work (semantic versioning)
+- What **`Cargo.lock`** is for, and when `cargo update` changes it
+- **Debug** vs **release** builds, and why release is so much faster
+- Crate **features**, like `serde`'s `derive`
+- The tidy-up tools: **`cargo fmt`**, **`cargo clippy`**, **`cargo doc`**, `cargo tree`
+- **Workspaces**: several crates in one repository
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`Cargo.toml`**-এর প্রচলিত প্রতিটা অংশ
+- `"0.9"`-এর মতো **version-এর শর্ত** কীভাবে কাজ করে (semantic versioning)
+- **`Cargo.lock`** কীসের জন্য, আর `cargo update` কখন সেটা বদলায়
+- **Debug** বনাম **release** build, আর release কেন এত দ্রুত
+- Crate-এর **feature**, যেমন `serde`-এর `derive`
+- পরিষ্কার রাখার tool: **`cargo fmt`**, **`cargo clippy`**, **`cargo doc`**, `cargo tree`
+- **Workspace**: এক repository-তে কয়েকটা crate
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 2 taught the four everyday commands: `cargo new`, `build`, `run`, `check`. Lesson 7 used `cargo add rand`, and lesson 23 explained packages and crates. Now you look inside the files Cargo manages, and meet the tools professional Rust programmers run every day.
+
+</En>
+<Bn>
+
+Lesson 2 রোজকার চারটে command শিখিয়েছিল: `cargo new`, `build`, `run`, `check`। Lesson 7-এ ব্যবহার করেছিলেন `cargo add rand`, আর lesson 23 package আর crate বুঝিয়েছিল। এবার Cargo যে file-গুলো সামলায় তার ভেতরে তাকাবেন, আর পেশাদার Rust programmer-রা রোজ যে tool চালান তাদের সাথে পরিচয় হবে।
+
+</Bn>
+</Note>
+
+<H2 id="toml" en="Cargo.toml, line by line" bn="Cargo.toml, লাইন ধরে ধরে" />
+
+<En>
+
+`Cargo.toml` is the **manifest**: it describes your package and what it needs. It is written in TOML, a simple `key = value` format grouped under `[sections]`.
+
+</En>
+<Bn>
+
+`Cargo.toml` হলো **manifest**: আপনার package কী, আর তার কী কী লাগে, তা বর্ণনা করে। এটা লেখা TOML-এ, একটা সহজ `key = value` ধরন, `[section]`-এর নিচে ভাগ করা।
+
+</Bn>
+
+<Figure caption={{ en: 'A realistic Cargo.toml. Step through each section.', bn: 'বাস্তবের মতো একটা Cargo.toml। প্রতিটা অংশ ধাপে ধাপে দেখুন।' }}>
+<CodeTrace
+  code={tomlCode}
+  lang="text"
+  file="Cargo.toml"
+  steps={[
+    { line: [1, 2, 3], title: '[package]', note: { en: 'Who this package is. name is how others refer to it (and the program\'s file name). version is your own version number, which you raise when you publish changes.', bn: 'Package-টা কে। name দিয়ে অন্যরা একে চেনে (আর program file-এর নামও এটাই)। version হলো আপনার নিজের version নম্বর, পরিবর্তন প্রকাশ করলে বাড়ান।' } },
+    { line: 4, title: 'edition', note: { en: 'Which edition of the language to use. Editions (2015, 2018, 2021, 2024) let Rust improve without breaking old code: each crate picks its own, and they all work together.', bn: 'ভাষার কোন edition ব্যবহার হবে। Edition (2015, 2018, 2021, 2024) থাকায় পুরোনো code না ভেঙেই Rust উন্নত হতে পারে: প্রতিটা crate নিজেরটা বাছে, আর সবাই একসাথে কাজ করে।' } },
+    { line: 5, note: { en: 'Optional information, shown on crates.io if you publish.', bn: 'ঐচ্ছিক তথ্য, প্রকাশ করলে crates.io-তে দেখায়।' } },
+    { line: [7, 8], title: '[dependencies]', note: { en: 'Crates your code uses. "0.9" is a version requirement: any 0.9.x is fine (explained below).', bn: 'আপনার code যে crate ব্যবহার করে। "0.9" হলো একটা version-এর শর্ত: যেকোনো 0.9.x চলবে (নিচে ব্যাখ্যা)।' } },
+    { line: 9, title: { en: 'Features', bn: 'Feature' }, tone: 'ok', note: { en: 'The long form lets you switch on optional parts of a crate. serde\'s derive feature adds #[derive(Serialize, Deserialize)].', bn: 'লম্বা রূপে crate-এর ঐচ্ছিক অংশ চালু করা যায়। serde-এর derive feature যোগ করে #[derive(Serialize, Deserialize)]।' } },
+    { line: [11, 12], title: '[dev-dependencies]', note: { en: 'Crates needed only for tests and examples (lesson 25). They are not built into your final program.', bn: 'শুধু test আর উদাহরণের জন্য দরকারি crate (lesson 25)। আপনার চূড়ান্ত program-এ এগুলো ঢোকে না।' } },
+    { line: [14, 15], title: '[profile.release]', note: { en: 'Settings for release builds. lto ("link-time optimisation") lets the compiler optimise across crates, for a smaller, faster program at the cost of a slower build.', bn: 'Release build-এর setting। lto ("link-time optimisation") compiler-কে crate পেরিয়েও optimise করতে দেয়, ফলে program ছোট আর দ্রুত হয়, তবে build হয় ধীরে।' } },
+  ]}
+/>
+</Figure>
+
+<H2 id="versions" en="Versions and Cargo.lock" bn="Version আর Cargo.lock" />
+
+<En>
+
+Rust crates use **semantic versioning**: `MAJOR.MINOR.PATCH`, like `1.4.2`.
+
+- **PATCH** goes up for bug fixes.
+- **MINOR** goes up for new features that do not break anyone.
+- **MAJOR** goes up for breaking changes. (Before 1.0, the MINOR number plays this role: 0.9 → 0.10 may break things, as you saw with `rand` in lesson 7.)
+
+A requirement like `rand = "0.9"` means "**compatible with 0.9**": any `0.9.x`, but never `0.10`. `serde = "1"` means any `1.x.y`. So `cargo build` may pick up bug fixes, but not breaking changes.
+
+Then why do your builds not change by themselves? Because of **`Cargo.lock`**. The first time Cargo resolves your dependencies, it writes the **exact** versions it chose into `Cargo.lock`. Every later build uses exactly those, on your computer and on anyone else's, until you run **`cargo update`**, which picks the newest versions that still match your requirements.
+
+</En>
+<Bn>
+
+Rust crate ব্যবহার করে **semantic versioning**: `MAJOR.MINOR.PATCH`, যেমন `1.4.2`।
+
+- Bug ঠিক করলে বাড়ে **PATCH**।
+- কাউকে না ভাঙা নতুন feature এলে বাড়ে **MINOR**।
+- ভেঙে দেওয়া পরিবর্তনে বাড়ে **MAJOR**। (1.0-র আগে এই ভূমিকা নেয় MINOR সংখ্যা: 0.9 → 0.10 জিনিস ভাঙতে পারে, যেমন lesson 7-এ `rand`-এর ক্ষেত্রে দেখেছেন।)
+
+`rand = "0.9"`-এর মতো শর্তের মানে "**0.9-এর সাথে মানানসই**": যেকোনো `0.9.x`, কিন্তু কখনো `0.10` নয়। `serde = "1"` মানে যেকোনো `1.x.y`। তাই `cargo build` bug fix নিতে পারে, ভাঙা পরিবর্তন নয়।
+
+তাহলে আপনার build নিজে থেকে বদলে যায় না কেন? **`Cargo.lock`**-এর কারণে। প্রথমবার dependency মেলানোর সময় Cargo যে **হুবহু** version বাছে, তা `Cargo.lock`-এ লিখে রাখে। পরের প্রতিটা build ঠিক সেগুলোই ব্যবহার করে, আপনার কম্পিউটারে আর অন্য সবার কম্পিউটারেও, যতক্ষণ না আপনি **`cargo update`** চালান, যা আপনার শর্ত মেনে সবচেয়ে নতুন version বেছে নেয়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`Cargo.toml` is your **shopping list**: "rice, any brand of miniket". `Cargo.lock` is the **receipt**: "Brand X miniket, 5 kg bag, lot 0412". Anyone who wants the *exact* same meal follows the receipt. `cargo update` is going shopping again with the same list.
+
+</En>
+<Bn>
+
+`Cargo.toml` হলো আপনার **বাজারের ফর্দ**: "চাল, যেকোনো ব্র্যান্ডের মিনিকেট"। `Cargo.lock` হলো **রসিদ**: "X ব্র্যান্ডের মিনিকেট, ৫ কেজির ব্যাগ, লট ০৪১২"। যে *হুবহু* একই রান্না চায়, সে রসিদ মেনে চলে। `cargo update` মানে একই ফর্দ নিয়ে আবার বাজারে যাওয়া।
+
+</Bn>
+</Note>
+
+<Note kind="tip">
+<En>
+
+Commit `Cargo.lock` to git for programs, so every build is reproducible. (For libraries it is optional; today the common advice is to commit it too.) Never edit it by hand.
+
+</En>
+<Bn>
+
+Program-এর জন্য `Cargo.lock` git-এ commit করুন, যাতে প্রতিটা build হুবহু একই হয়। (Library-র ক্ষেত্রে ঐচ্ছিক; আজকাল প্রচলিত পরামর্শ হলো এটাও commit করা।) কখনো হাতে বদলাবেন না।
+
+</Bn>
+</Note>
+
+<H2 id="profiles" en="Debug and release builds" bn="Debug আর release build" />
+
+<Figure caption={{ en: 'Same code, two build profiles.', bn: 'একই code, দুটো build profile।' }}>
+  <Compare sides={[
+    {
+      title: 'cargo build',
+      tag: 'debug',
+      tone: 'neutral',
+      flow: ['target/debug/'],
+      points: [
+        { en: 'Compiles fast, runs slower (often 10× or more)', bn: 'দ্রুত compile, চলে ধীরে (প্রায়ই ১০ গুণ বা বেশি)' },
+        { en: 'Integer overflow panics (lesson 4)', bn: 'Integer overflow হলে panic (lesson 4)' },
+        { en: 'Full debug info for debuggers (lesson 26)', bn: 'Debugger-এর জন্য পূর্ণ debug তথ্য (lesson 26)' },
+        { en: 'Use while writing and testing', bn: 'লেখা আর test করার সময় ব্যবহার করুন' },
+      ],
+    },
+    {
+      title: 'cargo build --release',
+      tag: 'release',
+      tone: 'good',
+      flow: ['target/release/'],
+      points: [
+        { en: 'Compiles slower, runs at full speed', bn: 'ধীরে compile, চলে পূর্ণ গতিতে' },
+        { en: 'Overflow wraps around silently unless you check', bn: 'যাচাই না করলে overflow চুপচাপ ঘুরে যায়' },
+        { en: 'Use for anything you measure, ship or give to users', bn: 'যা মাপবেন, পাঠাবেন বা user-কে দেবেন, তার জন্য' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="mistake" title={{ en: 'Timing a debug build', bn: 'Debug build-এর সময় মাপা' }}>
+<En>
+
+"Rust is slower than Python!" usually means someone timed `cargo run`. Always measure with `cargo run --release`.
+
+</En>
+<Bn>
+
+"Rust তো Python-এর চেয়েও ধীর!" কথাটার মানে সাধারণত কেউ `cargo run`-এর সময় মেপেছে। সবসময় `cargo run --release` দিয়ে মাপুন।
+
+</Bn>
+</Note>
+
+<H2 id="tools" en="The tidy-up tools" bn="পরিষ্কার রাখার tool" />
+
+<En>
+
+Three tools come with Rust and are used by almost every project:
+
+- **`cargo fmt`** rewrites your code in the standard style: indentation, spacing, line breaks. No more arguments about style; everyone's Rust looks the same.
+- **`cargo clippy`** is a linter with hundreds of checks for code that compiles but could be simpler, faster or more correct. Each warning links to an explanation.
+- **`cargo doc --open`** builds HTML documentation for your crate and all its dependencies from `///` comments, the same kind you see on docs.rs.
+
+Here is Clippy reviewing a beginner-style function. It compiles fine, but Clippy has three suggestions, each with the fix:
+
+</En>
+<Bn>
+
+Rust-এর সাথেই তিনটে tool আসে, আর প্রায় প্রতিটা project এগুলো ব্যবহার করে:
+
+- **`cargo fmt`** আপনার code প্রচলিত ধরনে আবার লেখে: indentation, ফাঁকা জায়গা, লাইন ভাঙা। ধরন নিয়ে আর তর্ক নেই; সবার Rust দেখতে একই রকম।
+- **`cargo clippy`** হলো একটা linter, শত শত যাচাইসহ, এমন code-এর জন্য যা compile হয় কিন্তু আরও সহজ, দ্রুত বা সঠিক হতে পারত। প্রতিটা সতর্কবার্তার সাথে ব্যাখ্যার link থাকে।
+- **`cargo doc --open`** `///` comment থেকে আপনার crate আর তার সব dependency-র HTML documentation বানায়, docs.rs-এ যেমন দেখেন ঠিক তেমন।
+
+এই হলো নতুনদের ধাঁচে লেখা একটা function-এর Clippy review। ঠিকঠাক compile হয়, কিন্তু Clippy-র তিনটে পরামর্শ আছে, প্রতিটার সমাধানসহ:
+
+</Bn>
+
+<Figure caption={{ en: 'Real cargo clippy output (Rust 1.97), one warning at a time.', bn: 'আসল cargo clippy output (Rust 1.97), একবারে একটা সতর্কবার্তা।' }}>
+<CodeTrace
+  code={clippyCode}
+  steps={[
+    { line: 1, tone: 'warn', title: 'clippy::ptr_arg', note: { en: 'Take a slice instead of &Vec, exactly the advice from lesson 11.', bn: '&Vec-এর বদলে slice নিন, ঠিক lesson 11-এর পরামর্শ।' }, error: 'warning: writing `&Vec` instead of `&[_]` involves a new object\n         where a slice will do\n --> src/main.rs:1:17\n  |\n1 | fn total(marks: &Vec<i32>) -> i32 {\n  |                 ^^^^^^^^^\nhelp: change this to\n  |\n1 + fn total(marks: &[i32]) -> i32 {' },
+    { line: [3, 4], tone: 'warn', title: 'clippy::needless_range_loop', note: { en: 'The index is only used to read marks[i], so loop over the items directly (lesson 6).', bn: 'Index শুধু marks[i] পড়তে ব্যবহার হচ্ছে, তাই সরাসরি জিনিসগুলোর ওপর loop চালান (lesson 6)।' }, error: 'warning: the loop variable `i` is only used to index `marks`\n --> src/main.rs:3:14\n  |\n3 |     for i in 0..marks.len() {\n  |              ^^^^^^^^^^^^^^\nhelp: consider using an iterator\n  |\n3 +     for <item> in &marks {' },
+    { line: 6, tone: 'warn', title: 'clippy::needless_return', note: { en: 'The last expression is the return value (lesson 5), so return is not needed.', bn: 'শেষ expression-ই return value (lesson 5), তাই return লাগে না।' }, error: 'warning: unneeded `return` statement\n --> src/main.rs:6:5\n  |\n6 |     return sum;\n  |     ^^^^^^^^^^\nhelp: remove `return`\n  |\n6 +     sum' },
+    { line: [1, 2, 3, 4, 5, 6, 7], tone: 'ok', title: { en: 'After the fixes', bn: 'ঠিক করার পর' }, note: { en: 'All three applied, the whole function becomes: fn total(marks: &[i32]) -> i32 { marks.iter().sum() }.', bn: 'তিনটে প্রয়োগ করলে পুরো function হয়ে যায়: fn total(marks: &[i32]) -> i32 { marks.iter().sum() }।' } },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Two more useful commands: **`cargo tree`** prints the tree of all your dependencies and their dependencies, and **`cargo clippy --fix`** applies the simple suggestions for you.
+
+</En>
+<Bn>
+
+আরও দুটো কাজের command: **`cargo tree`** আপনার সব dependency আর তাদের dependency-র গাছ print করে, আর **`cargo clippy --fix`** সহজ পরামর্শগুলো আপনার হয়ে প্রয়োগ করে দেয়।
+
+</Bn>
+
+<H2 id="workflow" en="A good everyday loop" bn="রোজকার একটা ভালো চক্র" />
+
+<Figure caption={{ en: 'The loop most Rust programmers follow before every commit.', bn: 'প্রতিটা commit-এর আগে বেশিরভাগ Rust programmer যে চক্র মেনে চলেন।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Write', bn: 'লেখা' }, sub: 'cargo check', note: { en: 'Fast feedback while you type: type and borrow errors without building a program.', bn: 'টাইপ করার সময় দ্রুত সাড়া: program না বানিয়েই type আর borrow error।' } },
+    { title: { en: 'Test', bn: 'Test' }, sub: 'cargo test', note: { en: 'Run your tests (next lesson).', bn: 'আপনার test চালান (পরের lesson)।' } },
+    { title: { en: 'Tidy', bn: 'পরিপাটি' }, sub: 'cargo fmt · cargo clippy', note: { en: 'Standard formatting, then fix what Clippy finds.', bn: 'প্রচলিত formatting, তারপর Clippy যা পায় তা ঠিক করা।' } },
+    { title: { en: 'Ship', bn: 'পাঠানো' }, sub: 'cargo build --release', tone: 'ok', note: { en: 'The optimised program in target/release/.', bn: 'Optimise করা program, target/release/-এ।' } },
+  ]} />
+</Figure>
+
+<H2 id="workspaces" en="Workspaces" bn="Workspace" />
+
+<En>
+
+When a project grows into several crates (say, a library, a command-line tool and a web server that share it), put them in one **workspace**: a top-level `Cargo.toml` that lists the members.
+
+```toml
+[workspace]
+members = ["core", "cli", "server"]
+resolver = "3"
+```
+
+All members share one `Cargo.lock` and one `target/` folder, so shared dependencies are built only once. `cargo build` at the top builds everything; `cargo run -p cli` runs one member.
+
+</En>
+<Bn>
+
+Project বড় হয়ে কয়েকটা crate হলে (ধরুন, একটা library, আর সেটা ভাগ করে ব্যবহার করা একটা command-line tool আর একটা web server), সবগুলো একটা **workspace**-এ রাখুন: সবচেয়ে ওপরের একটা `Cargo.toml`, যা সদস্যদের তালিকা দেয়।
+
+```toml
+[workspace]
+members = ["core", "cli", "server"]
+resolver = "3"
+```
+
+সব সদস্য একটাই `Cargo.lock` আর একটাই `target/` folder ভাগ করে, তাই ভাগের dependency একবারই build হয়। ওপরে `cargo build` চালালে সব build হয়; `cargo run -p cli` চালায় একটা সদস্য।
+
+</Bn>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Which versions can `cargo` choose for each requirement? (a) `regex = "1.10"` (b) `rand = "0.9"` (c) `log = "=0.4.20"`
+
+</En>
+<Bn>
+
+প্রতিটা শর্তের জন্য `cargo` কোন version বাছতে পারে? (ক) `regex = "1.10"` (খ) `rand = "0.9"` (গ) `log = "=0.4.20"`
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) Any `1.x.y` with x ≥ 10, like 1.10.3 or 1.11.0, but not 2.0. (b) Any `0.9.x`, not 0.10. (c) Exactly 0.4.20: `=` pins one version, which is rarely a good idea.
+
+</En>
+<Bn>
+
+(ক) যেকোনো `1.x.y`, যেখানে x ≥ 10, যেমন 1.10.3 বা 1.11.0, কিন্তু 2.0 নয়। (খ) যেকোনো `0.9.x`, 0.10 নয়। (গ) হুবহু 0.4.20: `=` একটা version আটকে দেয়, যা খুব কমই ভালো বুদ্ধি।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+In a project of yours (the guessing game is perfect), run `cargo fmt`, `cargo clippy` and `cargo tree`. Fix every Clippy warning. How many crates does `cargo tree` show under `rand`?
+
+</En>
+<Bn>
+
+আপনার কোনো project-এ (guessing game একদম উপযুক্ত) `cargo fmt`, `cargo clippy` আর `cargo tree` চালান। Clippy-র প্রতিটা সতর্কবার্তা ঠিক করুন। `cargo tree` `rand`-এর নিচে কতগুলো crate দেখায়?
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+The exact tree depends on the `rand` version and your platform. With rand 0.9 you will see crates such as `rand_chacha`, `rand_core` and `getrandom`: the random number generator and the code that asks your operating system for randomness.
+
+</En>
+<Bn>
+
+হুবহু গাছটা নির্ভর করে `rand`-এর version আর আপনার platform-এর ওপর। rand 0.9-এ দেখবেন `rand_chacha`, `rand_core` আর `getrandom`-এর মতো crate: random সংখ্যা তৈরির যন্ত্র, আর operating system-এর কাছে randomness চাওয়ার code।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Time the difference yourself. Write a program that adds up `i % 7` for `i` in `0..1_000_000_000u64` and prints the total. Run it with `cargo run` and with `cargo run --release`, timing each (`time cargo run …` on Linux/macOS, `Measure-Command { cargo run … }` in PowerShell).
+
+</En>
+<Bn>
+
+পার্থক্যটা নিজেই মাপুন। এমন একটা program লিখুন, যা `0..1_000_000_000u64`-এর প্রতিটা `i`-এর জন্য `i % 7` যোগ করে মোট print করে। `cargo run` আর `cargo run --release` দিয়ে চালিয়ে প্রতিটার সময় মাপুন (Linux/macOS-এ `time cargo run …`, PowerShell-এ `Measure-Command { cargo run … }`)।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let mut total: u64 = 0;
+    for i in 0..1_000_000_000u64 {
+        total += i % 7;
+    }
+    println!("{total}");
+}
+```
+
+<En>
+
+On a typical laptop the debug build takes several seconds and the release build a fraction of that. The output is the same: 2999999997.
+
+</En>
+<Bn>
+
+সাধারণ একটা laptop-এ debug build নেয় কয়েক সেকেন্ড, আর release build তার ভগ্নাংশ। Output একই: 2999999997।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Your Cargo.toml says serde = "1". A new serde 1.0.250 is published. What happens on your next cargo build?', bn: 'আপনার Cargo.toml-এ লেখা serde = "1"। নতুন serde 1.0.250 প্রকাশ হলো। পরের cargo build-এ কী হবে?' }}
+  options={[
+    { en: 'Nothing: Cargo.lock keeps the version you had until you run cargo update', bn: 'কিছুই না: cargo update না চালানো পর্যন্ত Cargo.lock আগের version-ই রাখে' },
+    { en: 'It upgrades automatically', bn: 'নিজে থেকেই upgrade হয়' },
+    { en: 'The build fails', bn: 'Build ব্যর্থ হয়' },
+  ]}
+  answer={0}
+  why={{ en: 'Cargo.lock pins exact versions so builds are reproducible. cargo update moves to the newest versions that match "1".', bn: 'Cargo.lock হুবহু version আটকে রাখে, যাতে build একই রকম হয়। cargo update "1"-এর সাথে মেলে এমন সবচেয়ে নতুন version-এ নিয়ে যায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which command finds code that compiles but could be written better?', bn: 'কোন command এমন code খুঁজে দেয়, যা compile হয় কিন্তু আরও ভালো করে লেখা যেত?' }}
+  options={['cargo fmt', 'cargo clippy', 'cargo check']}
+  answer={1}
+  why={{ en: 'clippy lints for style, correctness and performance. fmt only changes layout, and check only reports compile errors.', bn: 'clippy ধরন, সঠিকতা আর গতির জন্য lint করে। fmt শুধু বিন্যাস বদলায়, আর check শুধু compile error জানায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'What is [dev-dependencies] for?', bn: '[dev-dependencies] কীসের জন্য?' }}
+  options={[
+    { en: 'Crates used only in tests and examples', bn: 'শুধু test আর উদাহরণে ব্যবহৃত crate' },
+    { en: 'Crates that are still in development', bn: 'যে crate এখনো তৈরি হচ্ছে' },
+    { en: 'Crates used only in debug builds', bn: 'শুধু debug build-এ ব্যবহৃত crate' },
+  ]}
+  answer={0}
+  why={{ en: 'They are available to tests, examples and benchmarks, but are not part of the program you ship.', bn: 'এগুলো test, উদাহরণ আর benchmark পায়, কিন্তু আপনার পাঠানো program-এর অংশ নয়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `Cargo.toml` describes the package: `[package]`, `[dependencies]` (with optional `features`), `[dev-dependencies]`, `[profile.*]`.
+- `"0.9"` means "compatible with 0.9": bug fixes yes, breaking changes no. `Cargo.lock` records exact versions; `cargo update` refreshes them.
+- `cargo build` is a fast-to-compile debug build; `--release` is the fast-to-run build. Measure with release.
+- `cargo fmt`, `cargo clippy`, `cargo doc`, `cargo tree` keep code tidy and understandable.
+- Workspaces group several crates with one lock file and one `target/`.
+
+</En>
+<Bn>
+
+- `Cargo.toml` package বর্ণনা করে: `[package]`, `[dependencies]` (ঐচ্ছিক `features`-সহ), `[dev-dependencies]`, `[profile.*]`।
+- `"0.9"` মানে "0.9-এর সাথে মানানসই": bug fix হ্যাঁ, ভাঙা পরিবর্তন না। `Cargo.lock` হুবহু version লিখে রাখে; `cargo update` সেগুলো হালনাগাদ করে।
+- `cargo build` দ্রুত-compile হওয়া debug build; `--release` দ্রুত-চলা build। মাপুন release দিয়ে।
+- `cargo fmt`, `cargo clippy`, `cargo doc`, `cargo tree` code পরিপাটি আর বোধগম্য রাখে।
+- Workspace কয়েকটা crate-কে একটা lock file আর একটা `target/`-সহ এক করে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** testing. You will write unit tests and integration tests, run them with `cargo test`, and let Rust check that your examples in documentation still work.
+
+</En>
+<Bn>
+
+**পরের lesson:** testing। Unit test আর integration test লিখবেন, `cargo test` দিয়ে চালাবেন, আর Rust-কে দিয়ে যাচাই করাবেন যে documentation-এর উদাহরণগুলো এখনো কাজ করে।
+
+</Bn>

@@ -1,0 +1,535 @@
+---
+title: 'Control flow: if, loop, while, for'
+titleBn: 'Control flow: if, loop, while, for'
+summary: 'Make decisions with if, repeat work with loop, while and for, and use the fact that in Rust both decisions and loops can produce values. Includes ranges, break and continue, labels, and how to pick the right loop.'
+summaryBn: 'if দিয়ে সিদ্ধান্ত, আর loop, while ও for দিয়ে একই কাজ বারবার। সাথে Rust-এর সেই সুবিধা যে সিদ্ধান্ত আর loop দুটোই value তৈরি করতে পারে। আছে range, break আর continue, label, আর কোন loop কখন বাছবেন।'
+description: 'Rust control flow for beginners in English and Bangla: if and else as expressions, loop with break values, while, for over ranges and arrays, continue, loop labels, with step-by-step animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const forCode = `fn main() {
+    let marks = [72, 85, 90];
+    let mut total = 0;
+    for m in marks {
+        total += m;
+    }
+    println!("total = {total}");
+}`;
+
+export const loopCode = `fn main() {
+    let mut n = 1;
+    let first = loop {
+        if n * n > 50 {
+            break n; // {leave, handing back n|n হাতে দিয়ে বেরোও}
+        }
+        n += 1;
+    };
+    println!("{first}");
+}`;
+
+export const quizLoop = `fn main() {
+    let mut i = 0;
+    let mut sum = 0;
+    while i < 5 {
+        i += 1;
+        if i == 3 {
+            continue;
+        }
+        sum += i;
+    }
+    println!("{sum}");
+}`;
+
+export const quizRange = `fn main() {
+    let mut count = 0;
+    for _ in 2..6 {
+        count += 1;
+    }
+    println!("{count}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- Making decisions with `if`, `else if` and `else`, and why the condition must be a real `bool`
+- Using `if` as an **expression** to pick a value
+- Three loops: `loop` (forever, until you `break`), `while` (while a condition holds) and `for` (over a range or a collection)
+- **Ranges** like `1..=10`, skipping with `continue`, leaving nested loops with **labels**
+- How a `loop` can hand back a value with `break value`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- `if`, `else if` আর `else` দিয়ে সিদ্ধান্ত নেওয়া, আর শর্তটা কেন সত্যিকারের `bool` হতেই হবে
+- **Expression** হিসেবে `if` ব্যবহার করে একটা value বেছে নেওয়া
+- তিন রকম loop: `loop` (চিরকাল, যতক্ষণ না `break`), `while` (যতক্ষণ শর্ত সত্যি) আর `for` (একটা range বা collection-এর ওপর দিয়ে)
+- `1..=10`-এর মতো **range**, `continue` দিয়ে বাদ দেওয়া, **label** দিয়ে nested loop থেকে বেরোনো
+- `break value` দিয়ে একটা `loop` কীভাবে value ফেরত দেয়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Last lesson's big idea was that blocks are expressions: the last line without a semicolon is the block's value. Hold on to that. Every branch of an `if` is a block, so an `if` can be an expression too. Even `loop` can produce a value.
+
+</En>
+<Bn>
+
+আগের lesson-এর বড় ভাবনা ছিল, block একটা expression: semicolon ছাড়া শেষ লাইনটাই block-এর value। এটা মনে রাখুন। `if`-এর প্রতিটা শাখাই একটা block, তাই `if`-ও একটা expression হতে পারে। এমনকি `loop`-ও value তৈরি করতে পারে।
+
+</Bn>
+</Note>
+
+<H2 id="if" en="if: choosing a path" bn="if: পথ বেছে নেওয়া" />
+
+<En>
+
+So far every program has run top to bottom, every line, every time. Real programs must **react**: a different message for a high score, a warning when the battery is low. `if` runs a block only when a condition is true:
+
+</En>
+<Bn>
+
+এতদিন প্রতিটা program উপর থেকে নিচে চলেছে, প্রতিটা লাইন, প্রতিবার। আসল program-কে **প্রতিক্রিয়া** দেখাতে হয়: বেশি score হলে আলাদা বার্তা, battery কমে গেলে সতর্কতা। `if` একটা block চালায় শুধু তখনই, যখন শর্তটা সত্যি:
+
+</Bn>
+
+```rust
+let temp = 31;
+
+if temp > 30 {
+    println!("Hot! Drink water.");
+} else if temp > 20 {
+    println!("Pleasant.");
+} else {
+    println!("Bring a jacket.");
+}
+```
+
+<En>
+
+Rust checks the conditions **from top to bottom** and runs **only the first** block whose condition is true. The rest are skipped, even if they would also be true. `else` catches everything left over.
+
+Comparisons produce a `bool`: `==` (equal), `!=` (not equal), `<`, `>`, `<=`, `>=`. Combine them with `&&` (and), `||` (or) and `!` (not): `if age >= 18 && has_id { ... }`.
+
+</En>
+<Bn>
+
+Rust শর্তগুলো **উপর থেকে নিচে** যাচাই করে, আর যেটার শর্ত প্রথম সত্যি হয় **শুধু সেই** block-টাই চালায়। বাকিগুলো বাদ যায়, সেগুলোও সত্যি হলেও। যা বাকি থাকে, সব ধরে `else`।
+
+তুলনা থেকে একটা `bool` আসে: `==` (সমান), `!=` (সমান নয়), `<`, `>`, `<=`, `>=`। এদের জোড়া লাগান `&&` (এবং), `||` (অথবা) আর `!` (না) দিয়ে: `if age >= 18 && has_id { ... }`।
+
+</Bn>
+
+<Note kind="mistake" title={{ en: 'Using a number as a condition', bn: 'শর্ত হিসেবে সংখ্যা ব্যবহার' }}>
+<En>
+
+In C, JavaScript and Python, `if count { ... }` means "if count is not zero". Rust refuses: ``expected `bool`, found integer``. Say what you mean: `if count != 0`. This removes a classic source of bugs, where `0`, an empty string and "nothing" all quietly count as false.
+
+</En>
+<Bn>
+
+C, JavaScript আর Python-এ `if count { ... }` মানে "count শূন্য না হলে"। Rust রাজি নয়: ``expected `bool`, found integer``। যা বোঝাতে চান সেটাই লিখুন: `if count != 0`। এতে bug-এর এক পুরোনো উৎস বন্ধ হয়, যেখানে `0`, খালি string আর "কিছুই না" সব চুপচাপ false ধরা হয়।
+
+</Bn>
+</Note>
+
+<H2 id="if-value" en="if is an expression" bn="if একটা expression" />
+
+<En>
+
+Because each branch is a block, the whole `if` can produce a value. Put it on the right side of `let`:
+
+</En>
+<Bn>
+
+প্রতিটা শাখা যেহেতু একটা block, পুরো `if`-টাই একটা value তৈরি করতে পারে। `let`-এর ডানদিকে বসিয়ে দিন:
+
+</Bn>
+
+```rust
+let feel = if temp > 30 { "hot" } else if temp > 20 { "warm" } else { "cool" };
+```
+
+<En>
+
+Two rules make this safe:
+
+1. **Every branch must produce the same type.** `if c { 5 } else { "six" }` fails with `` `if` and `else` have incompatible types ``. A variable has one type, so every path must agree.
+2. **There must be an `else`** when you use the value. Otherwise, what would `feel` be when no condition is true?
+
+Many languages need a separate "ternary" operator (`c ? a : b`) for this. Rust does not; `if` already does the job.
+
+</En>
+<Bn>
+
+দুটো নিয়ম এটাকে নিরাপদ রাখে:
+
+1. **প্রতিটা শাখাকে একই type-এর value দিতে হবে।** `if c { 5 } else { "six" }` লিখলে আসে `` `if` and `else` have incompatible types ``। একটা variable-এর type একটাই, তাই প্রতিটা পথকে একমত হতে হবে।
+2. Value ব্যবহার করলে **`else` থাকতেই হবে**। নইলে কোনো শর্ত সত্যি না হলে `feel` কী হবে?
+
+অনেক ভাষায় এর জন্য আলাদা "ternary" operator (`c ? a : b`) লাগে। Rust-এ লাগে না; `if` নিজেই কাজটা করে।
+
+</Bn>
+
+<H2 id="loops" en="Three ways to repeat" bn="বারবার করার তিন উপায়" />
+
+<En>
+
+**`for`: once for each item.** This is the loop you will use most. It walks through a range or a collection, one item at a time:
+
+</En>
+<Bn>
+
+**`for`: প্রতিটা জিনিসের জন্য একবার।** সবচেয়ে বেশি এটাই ব্যবহার করবেন। এটা একটা range বা collection-এর ভেতর দিয়ে, একবারে একটা করে জিনিস নিয়ে হাঁটে:
+
+</Bn>
+
+<Figure caption={{ en: 'A for loop over an array: m takes each value in turn while total grows.', bn: 'Array-র ওপর একটা for loop: m পালা করে প্রতিটা value নেয়, আর total বাড়তে থাকে।' }}>
+<CodeTrace
+  code={forCode}
+  steps={[
+    { line: 2, note: { en: 'An array of three marks.', bn: 'তিনটে নম্বরের একটা array।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'], state: 'new' }] }] },
+    { line: 3, note: { en: 'total starts at 0. It must be mut, because it will change on every round.', bn: 'total শুরু 0 থেকে। এটাকে mut হতেই হবে, কারণ প্রতি পাকে বদলাবে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '0', mut: true, state: 'new' }] }] },
+    { line: 4, title: { en: 'Round 1', bn: 'প্রথম পাক' }, note: { en: 'for m in marks: m becomes the first item, 72.', bn: 'for m in marks: m হলো প্রথম জিনিস, 72।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '0', mut: true }, { name: 'm', type: 'i32', value: '72', state: 'new' }] }] },
+    { line: 5, note: { en: 'total += m: 0 + 72 = 72.', bn: 'total += m: 0 + 72 = 72।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '72', mut: true, state: 'changed' }, { name: 'm', type: 'i32', value: '72' }] }] },
+    { line: 4, title: { en: 'Round 2', bn: 'দ্বিতীয় পাক' }, note: { en: 'Back to the top: m is now 85. Each round, m is a fresh variable.', bn: 'আবার ওপরে: m এখন 85। প্রতি পাকে m একটা নতুন variable।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '72', mut: true }, { name: 'm', type: 'i32', value: '85', state: 'new' }] }] },
+    { line: 5, note: { en: '72 + 85 = 157.', bn: '72 + 85 = 157।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '157', mut: true, state: 'changed' }, { name: 'm', type: 'i32', value: '85' }] }] },
+    { line: 4, title: { en: 'Round 3', bn: 'তৃতীয় পাক' }, note: { en: 'm = 90, the last item.', bn: 'm = 90, শেষ জিনিস।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '157', mut: true }, { name: 'm', type: 'i32', value: '90', state: 'new' }] }] },
+    { line: 5, note: { en: '157 + 90 = 247.', bn: '157 + 90 = 247।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '247', mut: true, state: 'changed' }, { name: 'm', type: 'i32', value: '90' }] }] },
+    { line: 7, tone: 'ok', note: { en: 'No items left, so the loop ends and m is gone. There was no index to get wrong: for cannot step outside the array.', bn: 'আর কোনো জিনিস নেই, তাই loop শেষ, m-ও নেই। কোনো index ছিল না যেটা ভুল হতে পারে: for কখনো array-র বাইরে পা দিতে পারে না।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '247', mut: true }] }], print: 'total = 247\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+**Ranges.** `1..5` means 1, 2, 3, 4 (the end is **excluded**). `1..=5` means 1 to 5 (the end is **included**). `(1..=3).rev()` counts down: 3, 2, 1. If you need the position as well, `for (i, m) in marks.iter().enumerate()` gives you `0: 72`, `1: 85`, and so on.
+
+**`while`: as long as a condition is true.** Use it when you do not know in advance how many rounds you need:
+
+</En>
+<Bn>
+
+**Range।** `1..5` মানে 1, 2, 3, 4 (শেষটা **বাদ**)। `1..=5` মানে 1 থেকে 5 (শেষটা **সহ**)। `(1..=3).rev()` উল্টো দিকে গোনে: 3, 2, 1। অবস্থানটাও দরকার হলে `for (i, m) in marks.iter().enumerate()` দেয় `0: 72`, `1: 85`, এভাবে।
+
+**`while`: যতক্ষণ শর্ত সত্যি।** কতবার ঘুরতে হবে আগে থেকে জানা না থাকলে এটা ব্যবহার করুন:
+
+</Bn>
+
+```rust
+let mut count = 3;
+while count > 0 {
+    println!("{count}...");
+    count -= 1;
+}
+println!("Go!");
+```
+
+<En>
+
+**`loop`: forever, until you `break`.** Use it when the exit point is in the middle, for example "keep asking until the answer is valid", which you will do in the next lesson's game. And `break` can carry a value out, so the whole `loop` becomes an expression:
+
+</En>
+<Bn>
+
+**`loop`: চিরকাল, যতক্ষণ না `break`।** বেরোনোর জায়গাটা মাঝখানে হলে এটা ব্যবহার করুন, যেমন "ঠিক উত্তর না পাওয়া পর্যন্ত জিজ্ঞেস করতে থাকো", যা পরের lesson-এর game-এ করবেন। আর `break` একটা value সাথে নিয়ে বেরোতে পারে, তাই পুরো `loop`-টাই একটা expression হয়ে যায়:
+
+</Bn>
+
+<Figure caption={{ en: 'loop with break value: find the first n whose square is more than 50.', bn: 'break value-সহ loop: প্রথম কোন n-এর বর্গ ৫০-এর বেশি, খুঁজে বের করা।' }}>
+<CodeTrace
+  code={loopCode}
+  steps={[
+    { line: 2, note: { en: 'Start with n = 1.', bn: 'শুরু n = 1 দিয়ে।' }, stack: [{ fn: 'main', vars: [{ name: 'n', type: 'i32', value: '1', mut: true, state: 'new' }] }] },
+    { line: 4, note: { en: '1 × 1 = 1, not more than 50. Keep going.', bn: '1 × 1 = 1, ৫০-এর বেশি নয়। চলতে থাকো।' } },
+    { line: 7, note: { en: 'n becomes 2. The loop goes back to its top. This repeats for 3, 4, 5, 6 and 7 (7 × 7 = 49, still not enough).', bn: 'n হলো 2। Loop আবার শুরুতে যায়। 3, 4, 5, 6 আর 7-এর জন্যও এটাই হয় (7 × 7 = 49, এখনো যথেষ্ট নয়)।' }, stack: [{ fn: 'main', vars: [{ name: 'n', type: 'i32', value: '2', mut: true, state: 'changed' }] }] },
+    { line: 4, note: { en: '… fast-forward: n is now 8, and 8 × 8 = 64 > 50. True!', bn: '… একটু এগিয়ে: n এখন 8, আর 8 × 8 = 64 > 50। সত্যি!' }, stack: [{ fn: 'main', vars: [{ name: 'n', type: 'i32', value: '8', mut: true, state: 'changed' }] }] },
+    { line: 5, tone: 'ok', title: { en: 'break n', bn: 'break n' }, note: { en: 'break leaves the loop at once, and hands n out as the value of the whole loop expression.', bn: 'break সাথে সাথে loop থেকে বেরিয়ে যায়, আর n-কে পুরো loop expression-এর value হিসেবে হাতে দেয়।' } },
+    { line: 3, note: { en: 'So first = 8.', bn: 'তাই first = 8।' }, stack: [{ fn: 'main', vars: [{ name: 'n', type: 'i32', value: '8', mut: true }, { name: 'first', type: 'i32', value: '8', state: 'new' }] }] },
+    { line: 9, note: { en: 'Done.', bn: 'শেষ।' }, print: '8\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+**`continue`** skips the rest of the current round and jumps to the next one. `for i in 1..=10 { if i % 3 != 0 { continue; } print!("{i} "); }` prints `3 6 9`.
+
+**Labels.** `break` normally leaves only the innermost loop. To leave an outer loop from inside an inner one, give the outer loop a label that starts with an apostrophe:
+
+</En>
+<Bn>
+
+**`continue`** চলতি পাকের বাকিটা বাদ দিয়ে পরের পাকে লাফ দেয়। `for i in 1..=10 { if i % 3 != 0 { continue; } print!("{i} "); }` print করে `3 6 9`।
+
+**Label।** `break` সাধারণত শুধু সবচেয়ে ভেতরের loop থেকে বেরোয়। ভেতরের loop থেকে সরাসরি বাইরের loop ছাড়তে চাইলে বাইরেরটাকে apostrophe দিয়ে শুরু হওয়া একটা label দিন:
+
+</Bn>
+
+```rust
+'rows: for r in 1..=3 {
+    for c in 1..=3 {
+        if r * c == 4 {
+            println!("found at {r},{c}");
+            break 'rows; // leaves both loops
+        }
+    }
+}
+```
+
+<H2 id="which-loop" en="Which loop should I use?" bn="কোন loop ব্যবহার করব?" />
+
+<Figure caption={{ en: 'Choosing a loop.', bn: 'Loop বাছাই।' }}>
+  <DecisionTree start="each" nodes={{
+    each: { q: { en: 'Are you going through each item of a collection, or each number in a range?', bn: 'আপনি কি একটা collection-এর প্রতিটা জিনিস, বা একটা range-এর প্রতিটা সংখ্যার ভেতর দিয়ে যাচ্ছেন?' }, yes: 'for', no: 'cond' },
+    cond: { q: { en: 'Can you write the "keep going" test at the top, before each round?', bn: '"চলতে থাকো"-র পরীক্ষাটা কি প্রতি পাকের আগে, একদম ওপরে লেখা যায়?' }, yes: 'while', no: 'loop' },
+    for: { answer: 'for', detail: { en: 'The safest and most common choice. No index to get wrong, and it is as fast as a hand-written loop.', bn: 'সবচেয়ে নিরাপদ আর সবচেয়ে চেনা পছন্দ। ভুল হওয়ার মতো কোনো index নেই, আর হাতে লেখা loop-এর মতোই দ্রুত।' }, tone: 'ok' },
+    while: { answer: 'while', detail: { en: 'For example: while the battery is above 10%, keep working.', bn: 'যেমন: battery ১০%-এর ওপরে থাকা পর্যন্ত কাজ চালিয়ে যাও।' }, tone: 'signal' },
+    loop: { answer: 'loop + break', detail: { en: 'For example: keep asking for input, and break when it is valid. Use break value to hand back a result.', bn: 'যেমন: input চাইতে থাকো, ঠিক হলে break। ফল ফেরত দিতে break value ব্যবহার করুন।' }, tone: 'warn' },
+  }} />
+</Figure>
+
+<Note kind="mistake" title={{ en: 'Looping over indexes by hand', bn: 'হাতে index ধরে loop' }}>
+<En>
+
+Beginners from C often write `while i < marks.len() { ... marks[i] ... i += 1; }`. It works, but every `marks[i]` is a chance for an off-by-one mistake, and Rust must bounds-check each one. `for m in marks` says the same thing, cannot go out of bounds, and is usually faster.
+
+</En>
+<Bn>
+
+C থেকে আসা নতুনরা প্রায়ই লেখেন `while i < marks.len() { ... marks[i] ... i += 1; }`। চলে ঠিকই, কিন্তু প্রতিটা `marks[i]` এক ঘর এদিক-ওদিক ভুলের সুযোগ, আর Rust-কে প্রতিটার সীমা যাচাই করতে হয়। `for m in marks` একই কথা বলে, সীমার বাইরে যেতেই পারে না, আর সাধারণত বেশি দ্রুত।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'A while loop that never ends', bn: 'যে while loop কখনো শেষ হয় না' }}>
+<En>
+
+If nothing inside a `while` changes the condition, it runs forever. Forgetting `count -= 1;` above would print `3...` until you press Ctrl+C. When a program "hangs", check what is supposed to make your loop stop.
+
+</En>
+<Bn>
+
+`while`-এর ভেতরে কিছুই যদি শর্ত না বদলায়, সেটা চিরকাল চলে। উপরের `count -= 1;` ভুলে গেলে Ctrl+C না চাপা পর্যন্ত `3...` print হতেই থাকবে। Program "আটকে" গেলে দেখুন loop থামানোর দায়িত্ব কার, আর সেটা সত্যিই ঘটছে কি না।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write `fn grade(mark: u32) -> char` that returns `'A'` for 80 and above, `'B'` for 65 to 79, `'C'` for 50 to 64 and `'F'` below 50. Use `if` as an expression.
+
+</En>
+<Bn>
+
+`fn grade(mark: u32) -> char` লিখুন, যা ৮০ বা তার বেশি হলে `'A'`, ৬৫ থেকে ৭৯ হলে `'B'`, ৫০ থেকে ৬৪ হলে `'C'` আর ৫০-এর নিচে `'F'` ফেরত দেয়। `if`-কে expression হিসেবে ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn grade(mark: u32) -> char {
+    if mark >= 80 {
+        'A'
+    } else if mark >= 65 {
+        'B'
+    } else if mark >= 50 {
+        'C'
+    } else {
+        'F'
+    }
+}
+
+fn main() {
+    for m in [92, 70, 55, 31] {
+        println!("{m}: {}", grade(m));
+    }
+}
+```
+
+<En>
+
+The whole `if` chain is the last expression of the function, so it is the return value. Because the checks run top to bottom, `mark >= 65` already knows the mark is below 80.
+
+</En>
+<Bn>
+
+পুরো `if` শেকলটাই function-এর শেষ expression, তাই এটাই return value। যাচাই উপর থেকে নিচে চলে বলে `mark >= 65`-এ পৌঁছানো মানেই নম্বর ৮০-র নিচে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Print the multiplication table of 7 (`7 x 1 = 7` up to `7 x 10 = 70`) with a `for` loop. Then print only the lines where the result is even, using `continue`.
+
+</En>
+<Bn>
+
+`for` loop দিয়ে ৭-এর নামতা print করুন (`7 x 1 = 7` থেকে `7 x 10 = 70`)। তারপর `continue` দিয়ে শুধু সেই লাইনগুলো print করুন যেখানে ফল জোড়।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    for i in 1..=10 {
+        println!("7 x {i} = {}", 7 * i);
+    }
+    for i in 1..=10 {
+        let r = 7 * i;
+        if r % 2 != 0 {
+            continue;
+        }
+        println!("7 x {i} = {r}");
+    }
+}
+```
+
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+The **Collatz** rule: if a number is even, halve it; if odd, multiply by 3 and add 1. Repeat until you reach 1. Write `fn collatz_steps(start: u64) -> u32` that counts the steps (27 takes 111 steps!). Then use a `for` loop to find which start between 1 and 30 takes the most steps.
+
+</En>
+<Bn>
+
+**Collatz** নিয়ম: সংখ্যা জোড় হলে অর্ধেক করো; বিজোড় হলে ৩ দিয়ে গুণ করে ১ যোগ করো। ১-এ না পৌঁছানো পর্যন্ত চালিয়ে যাও। `fn collatz_steps(start: u64) -> u32` লিখুন, যা কতগুলো ধাপ লাগল গোনে (২৭-এ লাগে ১১১ ধাপ!)। তারপর `for` loop দিয়ে খুঁজে বের করুন ১ থেকে ৩০-এর মধ্যে কোন সংখ্যায় সবচেয়ে বেশি ধাপ লাগে।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`while n != 1 { ... steps += 1; }` fits the first part. For the second, keep a `best_start` and `best_steps` (both `mut`) and update them inside the `for` loop when you find more steps.
+
+</En>
+<Bn>
+
+প্রথম অংশে মানায় `while n != 1 { ... steps += 1; }`। দ্বিতীয় অংশে `best_start` আর `best_steps` (দুটোই `mut`) রাখুন, আর `for` loop-এর ভেতরে বেশি ধাপ পেলে হালনাগাদ করুন।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn collatz_steps(start: u64) -> u32 {
+    let mut n = start;
+    let mut steps = 0;
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+        steps += 1;
+    }
+    steps
+}
+
+fn main() {
+    println!("27 takes {} steps", collatz_steps(27));
+    let mut best_start = 1;
+    let mut best_steps = 0;
+    for s in 1..=30 {
+        let steps = collatz_steps(s);
+        if steps > best_steps {
+            best_start = s;
+            best_steps = steps;
+        }
+    }
+    println!("{best_start} takes {best_steps} steps"); // 27 takes 111 steps
+}
+```
+
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'How many times does this loop run?', bn: 'এই loop কতবার চলবে?' }}
+  code={quizRange}
+  options={['3', '4', '5', '6']}
+  answer={1}
+  why={{ en: '2..6 is 2, 3, 4, 5: the end is excluded. 2..=6 would be five numbers.', bn: '2..6 মানে 2, 3, 4, 5: শেষটা বাদ। 2..=6 হলে পাঁচটা সংখ্যা হতো।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizLoop}
+  options={['15', '12', '10', '9']}
+  answer={1}
+  why={{ en: 'i goes 1, 2, 3, 4, 5. When i is 3, continue skips sum += i. So 1 + 2 + 4 + 5 = 12.', bn: 'i হয় 1, 2, 3, 4, 5। i যখন 3, continue তখন sum += i বাদ দেয়। তাই 1 + 2 + 4 + 5 = 12।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which of these compiles?', bn: 'এগুলোর কোনটা compile হবে?' }}
+  options={[
+    'let n = 3; if n { }',
+    'let x = if ok { 1 } else { "one" };',
+    'let x = if ok { 1 } else { 2 };',
+  ]}
+  answer={2}
+  why={{ en: 'A condition must be a bool, and both branches must give the same type. Only the last one follows both rules (assuming ok is a bool).', bn: 'শর্তকে bool হতে হবে, আর দুই শাখাকে একই type দিতে হবে। শুধু শেষেরটা দুটো নিয়মই মানে (ok একটা bool ধরে নিলে)।' }}
+/>
+
+<Quiz
+  q={{ en: 'You want to keep asking the user for a number until they type a valid one. Which loop fits best?', bn: 'User ঠিক সংখ্যা না দেওয়া পর্যন্ত বারবার জিজ্ঞেস করতে চান। কোন loop সবচেয়ে মানানসই?' }}
+  options={['for', 'loop + break', { en: 'No loop: use if', bn: 'Loop না: if ব্যবহার করুন' }]}
+  answer={1}
+  why={{ en: 'You do not know how many tries it will take, and the exit happens in the middle (after reading and checking). loop with break, possibly break value, is the natural fit.', bn: 'কতবার চেষ্টা লাগবে জানা নেই, আর বেরোনোটা ঘটে মাঝখানে (পড়া আর যাচাইয়ের পরে)। তাই break-সহ loop, দরকারে break value, সবচেয়ে স্বাভাবিক।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `if` / `else if` / `else` run the **first** branch whose condition is true. Conditions must be `bool`; no "truthy" numbers.
+- `if` is an expression: `let x = if c { a } else { b };`, with the same type in every branch.
+- `for x in collection` or `for i in 1..=n` is the everyday loop: safe and fast. `a..b` excludes `b`; `a..=b` includes it.
+- `while condition` repeats while true. `loop` repeats until `break`, and `break value` makes the loop an expression.
+- `continue` skips to the next round. `'label:` plus `break 'label` leaves an outer loop.
+
+</En>
+<Bn>
+
+- `if` / `else if` / `else` চালায় সেই **প্রথম** শাখা, যার শর্ত সত্যি। শর্ত হতে হবে `bool`; "সত্যির মতো" সংখ্যা চলে না।
+- `if` একটা expression: `let x = if c { a } else { b };`, প্রতিটা শাখায় একই type।
+- `for x in collection` বা `for i in 1..=n` রোজকার loop: নিরাপদ আর দ্রুত। `a..b`-তে `b` বাদ; `a..=b`-তে সহ।
+- `while condition` সত্যি থাকা পর্যন্ত চলে। `loop` চলে `break` পর্যন্ত, আর `break value` loop-কে expression বানায়।
+- `continue` পরের পাকে লাফ দেয়। `'label:` আর `break 'label` বাইরের loop থেকে বের করে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** a real project. You will combine variables, types, functions, `if` and `loop` into a number guessing game that reads from the keyboard and uses your first external crate.
+
+</En>
+<Bn>
+
+**এরপর:** একটা আসল project। Variable, type, function, `if` আর `loop` মিলিয়ে বানাবেন একটা সংখ্যা আন্দাজের game, যেটা keyboard থেকে পড়বে আর ব্যবহার করবে আপনার প্রথম বাইরের crate।
+
+</Bn>

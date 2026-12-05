@@ -1,0 +1,763 @@
+---
+title: 'async / await with Tokio'
+titleBn: 'Tokio দিয়ে async / await'
+summary: 'Tokio is the runtime most async Rust programs use. Add it to a project, turn main into async with #[tokio::main], spawn tasks that run side by side, sleep without blocking, and read files and talk over the network the async way. You will also see the one rule you must never break: do not block the runtime.'
+summaryBn: 'Tokio হলো সেই runtime যা বেশিরভাগ async Rust program ব্যবহার করে। Project-এ যোগ করুন, #[tokio::main] দিয়ে main-কে async বানান, পাশাপাশি চলা task spawn করুন, thread না আটকে ঘুমান, আর async উপায়ে file পড়ুন ও network-এ কথা বলুন। একটা নিয়মও দেখবেন যা কখনো ভাঙা যাবে না: runtime-কে block করবেন না।'
+description: 'Tokio for beginners in English and Bangla: adding tokio with Cargo, what #[tokio::main] expands to, tokio::spawn and JoinHandle, tokio::time::sleep vs std::thread::sleep, 10,000 tasks in one second, spawn_blocking, Send and static rules for tasks (E0373), tokio::fs and a TCP echo server, with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const spawnCode = `use std::time::{Duration, Instant};
+use tokio::time::sleep;
+
+async fn download(name: &str, ms: u64) -> usize {
+    sleep(Duration::from_millis(ms)).await;
+    println!("{name} finished after {ms} ms");
+    name.len() * 100
+}
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let a = tokio::spawn(download("photo.jpg", 300));
+    let b = tokio::spawn(download("notes.txt", 100));
+    let c = tokio::spawn(download("song.mp3", 200));
+    let total = a.await.unwrap() + b.await.unwrap() + c.await.unwrap();
+    println!("total bytes: {total}");
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}`;
+
+export const quizBorrowFail = `#[tokio::main]
+async fn main() {
+    let name = String::from("Mitu");
+    let handle = tokio::spawn(async {
+        println!("hello, {name}");
+    });
+    handle.await.unwrap();
+}`;
+
+<En>
+
+**What you will learn**
+
+- How to add **Tokio** to a project, and what **`#[tokio::main]`** really does
+- **`tokio::spawn`**: start a task, and get its result back through a **`JoinHandle`**
+- **`tokio::time::sleep`**, and why `std::thread::sleep` is a trap inside async code
+- Why 10,000 tasks can finish in about one second
+- **`spawn_blocking`** for heavy or blocking work
+- The rules for spawned tasks (**`move`**, **`Send`**) and async **file and network** I/O
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Project-এ **Tokio** কীভাবে যোগ করবেন, আর **`#[tokio::main]`** আসলে কী করে
+- **`tokio::spawn`**: একটা task চালু করা, আর **`JoinHandle`** দিয়ে তার ফল ফেরত পাওয়া
+- **`tokio::time::sleep`**, আর async code-এ `std::thread::sleep` কেন ফাঁদ
+- 10,000টা task কেন মোটামুটি এক সেকেন্ডে শেষ হতে পারে
+- ভারী বা আটকে-রাখা কাজের জন্য **`spawn_blocking`**
+- Spawn করা task-এর নিয়ম (**`move`**, **`Send`**) আর async **file ও network** I/O
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 39 built a toy executor, `block_on`, that polled a future in a busy loop. Tokio is the real thing: it sleeps when nothing is ready, wakes exactly the tasks whose **Waker** was called, and spreads tasks over all your CPU cores. And `tokio::spawn` will feel very familiar: it follows the same rules as `thread::spawn` from lesson 36 (`move`, `'static`, `Send`, a handle you wait on).
+
+</En>
+<Bn>
+
+Lesson 39-এ আমরা একটা খেলনা executor, `block_on`, বানিয়েছিলাম, যা একটা ব্যস্ত loop-এ future poll করত। Tokio হলো আসল জিনিস: কিছু তৈরি না থাকলে এটা ঘুমায়, শুধু সেই task-গুলোকে জাগায় যাদের **Waker** ডাকা হয়েছে, আর task-গুলো আপনার সব CPU core-এ ছড়িয়ে দেয়। আর `tokio::spawn` খুব চেনা লাগবে: এটা lesson 36-এর `thread::spawn`-এর একই নিয়ম মানে (`move`, `'static`, `Send`, অপেক্ষা করার একটা handle)।
+
+</Bn>
+</Note>
+
+<H2 id="setup" en="Adding Tokio" bn="Tokio যোগ করা" />
+
+<En>
+
+Tokio is a crate, so add it with Cargo (lesson 24). The `full` feature turns on everything (timers, files, networking, the multi-threaded runtime), which is the easy choice while learning:
+
+</En>
+<Bn>
+
+Tokio একটা crate, তাই Cargo দিয়ে যোগ করুন (lesson 24)। `full` feature সব চালু করে (timer, file, networking, multi-threaded runtime), শেখার সময় যা সহজ পছন্দ:
+
+</Bn>
+
+```text
+cargo new hello-tokio
+cd hello-tokio
+cargo add tokio --features full
+```
+
+<En>
+
+That adds this line to `Cargo.toml` (the exact version may be newer; every example here was tested with Tokio 1.54):
+
+</En>
+<Bn>
+
+এতে `Cargo.toml`-এ এই লাইন যোগ হয় (সঠিক version আরও নতুন হতে পারে; এখানকার প্রতিটা উদাহরণ Tokio 1.54 দিয়ে পরীক্ষা করা):
+
+</Bn>
+
+```text
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+```
+
+<H2 id="main" en="#[tokio::main]: an async main" bn="#[tokio::main]: একটা async main" />
+
+<En>
+
+In lesson 39, `async fn main()` was an error (E0752), because nobody would poll it. The attribute `#[tokio::main]` fixes that: it is a macro that rewrites your `main` into a normal one that starts a Tokio runtime and runs your async body on it. You write the first version; the compiler sees roughly the second:
+
+</En>
+<Bn>
+
+Lesson 39-এ `async fn main()` ছিল একটা error (E0752), কারণ একে কেউ poll করত না। `#[tokio::main]` attribute এটা ঠিক করে: এটা একটা macro, যা আপনার `main`-কে নতুন করে একটা সাধারণ `main` বানায়, যেটা একটা Tokio runtime চালু করে আর তার ওপর আপনার async body চালায়। আপনি প্রথমটা লেখেন; compiler মোটামুটি দ্বিতীয়টা দেখে:
+
+</Bn>
+
+```rust
+#[tokio::main]
+async fn main() {
+    println!("hello from async main");
+}
+```
+
+```text
+fn main() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            println!("hello from async main");
+        })
+}
+```
+
+<En>
+
+So it is our old friend `block_on`, but with a real executor behind it. `new_multi_thread` starts **worker threads** (by default one per CPU core), and Tokio moves tasks between them. If you want everything on one thread, write `#[tokio::main(flavor = "current_thread")]`.
+
+</En>
+<Bn>
+
+তাহলে এটা আমাদের পুরোনো বন্ধু `block_on`, কিন্তু পেছনে একটা আসল executor। `new_multi_thread` **worker thread** চালু করে (default-এ প্রতি CPU core-এ একটা), আর Tokio task-গুলোকে তাদের মধ্যে সরায়। সব কিছু একটা thread-এ চাইলে লিখুন `#[tokio::main(flavor = "current_thread")]`।
+
+</Bn>
+
+<H2 id="sleep" en="Sleeping without blocking" bn="Thread না আটকে ঘুমানো" />
+
+<En>
+
+`tokio::time::sleep(d)` returns a future that becomes ready after `d`. While it waits, it is `Pending`, so the thread is free to run other tasks. Awaiting things **one after another** still takes the sum of the times:
+
+</En>
+<Bn>
+
+`tokio::time::sleep(d)` একটা future ফেরত দেয়, যা `d` সময় পরে তৈরি হয়। অপেক্ষার সময় এটা `Pending`, তাই thread অন্য task চালাতে মুক্ত। জিনিসগুলোকে **একটার পর একটা** await করলে তবুও সময়গুলোর যোগফল লাগে:
+
+</Bn>
+
+```rust
+use std::time::{Duration, Instant};
+use tokio::time::sleep;
+
+async fn download(name: &str, ms: u64) -> usize {
+    sleep(Duration::from_millis(ms)).await;
+    println!("{name} finished after {ms} ms");
+    name.len() * 100
+}
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let a = download("photo.jpg", 300).await;
+    let b = download("notes.txt", 100).await;
+    let c = download("song.mp3", 200).await;
+    println!("total bytes: {}", a + b + c);
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+```text
+photo.jpg finished after 300 ms
+notes.txt finished after 100 ms
+song.mp3 finished after 200 ms
+total bytes: 2600
+took about 0.6 s
+```
+
+<En>
+
+300 + 100 + 200 = 600 ms. Each `.await` waits for its download before the next one even **starts**. Async code is not automatically concurrent: `.await` means "wait here". To run things side by side, you spawn them.
+
+</En>
+<Bn>
+
+300 + 100 + 200 = 600 ms। প্রতিটা `.await` তার download-এর জন্য অপেক্ষা করে, তারপরই পরেরটা **শুরু** হয়। Async code নিজে থেকে concurrent হয় না: `.await` মানে "এখানে অপেক্ষা করো"। পাশাপাশি চালাতে হলে spawn করতে হয়।
+
+</Bn>
+
+<H2 id="spawn" en="tokio::spawn: tasks side by side" bn="tokio::spawn: পাশাপাশি task" />
+
+<Note kind="analogy">
+<En>
+
+`tokio::spawn` is like handing three orders to the kitchen at once and getting three **receipts** (`JoinHandle`s). The kitchen works on all of them. Later you walk to the counter with receipt `a`; if it is not ready you wait, but meanwhile the other orders keep cooking. When you show receipts `b` and `c`, they are already done.
+
+</En>
+<Bn>
+
+`tokio::spawn` হলো একসাথে তিনটে order রান্নাঘরে দিয়ে তিনটে **রসিদ** (`JoinHandle`) পাওয়ার মতো। রান্নাঘর সবগুলোতেই কাজ করে। পরে আপনি রসিদ `a` নিয়ে কাউন্টারে যান; তৈরি না হলে অপেক্ষা করেন, কিন্তু ততক্ষণ বাকি order-গুলোও রান্না হতে থাকে। রসিদ `b` আর `c` দেখালে সেগুলো আগেই তৈরি।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Three spawned downloads: total time is the slowest one, not the sum.', bn: 'তিনটে spawn করা download: মোট সময় সবচেয়ে ধীরটার সমান, যোগফল নয়।' }} hint={{ en: 'Each task frame is a separate task; the heap box is Tokio\'s timer list.', bn: 'প্রতিটা task frame আলাদা task; heap-এর বাক্সটা Tokio-র timer তালিকা।' }}>
+<CodeTrace
+  code={spawnCode}
+  steps={[
+    { line: [10, 11, 12], title: { en: 'The runtime starts', bn: 'Runtime চালু' }, note: { en: '#[tokio::main] builds the runtime and starts polling main. start records the time.', bn: '#[tokio::main] runtime বানিয়ে main poll করা শুরু করে। start সময়টা লিখে রাখে।' }, stack: [{ fn: 'main (task)', vars: [{ name: 'start', type: 'Instant', value: 't = 0', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['(none)'] }] },
+    { line: [13, 14, 15], title: { en: 'Spawn three tasks', bn: 'তিনটে task spawn' }, note: { en: 'Each spawn hands a future to the runtime and returns a JoinHandle at once. The tasks start, reach sleep(...).await and pause (Pending), each leaving a timer.', bn: 'প্রতিটা spawn একটা future runtime-কে দিয়ে সঙ্গে সঙ্গে একটা JoinHandle ফেরত দেয়। Task-গুলো শুরু হয়, sleep(...).await-এ পৌঁছে থামে (Pending), প্রত্যেকে একটা timer রেখে।' }, stack: [{ fn: 'main (task)', vars: [{ name: 'a', type: 'JoinHandle<usize>', value: 'photo', state: 'new' }, { name: 'b', type: 'JoinHandle<usize>', value: 'notes', state: 'new' }, { name: 'c', type: 'JoinHandle<usize>', value: 'song', state: 'new' }] }, { fn: 'task a: download', vars: [{ name: 'name', type: '&str', value: '"photo.jpg"' }, { name: 'ms', type: 'u64', value: '300' }] }, { fn: 'task b: download', vars: [{ name: 'name', type: '&str', value: '"notes.txt"' }, { name: 'ms', type: 'u64', value: '100' }] }, { fn: 'task c: download', vars: [{ name: 'name', type: '&str', value: '"song.mp3"' }, { name: 'ms', type: 'u64', value: '200' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['100 ms: wake b', '200 ms: wake c', '300 ms: wake a'], state: 'changed' }] },
+    { line: 16, title: { en: 'main waits for a', bn: 'main a-র অপেক্ষায়' }, tone: 'warn', note: { en: 'a.await is Pending, so main pauses too. All four tasks are waiting; the worker threads sleep. Nothing spins.', bn: 'a.await Pending, তাই main-ও থামে। চারটে task-ই অপেক্ষায়; worker thread-গুলো ঘুমায়। কিছুই ঘোরে না।' } },
+    { line: [5, 6, 7], title: { en: 't = 100 ms: b wakes', bn: 't = 100 ms: b জাগে' }, tone: 'ok', note: { en: 'The timer rings b\'s waker. Tokio polls task b, which prints and returns 900. Its result waits in handle b.', bn: 'Timer b-র waker বাজায়। Tokio task b poll করে, সে print করে 900 ফেরত দেয়। তার ফল handle b-তে অপেক্ষা করে।' }, stack: [{ fn: 'main (task)', vars: [{ name: 'a', type: 'JoinHandle<usize>', value: 'photo' }, { name: 'b', type: 'JoinHandle<usize>', value: 'done: 900', state: 'changed' }, { name: 'c', type: 'JoinHandle<usize>', value: 'song' }] }, { fn: 'task a: download', vars: [{ name: 'ms', type: 'u64', value: '300' }] }, { fn: 'task c: download', vars: [{ name: 'ms', type: 'u64', value: '200' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['200 ms: wake c', '300 ms: wake a'], state: 'changed' }], print: 'notes.txt finished after 100 ms\n' },
+    { line: [5, 6, 7], title: { en: 't = 200 ms: c wakes', bn: 't = 200 ms: c জাগে' }, tone: 'ok', note: { en: 'Same for c: it prints and returns 800 (the name has 8 bytes).', bn: 'c-র বেলাতেও তাই: print করে 800 ফেরত দেয় (নামটা 8 byte)।' }, stack: [{ fn: 'main (task)', vars: [{ name: 'a', type: 'JoinHandle<usize>', value: 'photo' }, { name: 'b', type: 'JoinHandle<usize>', value: 'done: 900' }, { name: 'c', type: 'JoinHandle<usize>', value: 'done: 800', state: 'changed' }] }, { fn: 'task a: download', vars: [{ name: 'ms', type: 'u64', value: '300' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['300 ms: wake a'], state: 'changed' }], print: 'song.mp3 finished after 200 ms\n' },
+    { line: [5, 6, 7, 16], title: { en: 't = 300 ms: a wakes', bn: 't = 300 ms: a জাগে' }, tone: 'ok', note: { en: 'a finishes with 900. Its handle wakes main. b.await and c.await are ready at once, so total = 900 + 900 + 800.', bn: 'a 900 দিয়ে শেষ হয়। তার handle main-কে জাগায়। b.await আর c.await সঙ্গে সঙ্গে তৈরি, তাই total = 900 + 900 + 800।' }, stack: [{ fn: 'main (task)', vars: [{ name: 'start', type: 'Instant', value: 't = 0' }, { name: 'total', type: 'usize', value: '2600', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['(none)'] }], print: 'photo.jpg finished after 300 ms\n' },
+    { line: [17, 18], tone: 'ok', note: { en: 'Only 0.3 s in total: the three waits overlapped.', bn: 'মোট মাত্র 0.3 s: তিনটে অপেক্ষা একসাথে চলেছে।' }, print: 'total bytes: 2600\ntook about 0.3 s\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The rules of `tokio::spawn`:
+
+- The task starts running **in the background right away**, even if you never await its handle. (If `main` ends first, the runtime shuts down and unfinished tasks are dropped.)
+- `handle.await` gives a `Result<T, JoinError>`. It is `Err` only if the task **panicked** or was **cancelled** (lesson 41). `.unwrap()` is fine while learning.
+- The output order here (notes, song, photo) is set by the **sleep times**, not by the spawn order. With equal times, the order would be unpredictable, just like threads.
+
+And here is why async exists. Ten thousand tasks, each sleeping one second:
+
+</En>
+<Bn>
+
+`tokio::spawn`-এর নিয়ম:
+
+- Task **সঙ্গে সঙ্গে পেছনে চলতে শুরু করে**, তার handle কখনো await না করলেও। (`main` আগে শেষ হলে runtime বন্ধ হয়, আর অসমাপ্ত task-গুলো drop হয়।)
+- `handle.await` দেয় একটা `Result<T, JoinError>`। এটা `Err` শুধু যদি task **panic** করে বা **বাতিল** হয় (lesson 41)। শেখার সময় `.unwrap()` ঠিক আছে।
+- এখানে output-এর ক্রম (notes, song, photo) ঠিক করে **sleep-এর সময়**, spawn-এর ক্রম নয়। সময় সমান হলে ক্রম আগে থেকে বলা যেত না, thread-এর মতোই।
+
+আর এই কারণেই async আছে। দশ হাজার task, প্রত্যেকে এক সেকেন্ড ঘুমায়:
+
+</Bn>
+
+```rust
+use std::time::{Duration, Instant};
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let mut handles = Vec::new();
+    for i in 0..10_000u64 {
+        handles.push(tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            i
+        }));
+    }
+    let mut sum = 0;
+    for h in handles {
+        sum += h.await.unwrap();
+    }
+    println!("sum = {sum}");
+    println!("10000 tasks took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+```text
+sum = 49995000
+10000 tasks took about 1.0 s
+```
+
+<En>
+
+`async move { ... }` is an **async block**: like a closure, but it produces a future. `move` gives each block its own copy of `i`. Ten thousand sleeping tasks cost only a little memory, and they all finish together after about one second. Ten thousand threads would need about 20 GB of reserved stack space.
+
+</En>
+<Bn>
+
+`async move { ... }` একটা **async block**: closure-এর মতো, কিন্তু একটা future বানায়। `move` প্রতিটা block-কে `i`-এর নিজস্ব একটা copy দেয়। দশ হাজার ঘুমন্ত task-এর খরচ সামান্য memory, আর মোটামুটি এক সেকেন্ড পরে সবাই একসাথে শেষ হয়। দশ হাজার thread-এর লাগত প্রায় 20 GB সংরক্ষিত stack জায়গা।
+
+</Bn>
+
+<H2 id="blocking" en="The golden rule: never block the runtime" bn="সোনালি নিয়ম: runtime-কে কখনো block করবেন না" />
+
+<En>
+
+A task only gives the thread back at an `.await` that is `Pending`. Code that **blocks** (stops the whole thread) without an `.await` holds the thread hostage, and every other task on that thread freezes. `std::thread::sleep` is the classic example. Watch two tasks on a single-thread runtime:
+
+</En>
+<Bn>
+
+একটা task thread ফেরত দেয় শুধু এমন `.await`-এ যা `Pending`। যে code `.await` ছাড়াই **block** করে (পুরো thread থামায়), সে thread-টাকে জিম্মি করে রাখে, আর ওই thread-এর অন্য সব task জমে যায়। এর ক্লাসিক উদাহরণ `std::thread::sleep`। একটা single-thread runtime-এ দুটো task দেখুন:
+
+</Bn>
+
+```rust
+use std::time::{Duration, Instant};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let start = Instant::now();
+    let a = tokio::spawn(async {
+        std::thread::sleep(Duration::from_millis(500)); // blocks the thread!
+        println!("a done");
+    });
+    let b = tokio::spawn(async {
+        std::thread::sleep(Duration::from_millis(500)); // blocks the thread!
+        println!("b done");
+    });
+    a.await.unwrap();
+    b.await.unwrap();
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+```text
+a done
+b done
+took about 1.0 s
+```
+
+<En>
+
+1.0 s, not 0.5 s: the two "concurrent" tasks ran one after the other, because each one froze the only thread. Change both lines to `tokio::time::sleep(Duration::from_millis(500)).await;` and it takes about 0.5 s. On the default multi-thread runtime the damage is hidden until you have more blocking tasks than cores, which makes this bug sneaky.
+
+What counts as blocking: `std::thread::sleep`, `std::fs` and `std::net` calls, waiting on a `std::sync::mpsc` receiver, and long CPU-heavy loops. For each there is a fix:
+
+</En>
+<Bn>
+
+0.5 s নয়, 1.0 s: দুটো "concurrent" task একটার পর একটা চলেছে, কারণ প্রত্যেকে একমাত্র thread-টাকে জমিয়ে রেখেছিল। দুটো লাইনই বদলে `tokio::time::sleep(Duration::from_millis(500)).await;` করুন, তাহলে লাগবে মোটামুটি 0.5 s। Default multi-thread runtime-এ এই ক্ষতি লুকিয়ে থাকে যতক্ষণ না core-এর চেয়ে বেশি blocking task হয়, তাই এই bug চালাক।
+
+Blocking বলে যা গোনা হয়: `std::thread::sleep`, `std::fs` আর `std::net`-এর call, `std::sync::mpsc` receiver-এর অপেক্ষা, আর লম্বা CPU-ভারী loop। প্রতিটার একটা সমাধান আছে:
+
+</Bn>
+
+<Figure caption={{ en: 'Blocking call, and what to use instead inside async code.', bn: 'Blocking call, আর async code-এ তার বদলে কী ব্যবহার করবেন।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Blocks the thread', bn: 'Thread আটকায়' },
+      tag: 'std',
+      tone: 'bad',
+      points: [
+        { en: 'std::thread::sleep(d)', bn: 'std::thread::sleep(d)' },
+        { en: 'std::fs::read_to_string(p)', bn: 'std::fs::read_to_string(p)' },
+        { en: 'std::net::TcpStream::connect(a)', bn: 'std::net::TcpStream::connect(a)' },
+        { en: 'A heavy loop (say, counting primes)', bn: 'একটা ভারী loop (ধরুন, prime গোনা)' },
+      ],
+    },
+    {
+      title: { en: 'Async-friendly', bn: 'Async-বান্ধব' },
+      tag: 'tokio',
+      tone: 'good',
+      points: [
+        { en: 'tokio::time::sleep(d).await', bn: 'tokio::time::sleep(d).await' },
+        { en: 'tokio::fs::read_to_string(p).await', bn: 'tokio::fs::read_to_string(p).await' },
+        { en: 'tokio::net::TcpStream::connect(a).await', bn: 'tokio::net::TcpStream::connect(a).await' },
+        { en: 'tokio::task::spawn_blocking(|| ...)', bn: 'tokio::task::spawn_blocking(|| ...)' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+`spawn_blocking` runs a normal closure on a **separate pool of threads** kept for blocking work, and gives you a handle you can `.await`. The async workers stay free:
+
+</En>
+<Bn>
+
+`spawn_blocking` একটা সাধারণ closure চালায় blocking কাজের জন্য রাখা **আলাদা একদল thread**-এ, আর একটা handle দেয় যা `.await` করা যায়। Async worker-গুলো মুক্ত থাকে:
+
+</Bn>
+
+```rust
+fn count_primes(limit: u32) -> u32 {
+    (2..limit)
+        .filter(|&n| (2..).take_while(|d| d * d <= n).all(|d| n % d != 0))
+        .count() as u32
+}
+
+#[tokio::main]
+async fn main() {
+    let handle = tokio::task::spawn_blocking(|| count_primes(100_000));
+    println!("counting on a blocking thread...");
+    let primes = handle.await.unwrap();
+    println!("primes below 100000: {primes}");
+}
+```
+
+```text
+counting on a blocking thread...
+primes below 100000: 9592
+```
+
+<H2 id="send" en="Rules for spawned tasks: move and Send" bn="Spawn করা task-এর নিয়ম: move আর Send" />
+
+<En>
+
+A spawned task may outlive the function that spawned it, and it may move between worker threads at any `.await`. So, exactly like `thread::spawn` (lessons 36 and 38):
+
+- It must **own** its data (`'static`). Borrowing a local variable gives error E0373, `async block may outlive the current function, but it borrows name`, and the compiler suggests the fix: `async move`.
+- Everything it holds **across an `.await`** must be `Send`. An `Rc` (lesson 33) kept across an await fails: `future cannot be sent between threads safely`, with the note `` has type `Rc<String>` which is not `Send` ``. Use `Arc` instead, or make sure the `Rc` is dropped before the `.await`.
+
+</En>
+<Bn>
+
+একটা spawn করা task যে function তাকে spawn করেছে তার চেয়ে বেশি বাঁচতে পারে, আর যেকোনো `.await`-এ worker thread বদলাতে পারে। তাই ঠিক `thread::spawn`-এর মতো (lesson 36 আর 38):
+
+- তাকে নিজের data-র **মালিক** হতে হবে (`'static`)। একটা local variable ধার করলে error E0373 আসে, `async block may outlive the current function, but it borrows name`, আর compiler সমাধানও বলে দেয়: `async move`।
+- **একটা `.await` পার করে** সে যা ধরে রাখে সব `Send` হতে হবে। একটা `Rc` (lesson 33) await পার করে রাখলে ব্যর্থ হয়: `future cannot be sent between threads safely`, সাথে note `` has type `Rc<String>` which is not `Send` ``। বদলে `Arc` নিন, বা নিশ্চিত করুন `.await`-এর আগেই `Rc` drop হয়ে যায়।
+
+</Bn>
+
+<H2 id="io" en="Async files and networking" bn="Async file আর networking" />
+
+<En>
+
+Tokio mirrors the standard library's I/O with async versions: `tokio::fs` for files, `tokio::net` for TCP and UDP. The names are almost the same; you just add `.await`. Errors work exactly like lesson 17: `?` in a `main` that returns `std::io::Result<()>`.
+
+</En>
+<Bn>
+
+Tokio standard library-র I/O-র async সংস্করণ দেয়: file-এর জন্য `tokio::fs`, TCP আর UDP-র জন্য `tokio::net`। নামগুলো প্রায় একই; শুধু `.await` যোগ করবেন। Error ঠিক lesson 17-এর মতো কাজ করে: `std::io::Result<()>` ফেরত দেওয়া `main`-এ `?`।
+
+</Bn>
+
+```rust
+use tokio::fs;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    fs::write("marks.txt", "85\n72\n40\n").await?;
+    let text = fs::read_to_string("marks.txt").await?;
+    let marks: Vec<u32> = text.lines().map(|l| l.parse().unwrap()).collect();
+    let total: u32 = marks.iter().sum();
+    println!("{} marks, total {total}", marks.len());
+    fs::remove_file("marks.txt").await?;
+    Ok(())
+}
+```
+
+```text
+3 marks, total 197
+```
+
+<En>
+
+Where async truly shines is the network: a server that accepts thousands of connections and spawns one cheap task for each. You will build one in exercise 3, and a full web API in lesson 44.
+
+</En>
+<Bn>
+
+Async সত্যিই উজ্জ্বল network-এ: এমন server যা হাজারো connection নেয় আর প্রতিটার জন্য একটা সস্তা task spawn করে। Exercise 3-এ একটা বানাবেন, আর lesson 44-এ পুরো একটা web API।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Blocking inside a task**: `std::thread::sleep`, `std::fs`, or a long loop. Use the Tokio version or `spawn_blocking`.
+- **Awaiting one by one and expecting speed.** `a().await; b().await;` runs `b` after `a`. Spawn them (or use `join`, lesson 41).
+- **Forgetting `move`** in `tokio::spawn(async { ... })` when the block uses local variables: E0373.
+- **Holding an `Rc` or a `RefCell` borrow across `.await`** in a spawned task: the future is not `Send`.
+- **Letting `main` end too early.** Spawned tasks are dropped when `main` returns. Await their handles if you need them to finish.
+- **Forgetting the feature.** Without `features = ["full"]` (or the specific ones like `macros`, `rt-multi-thread`, `time`), `#[tokio::main]` or `tokio::time` will not be found.
+
+</En>
+<Bn>
+
+- **Task-এর ভেতরে block করা**: `std::thread::sleep`, `std::fs`, বা লম্বা loop। Tokio-র সংস্করণ বা `spawn_blocking` নিন।
+- **একটা একটা করে await করে গতি আশা করা।** `a().await; b().await;` `a`-র পরে `b` চালায়। এদের spawn করুন (বা `join` ব্যবহার করুন, lesson 41)।
+- **`move` ভুলে যাওয়া** `tokio::spawn(async { ... })`-এ, যখন block local variable ব্যবহার করে: E0373।
+- **Spawn করা task-এ `.await` পার করে `Rc` বা `RefCell` borrow ধরে রাখা**: future তখন `Send` নয়।
+- **`main`-কে খুব আগে শেষ হতে দেওয়া।** `main` return করলে spawn করা task drop হয়। শেষ হওয়া দরকার হলে তাদের handle await করুন।
+- **Feature ভুলে যাওয়া।** `features = ["full"]` (বা নির্দিষ্টগুলো যেমন `macros`, `rt-multi-thread`, `time`) ছাড়া `#[tokio::main]` বা `tokio::time` খুঁজে পাওয়া যাবে না।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<En>
+
+Use one Cargo project with `tokio = { version = "1", features = ["full"] }` for all three.
+
+</En>
+<Bn>
+
+তিনটের জন্যই `tokio = { version = "1", features = ["full"] }`-সহ একটা Cargo project ব্যবহার করুন।
+
+</Bn>
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Run the two-task program from "The golden rule" section. It prints `took about 1.0 s`. Change it so it takes about 0.5 s, still on the `current_thread` runtime.
+
+</En>
+<Bn>
+
+"সোনালি নিয়ম" অংশের দুই-task-এর program-টা চালান। এটা print করে `took about 1.0 s`। এমনভাবে বদলান যাতে মোটামুটি 0.5 s লাগে, এখনো `current_thread` runtime-এই।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::time::{Duration, Instant};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let start = Instant::now();
+    let a = tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        println!("a done");
+    });
+    let b = tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        println!("b done");
+    });
+    a.await.unwrap();
+    b.await.unwrap();
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+<En>
+
+`tokio::time::sleep(...).await` is `Pending` while it waits, so the single thread switches to the other task. Both sleeps overlap: about 0.5 s. One thread, two tasks, real concurrency.
+
+</En>
+<Bn>
+
+`tokio::time::sleep(...).await` অপেক্ষার সময় `Pending`, তাই একমাত্র thread অন্য task-এ চলে যায়। দুটো ঘুম একসাথে চলে: মোটামুটি 0.5 s। এক thread, দুই task, সত্যিকারের concurrency।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+For each roll number from 1 to 5, spawn a task that "looks up" the student by sleeping `roll * 50` ms and then returns `roll * roll`. Keep the handles in a `Vec`, await them all, and print `sum of squares = 55`. The whole program should take about 250 ms, not 750 ms.
+
+</En>
+<Bn>
+
+1 থেকে 5 পর্যন্ত প্রতিটা roll number-এর জন্য একটা task spawn করুন, যা `roll * 50` ms ঘুমিয়ে ছাত্রটাকে "খুঁজে" `roll * roll` ফেরত দেয়। Handle-গুলো একটা `Vec`-এ রাখুন, সবগুলো await করুন, আর print করুন `sum of squares = 55`। পুরো program-এ মোটামুটি 250 ms লাগা উচিত, 750 ms নয়।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::time::Duration;
+use tokio::time::sleep;
+
+#[tokio::main]
+async fn main() {
+    let mut handles = Vec::new();
+    for roll in 1..=5u64 {
+        handles.push(tokio::spawn(async move {
+            sleep(Duration::from_millis(roll * 50)).await;
+            roll * roll
+        }));
+    }
+    let mut sum = 0;
+    for h in handles {
+        sum += h.await.unwrap();
+    }
+    println!("sum of squares = {sum}");
+}
+```
+
+<En>
+
+1 + 4 + 9 + 16 + 25 = 55. All five tasks sleep at the same time, so the total is the longest sleep (250 ms), not the sum (750 ms). Awaiting the handles in order is fine: by the time the slow one is done, the others are waiting with their results.
+
+</En>
+<Bn>
+
+1 + 4 + 9 + 16 + 25 = 55। পাঁচটা task-ই একসাথে ঘুমায়, তাই মোট সময় সবচেয়ে লম্বা ঘুম (250 ms), যোগফল (750 ms) নয়। Handle-গুলো ক্রমে await করা ঠিক আছে: ধীরটা শেষ হতে হতে বাকিরা ফল নিয়ে অপেক্ষা করছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Build a tiny TCP **shouting server** and a client in one program. The server listens on `127.0.0.1:0` (port 0 means "any free port"), and for each connection spawns a task that reads lines and writes each one back in UPPERCASE. The client connects, sends `hello tokio` and `async is fun`, and prints each reply.
+
+</En>
+<Bn>
+
+একটা program-এ ছোট্ট একটা TCP **চিৎকার-server** আর একটা client বানান। Server `127.0.0.1:0`-এ শোনে (port 0 মানে "যেকোনো খালি port"), আর প্রতিটা connection-এর জন্য একটা task spawn করে, যা লাইন পড়ে প্রতিটা UPPERCASE করে ফেরত লেখে। Client connect করে, পাঠায় `hello tokio` আর `async is fun`, আর প্রতিটা উত্তর print করে।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+`TcpListener::bind(...).await?`, then `listener.local_addr()?` tells the client where to connect. `socket.into_split()` gives a read half and a write half. Wrap the read half in `BufReader::new(...).lines()` and call `next_line().await`. Writing needs the trait `AsyncWriteExt` in scope, reading lines needs `AsyncBufReadExt`.
+
+</En>
+<Bn>
+
+`TcpListener::bind(...).await?`, তারপর `listener.local_addr()?` client-কে বলে কোথায় connect করতে হবে। `socket.into_split()` একটা read half আর একটা write half দেয়। Read half-কে `BufReader::new(...).lines()`-এ মুড়ে `next_line().await` ডাকুন। লেখার জন্য `AsyncWriteExt` trait scope-এ লাগবে, লাইন পড়তে লাগবে `AsyncBufReadExt`।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+
+    tokio::spawn(async move {
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (read_half, mut write_half) = socket.into_split();
+                let mut lines = BufReader::new(read_half).lines();
+                while let Some(line) = lines.next_line().await.unwrap() {
+                    let reply = format!("{}\n", line.to_uppercase());
+                    write_half.write_all(reply.as_bytes()).await.unwrap();
+                }
+            });
+        }
+    });
+
+    let stream = TcpStream::connect(addr).await?;
+    let (read_half, mut write_half) = stream.into_split();
+    let mut replies = BufReader::new(read_half).lines();
+    for msg in ["hello tokio", "async is fun"] {
+        write_half.write_all(format!("{msg}\n").as_bytes()).await?;
+        let reply = replies.next_line().await?.unwrap();
+        println!("sent {msg:?}, got {reply:?}");
+    }
+    Ok(())
+}
+```
+
+```text
+sent "hello tokio", got "HELLO TOKIO"
+sent "async is fun", got "ASYNC IS FUN"
+```
+
+<En>
+
+Three kinds of task run here: the **accept loop** (waits for new connections), one **connection task** per client (waits for lines), and `main` as the **client**. Each spends nearly all its time `Pending` on the network, which is exactly the work async is made for. `next_line()` returns `Ok(None)` when the other side closes, which ends the `while let`. The `.unwrap()`s inside the server are for brevity; a real server would log the error and close only that connection.
+
+</En>
+<Bn>
+
+এখানে তিন ধরনের task চলে: **accept loop** (নতুন connection-এর অপেক্ষা করে), প্রতিটা client-এর জন্য একটা **connection task** (লাইনের অপেক্ষা করে), আর **client** হিসেবে `main`। প্রত্যেকে প্রায় পুরো সময়টা network-এর জন্য `Pending` থাকে, ঠিক যে কাজের জন্য async বানানো। অন্য পাশ বন্ধ হলে `next_line()` ফেরত দেয় `Ok(None)`, যা `while let` শেষ করে। Server-এর ভেতরের `.unwrap()`-গুলো সংক্ষেপের জন্য; আসল server error log করে শুধু ওই connection বন্ধ করত।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizBorrowFail}
+  options={[
+    { en: 'The spawned task borrows name but may outlive main: it needs async move', bn: 'Spawn করা task name ধার করে কিন্তু main-এর চেয়ে বেশি বাঁচতে পারে: async move লাগবে' },
+    { en: 'println! cannot be used inside an async block', bn: 'Async block-এর ভেতরে println! ব্যবহার করা যায় না' },
+    { en: 'handle.await must not be unwrapped', bn: 'handle.await-কে unwrap করা চলবে না' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0373. Like thread::spawn, tokio::spawn needs a \'static future, so the task must own its data. async move moves name into the task.', bn: 'Error E0373। thread::spawn-এর মতো tokio::spawn-এর একটা \'static future লাগে, তাই task-কে নিজের data-র মালিক হতে হবে। async move name-কে task-এ move করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Three tasks each sleep 1 second with tokio::time::sleep, spawned together. About how long until all are done?', bn: 'একসাথে spawn করা তিনটে task প্রত্যেকে tokio::time::sleep দিয়ে 1 সেকেন্ড ঘুমায়। সবার শেষ হতে মোটামুটি কত সময়?' }}
+  options={[
+    { en: 'About 1 second', bn: 'মোটামুটি 1 সেকেন্ড' },
+    { en: 'About 3 seconds', bn: 'মোটামুটি 3 সেকেন্ড' },
+    { en: 'It depends on the number of CPU cores', bn: 'CPU core-এর সংখ্যার ওপর নির্ভর করে' },
+  ]}
+  answer={0}
+  why={{ en: 'Sleeping tasks are Pending and use no thread, so the waits overlap, even on a single thread. With std::thread::sleep on a current_thread runtime it would be 3 seconds.', bn: 'ঘুমন্ত task Pending থাকে আর কোনো thread দখল করে না, তাই অপেক্ষাগুলো একসাথে চলে, এক thread-এও। current_thread runtime-এ std::thread::sleep দিলে লাগত 3 সেকেন্ড।' }}
+/>
+
+<Quiz
+  q={{ en: 'You must call a slow function that does heavy math and has no .await. Where should it run?', bn: 'এমন একটা ধীর function ডাকতে হবে যা ভারী অঙ্ক করে আর যাতে কোনো .await নেই। এটা কোথায় চলা উচিত?' }}
+  options={[
+    { en: 'In tokio::task::spawn_blocking, then await its handle', bn: 'tokio::task::spawn_blocking-এ, তারপর তার handle await করা' },
+    { en: 'Directly inside the async fn; Tokio will pause it automatically', bn: 'সরাসরি async fn-এর ভেতরে; Tokio নিজে থেকে থামাবে' },
+    { en: 'Inside tokio::spawn so it gets its own thread', bn: 'tokio::spawn-এর ভেতরে, যাতে নিজের thread পায়' },
+  ]}
+  answer={0}
+  why={{ en: 'Tokio can only switch tasks at an .await. Code with no .await blocks its worker. spawn_blocking moves it to a separate thread pool made for that.', bn: 'Tokio task বদলাতে পারে শুধু একটা .await-এ। .await ছাড়া code তার worker আটকায়। spawn_blocking একে সেই কাজের জন্য বানানো আলাদা thread pool-এ সরায়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Add Tokio with `cargo add tokio --features full`, and write `#[tokio::main] async fn main()`. The macro starts a runtime and runs `main` on it.
+- `.await` in sequence means one after another. `tokio::spawn` starts a task in the background and returns a `JoinHandle`; `handle.await` gives `Result<T, JoinError>`.
+- Tasks are cheap: 10,000 sleeping tasks finish together in about a second.
+- **Never block the runtime.** Use `tokio::time::sleep`, `tokio::fs`, `tokio::net`, and `spawn_blocking` for heavy or blocking work.
+- Spawned tasks follow the thread rules: `async move` to own data, and only `Send` values (like `Arc`, not `Rc`) across `.await`.
+
+</En>
+<Bn>
+
+- `cargo add tokio --features full` দিয়ে Tokio যোগ করুন, আর লিখুন `#[tokio::main] async fn main()`। Macro একটা runtime চালু করে তার ওপর `main` চালায়।
+- পরপর `.await` মানে একটার পর একটা। `tokio::spawn` পেছনে একটা task চালু করে একটা `JoinHandle` ফেরত দেয়; `handle.await` দেয় `Result<T, JoinError>`।
+- Task সস্তা: 10,000টা ঘুমন্ত task মোটামুটি এক সেকেন্ডে একসাথে শেষ হয়।
+- **Runtime-কে কখনো block করবেন না।** `tokio::time::sleep`, `tokio::fs`, `tokio::net` নিন, আর ভারী বা blocking কাজে `spawn_blocking`।
+- Spawn করা task thread-এর নিয়ম মানে: data-র মালিক হতে `async move`, আর `.await` পার করে শুধু `Send` value (যেমন `Arc`, `Rc` নয়)।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** async patterns. You will wait for several futures at once with `join!`, race them with `select!`, add timeouts, cancel tasks, pass messages with Tokio channels, and learn the pitfalls that catch everyone at least once.
+
+</En>
+<Bn>
+
+**পরের lesson:** async pattern। `join!` দিয়ে একসাথে কয়েকটা future-এর অপেক্ষা করবেন, `select!` দিয়ে তাদের দৌড় করাবেন, timeout যোগ করবেন, task বাতিল করবেন, Tokio channel দিয়ে বার্তা পাঠাবেন, আর এমন ফাঁদগুলো শিখবেন যাতে সবাই অন্তত একবার পড়ে।
+
+</Bn>

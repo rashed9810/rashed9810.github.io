@@ -20,7 +20,7 @@ import Quiz from '../../components/learn/rust/Quiz.astro';
 import Exercise from '../../components/learn/rust/Exercise.astro';
 import Reveal from '../../components/learn/rust/Reveal.astro';
 
-export const tasteCode = `fn main() {
+export const tasteFail = `fn main() {
     let name = String::from("Rina"); // {on the heap|থাকে heap-এ}
     let greeting = name;             // {ownership moves|ownership সরে গেল}
     println!("{name}");              // {name again?|আবার name?}
@@ -268,7 +268,7 @@ You do not need to understand every word of the code below yet. Just watch what 
 <Figure caption={{ en: 'Rust refuses to compile a program that would use data it no longer owns.', bn: 'যে data আর নিজের নয়, সেটা ব্যবহার করতে চাইলে Rust program-টা compile-ই করে না।' }} hint={{ en: 'Use Next and Previous, or the arrow keys after clicking the figure.', bn: 'Next আর Previous চাপুন, বা figure-এ click করে arrow key ব্যবহার করুন।' }}>
 <CodeTrace
   file="src/main.rs"
-  code={tasteCode}
+  code={tasteFail}
   steps={[
     {
       line: 1,

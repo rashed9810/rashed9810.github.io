@@ -1,0 +1,632 @@
+---
+title: 'Message passing with channels'
+titleBn: 'Channel দিয়ে বার্তা পাঠানো'
+summary: 'Instead of sharing data, threads can send it to each other through a channel, like dropping letters into a post box. Learn mpsc::channel, send and recv, how a receiver knows the channel is closed, many senders with clone, why sending moves ownership, and how to build pipelines and fan-in workers.'
+summaryBn: 'Data ভাগ না করে thread-গুলো একটা channel দিয়ে একে অপরকে data পাঠাতে পারে, ডাকবাক্সে চিঠি ফেলার মতো। mpsc::channel, send আর recv, receiver কীভাবে বোঝে channel বন্ধ, clone দিয়ে অনেক sender, send কেন ownership move করে, আর কীভাবে pipeline আর fan-in worker বানাবেন, সব শিখবেন।'
+description: 'Rust channels for beginners in English and Bangla: std::sync::mpsc, send and recv, iterating a receiver, when a channel closes, multiple producers with tx.clone(), ownership moving through send (E0382), try_recv, a two-stage pipeline, and collecting results from worker threads, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const chanCode = `use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for notice in ["Exam on Sunday", "Bring a pencil", "Results on Friday"] {
+            tx.send(notice.to_string()).unwrap();
+        }
+    });
+    for msg in rx {
+        println!("got: {msg}");
+    }
+    println!("channel closed");
+}`;
+
+export const quizSendFail = `use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let s = String::from("hello");
+        tx.send(s).unwrap();
+        println!("{s}");
+    });
+    println!("{}", rx.recv().unwrap());
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **channel** is: a one-way pipe between threads
+- **`mpsc::channel()`**, `tx.send(value)` and `rx.recv()`
+- Looping over a receiver, and how it knows the channel is **closed**
+- **Many senders** with `tx.clone()` (the "mp" in mpsc)
+- Why **sending moves** the value to the other thread
+- Two common designs: a **pipeline** and **fan-in** from worker threads
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Channel** কী: thread-এর মধ্যে এক দিকের একটা নল
+- **`mpsc::channel()`**, `tx.send(value)` আর `rx.recv()`
+- একটা receiver-এর ওপর loop, আর সে কীভাবে বোঝে channel **বন্ধ**
+- `tx.clone()` দিয়ে **অনেক sender** (mpsc-এর "mp")
+- **Send করলে** value কেন অন্য thread-এ **move** হয়
+- দুটো প্রচলিত design: **pipeline** আর worker thread থেকে **fan-in**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 36, the only way to get data out of a thread was its return value through `join`, once, at the very end. Channels let threads talk **while they run**. And they use ownership (lesson 9) in a lovely way: sending a value **moves** it, so the sender cannot touch it any more, and two threads can never fight over the same data.
+
+</En>
+<Bn>
+
+Lesson 36-এ একটা thread থেকে data বের করার একমাত্র উপায় ছিল `join`-এর মাধ্যমে তার return value, একবার, একেবারে শেষে। Channel thread-গুলোকে **চলতে চলতেই** কথা বলতে দেয়। আর এরা ownership (lesson 9) দারুণভাবে ব্যবহার করে: একটা value send করা মানে **move** করা, তাই sender আর সেটা ছুঁতে পারে না, আর দুটো thread কখনো একই data নিয়ে টানাটানি করতে পারে না।
+
+</Bn>
+</Note>
+
+<H2 id="channel" en="A pipe between threads" bn="Thread-এর মধ্যে একটা নল" />
+
+<Note kind="analogy">
+<En>
+
+A channel is a **post box**. Anyone with a key to the slot (a **sender**, `tx`) can drop letters in. Only one person has the key to open the box (the **receiver**, `rx`), and takes the letters out in the order they arrived. Once a letter is posted, it is no longer in the sender's hand. And when every slot key has been thrown away and the box is empty, the receiver knows no more letters will ever come.
+
+</En>
+<Bn>
+
+Channel হলো একটা **ডাকবাক্স**। ফাটলের চাবি (একজন **sender**, `tx`) যার আছে, সে-ই চিঠি ফেলতে পারে। বাক্স খোলার চাবি আছে মাত্র একজনের (**receiver**, `rx`), যে চিঠিগুলো আসার ক্রমে বের করে। একবার চিঠি পোস্ট হলে তা আর sender-এর হাতে থাকে না। আর ফাটলের সব চাবি ফেলে দেওয়া হলে আর বাক্স খালি হলে receiver বোঝে আর কোনো চিঠি আসবে না।
+
+</Bn>
+</Note>
+
+<En>
+
+`mpsc` stands for **multiple producer, single consumer**: many senders, one receiver. `mpsc::channel()` returns a pair `(tx, rx)`. The type of message is inferred from the first `send`.
+
+</En>
+<Bn>
+
+`mpsc` মানে **multiple producer, single consumer**: অনেক sender, একজন receiver। `mpsc::channel()` একটা জোড়া ফেরত দেয় `(tx, rx)`। বার্তার type অনুমান হয় প্রথম `send` থেকে।
+
+</Bn>
+
+<Figure caption={{ en: 'A sender thread posts three notices; main receives them in order.', bn: 'একটা sender thread তিনটে notice পোস্ট করে; main সেগুলো ক্রমানুসারে পায়।' }} hint={{ en: 'The channel is a queue on the heap between the two threads.', bn: 'Channel হলো দুটো thread-এর মাঝে heap-এর একটা সারি।' }}>
+<CodeTrace
+  code={chanCode}
+  steps={[
+    { line: 5, title: 'mpsc::channel()', note: { en: 'A new, empty channel. tx is the sending end, rx the receiving end.', bn: 'নতুন, খালি একটা channel। tx পাঠানোর মাথা, rx পাওয়ার মাথা।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'tx', type: 'Sender<String>', value: 'end', to: 'h1', state: 'new' }, { name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['(empty)'], state: 'new' }] },
+    { line: [6, 10], title: { en: 'tx moves to the thread', bn: 'tx thread-এ move হয়' }, note: { en: 'move gives the sender to the new thread. main keeps only rx.', bn: 'move sender-টা নতুন thread-কে দেয়। main রাখে শুধু rx।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'tx', type: 'Sender<String>', value: 'moved', state: 'dead' }, { name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }] }, { fn: 'closure (thread 2)', vars: [{ name: 'tx', type: 'Sender<String>', value: 'end', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['(empty)'] }] },
+    { line: [7, 8], title: 'send', note: { en: 'Each send moves a String into the queue. send never waits: this channel has no size limit.', bn: 'প্রতিটা send একটা String সারিতে move করে। send কখনো অপেক্ষা করে না: এই channel-এর আকারের সীমা নেই।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }] }, { fn: 'closure (thread 2)', vars: [{ name: 'tx', type: 'Sender<String>', value: 'end', to: 'h1' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['Exam on Sunday', 'Bring a pencil'], state: 'changed' }] },
+    { line: [11, 12], title: { en: 'for msg in rx', bn: 'for msg in rx' }, tone: 'ok', note: { en: 'Each turn of the loop waits (blocks) until a message arrives, then takes the oldest one out.', bn: 'Loop-এর প্রতিটা পাক একটা বার্তা না আসা পর্যন্ত অপেক্ষা করে (block), তারপর সবচেয়ে পুরোনোটা বের করে।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }, { name: 'msg', type: 'String', value: '"Exam on Sunday"', state: 'new' }] }, { fn: 'closure (thread 2)', vars: [{ name: 'tx', type: 'Sender<String>', value: 'end', to: 'h1' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['Bring a pencil', 'Results on Friday'], state: 'changed' }], print: 'got: Exam on Sunday\n' },
+    { line: [9, 10], title: { en: 'Sender finishes', bn: 'Sender শেষ' }, note: { en: 'Thread 2 has sent all three and ends. Its tx is dropped: now no senders are left.', bn: 'Thread 2 তিনটেই পাঠিয়ে শেষ হয়। তার tx drop হয়: এখন আর কোনো sender বাকি নেই।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['Bring a pencil', 'Results on Friday', 'no senders'], state: 'changed' }] },
+    { line: [11, 12, 13], tone: 'ok', note: { en: 'main still receives the messages already in the queue.', bn: 'সারিতে আগে থেকে থাকা বার্তাগুলো main তবুও পায়।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['(empty)', 'no senders'] }], print: 'got: Bring a pencil\ngot: Results on Friday\n' },
+    { line: 14, title: { en: 'Closed', bn: 'বন্ধ' }, tone: 'ok', note: { en: 'Queue empty and no senders: the for loop ends by itself.', bn: 'সারি খালি আর কোনো sender নেই: for loop নিজে থেকেই শেষ হয়।' }, stack: [{ fn: 'main (main thread)', vars: [{ name: 'rx', type: 'Receiver<String>', value: 'end', to: 'h1' }] }], heap: [{ id: 'h1', label: { en: 'channel queue', bn: 'channel সারি' }, cells: ['(empty)', 'closed'] }], print: 'channel closed\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The rules in one place:
+
+- `tx.send(v)` moves `v` into the channel. It returns `Err` only if the receiver has been dropped (nobody will ever read it).
+- `rx.recv()` **waits** for the next message and returns `Ok(v)`, or `Err(RecvError)` once the channel is empty **and** every sender is gone.
+- `for msg in rx` calls `recv` again and again and stops at that `Err`: the natural way to "read until done".
+- `rx.try_recv()` never waits: it returns `Err(Empty)` right away if nothing is there.
+
+```rust
+use std::sync::mpsc;
+
+fn main() {
+    let (tx, rx) = mpsc::channel::<u32>();
+    println!("{:?}", rx.try_recv());
+    tx.send(5).unwrap();
+    println!("{:?}", rx.try_recv());
+    drop(tx);
+    println!("{:?}", rx.recv());
+}
+```
+
+This prints `Err(Empty)`, `Ok(5)`, and `Err(RecvError)`. (A channel can be used inside one thread too, as here, though that is rarely useful.)
+
+</En>
+<Bn>
+
+নিয়মগুলো এক জায়গায়:
+
+- `tx.send(v)` `v`-কে channel-এ move করে। এটা `Err` ফেরত দেয় শুধু যদি receiver drop হয়ে গিয়ে থাকে (কেউ কখনো পড়বে না)।
+- `rx.recv()` পরের বার্তার জন্য **অপেক্ষা করে** আর ফেরত দেয় `Ok(v)`, বা channel খালি **আর** প্রতিটা sender চলে গেলে `Err(RecvError)`।
+- `for msg in rx` বারবার `recv` ডাকে আর ওই `Err`-এ থামে: "শেষ পর্যন্ত পড়ো"-র স্বাভাবিক উপায়।
+- `rx.try_recv()` কখনো অপেক্ষা করে না: কিছু না থাকলে সঙ্গে সঙ্গে `Err(Empty)` ফেরত দেয়।
+
+```rust
+use std::sync::mpsc;
+
+fn main() {
+    let (tx, rx) = mpsc::channel::<u32>();
+    println!("{:?}", rx.try_recv());
+    tx.send(5).unwrap();
+    println!("{:?}", rx.try_recv());
+    drop(tx);
+    println!("{:?}", rx.recv());
+}
+```
+
+এটা print করে `Err(Empty)`, `Ok(5)`, আর `Err(RecvError)`। (এখানের মতো একটা thread-এর ভেতরেও channel ব্যবহার করা যায়, যদিও তা কদাচিৎ কাজে লাগে।)
+
+</Bn>
+
+<H2 id="many" en="Many senders" bn="অনেক sender" />
+
+<En>
+
+To let several threads send into the same channel, give each one a **clone** of the sender. Each class here reports its attendance:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    for class in [6, 7, 8] {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            tx.send(format!("class {class}: present")).unwrap();
+        });
+    }
+    drop(tx);
+    for msg in rx {
+        println!("{msg}");
+    }
+}
+```
+
+Two real runs, one after the other:
+
+```text
+class 6: present          class 7: present
+class 7: present          class 6: present
+class 8: present          class 8: present
+```
+
+Messages from **one** sender always arrive in the order sent; messages from **different** senders arrive in whatever order the threads ran. Note the `drop(tx)`: `main` still holds the original sender. Without that line the channel never closes, and the `for` loop waits forever after the last message.
+
+</En>
+<Bn>
+
+কয়েকটা thread-কে একই channel-এ পাঠাতে দিতে প্রত্যেককে sender-এর একটা **clone** দিন। এখানে প্রতিটা ক্লাস তার হাজিরা জানায়:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    for class in [6, 7, 8] {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            tx.send(format!("class {class}: present")).unwrap();
+        });
+    }
+    drop(tx);
+    for msg in rx {
+        println!("{msg}");
+    }
+}
+```
+
+পরপর দুবার আসলে চালিয়ে:
+
+```text
+class 6: present          class 7: present
+class 7: present          class 6: present
+class 8: present          class 8: present
+```
+
+**একজন** sender-এর বার্তা সবসময় পাঠানোর ক্রমেই আসে; **আলাদা** sender-এর বার্তা আসে thread-গুলো যে ক্রমে চলেছে, সেই ক্রমে। `drop(tx)` খেয়াল করুন: `main`-এর কাছে তখনো আসল sender-টা আছে। ওই লাইন ছাড়া channel কখনো বন্ধ হয় না, আর শেষ বার্তার পরে `for` loop চিরকাল অপেক্ষা করে।
+
+</Bn>
+
+<H2 id="designs" en="Two useful designs" bn="দুটো কাজের design" />
+
+<En>
+
+**A pipeline.** Each stage is a thread that receives from one channel and sends to the next, like an assembly line. Each stage can work on a new item while the next stage handles the previous one:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (marks_tx, marks_rx) = mpsc::channel();
+    let (grade_tx, grade_rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        for m in [85, 72, 40, 20] {
+            marks_tx.send(m).unwrap();
+        }
+    });
+
+    thread::spawn(move || {
+        for m in marks_rx {
+            let g = if m >= 80 { "A+" } else if m >= 33 { "pass" } else { "F" };
+            grade_tx.send(format!("{m} -> {g}")).unwrap();
+        }
+    });
+
+    for line in grade_rx {
+        println!("{line}");
+    }
+}
+```
+
+It prints `85 -> A+`, `72 -> pass`, `40 -> pass`, `20 -> F`, in order, because each stage has a single sender. When the first thread finishes, its sender drops, which ends the grader's loop, which drops the second sender, which ends `main`'s loop: the shutdown flows down the line by itself.
+
+**Fan-in.** Several workers each take a piece of the job and send their result to one shared channel; one receiver collects them. Exercise 3 builds one.
+
+</En>
+<Bn>
+
+**Pipeline।** প্রতিটা ধাপ একটা thread, যা এক channel থেকে পায় আর পরেরটায় পাঠায়, কারখানার উৎপাদন-সারির মতো। পরের ধাপ আগের item সামলানোর সময় প্রতিটা ধাপ নতুন item-এ কাজ করতে পারে:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (marks_tx, marks_rx) = mpsc::channel();
+    let (grade_tx, grade_rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        for m in [85, 72, 40, 20] {
+            marks_tx.send(m).unwrap();
+        }
+    });
+
+    thread::spawn(move || {
+        for m in marks_rx {
+            let g = if m >= 80 { "A+" } else if m >= 33 { "pass" } else { "F" };
+            grade_tx.send(format!("{m} -> {g}")).unwrap();
+        }
+    });
+
+    for line in grade_rx {
+        println!("{line}");
+    }
+}
+```
+
+এটা print করে `85 -> A+`, `72 -> pass`, `40 -> pass`, `20 -> F`, ক্রমানুসারে, কারণ প্রতিটা ধাপে sender একজনই। প্রথম thread শেষ হলে তার sender drop হয়, তাতে grader-এর loop শেষ হয়, তাতে দ্বিতীয় sender drop হয়, তাতে `main`-এর loop শেষ হয়: বন্ধ হওয়াটা নিজে থেকেই সারি বেয়ে নামে।
+
+**Fan-in।** কয়েকজন worker প্রত্যেকে কাজের একটা টুকরো নেয় আর তাদের ফল একটা ভাগের channel-এ পাঠায়; একজন receiver সেগুলো জড়ো করে। Exercise 3 এমন একটা বানায়।
+
+</Bn>
+
+<Figure caption={{ en: 'The pipeline above, stage by stage.', bn: 'ওপরের pipeline, ধাপে ধাপে।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Producer', bn: 'Producer' }, sub: 'thread 1', note: { en: 'Sends raw marks: 85, 72, 40, 20.', bn: 'কাঁচা নম্বর পাঠায়: 85, 72, 40, 20।' } },
+    { title: 'marks channel', sub: 'u32', tone: 'muted', note: { en: 'A queue of numbers between the stages.', bn: 'ধাপগুলোর মাঝে সংখ্যার একটা সারি।' } },
+    { title: 'Grader', sub: 'thread 2', note: { en: 'Receives a mark, turns it into a line of text, sends it on.', bn: 'একটা নম্বর পায়, সেটাকে এক লাইন লেখায় বদলায়, সামনে পাঠায়।' } },
+    { title: 'grade channel', sub: 'String', tone: 'muted', note: { en: 'A queue of finished lines.', bn: 'তৈরি লাইনের একটা সারি।' } },
+    { title: 'main', sub: { en: 'printer', bn: 'printer' }, tone: 'ok', note: { en: 'Prints each line until the channel closes.', bn: 'Channel বন্ধ না হওয়া পর্যন্ত প্রতিটা লাইন print করে।' } },
+  ]} />
+</Figure>
+
+<Note kind="tip">
+<En>
+
+`mpsc::channel()` has no size limit, so a fast sender can pile up a huge queue if the receiver is slow. **`mpsc::sync_channel(n)`** makes a bounded channel: once `n` messages are waiting, `send` blocks until the receiver catches up. This "back-pressure" keeps memory use under control.
+
+</En>
+<Bn>
+
+`mpsc::channel()`-এর আকারের সীমা নেই, তাই receiver ধীর হলে দ্রুত একজন sender বিশাল একটা সারি জমিয়ে ফেলতে পারে। **`mpsc::sync_channel(n)`** সীমিত একটা channel বানায়: `n`টা বার্তা অপেক্ষায় থাকলেই receiver ধরে না ফেলা পর্যন্ত `send` আটকে থাকে। এই "back-pressure" memory-র ব্যবহার নিয়ন্ত্রণে রাখে।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting to drop the original `tx`.** The receiver's loop never ends; the program hangs after the last message, with no error.
+- **Using a value after sending it.** Error E0382: the value now belongs to the receiving thread. Send a clone, or finish using it before sending.
+- **Expecting order across senders.** Only messages from the same sender keep their order.
+- **Calling `recv()` in a thread that also must send to itself.** If nobody else can send, `recv` waits forever.
+- **Trying to clone the receiver.** There is only one consumer in `mpsc`. To share work among many workers, see lesson 38 (a receiver behind `Arc<Mutex<…>>`).
+
+</En>
+<Bn>
+
+- **আসল `tx` drop করতে ভুলে যাওয়া।** Receiver-এর loop কখনো শেষ হয় না; শেষ বার্তার পরে program আটকে যায়, কোনো error ছাড়াই।
+- **পাঠানোর পরে value ব্যবহার।** Error E0382: value এখন পাওয়া-thread-এর। একটা clone পাঠান, বা পাঠানোর আগেই ব্যবহার শেষ করুন।
+- **আলাদা sender-এর মধ্যে ক্রম আশা করা।** নিজের ক্রম রাখে শুধু একই sender-এর বার্তা।
+- **যে thread-কে নিজেকেই পাঠাতে হবে, তাতে `recv()` ডাকা।** আর কেউ পাঠাতে না পারলে `recv` চিরকাল অপেক্ষা করে।
+- **Receiver clone করার চেষ্টা।** `mpsc`-এ consumer মাত্র একজন। অনেক worker-এর মধ্যে কাজ ভাগ করতে lesson 38 দেখুন (`Arc<Mutex<…>>`-এর পেছনে একটা receiver)।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+In the attendance program from "Many senders", what happens if you delete the line `drop(tx);`? Will it print anything? Will it stop? Explain using the rule for when a channel closes.
+
+</En>
+<Bn>
+
+"অনেক sender" অংশের হাজিরার program থেকে `drop(tx);` লাইনটা মুছে দিলে কী হয়? কিছু print হবে? থামবে? Channel কখন বন্ধ হয়, সেই নিয়ম দিয়ে ব্যাখ্যা করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+It prints all three lines, and then **hangs forever**. The three cloned senders are dropped when their threads finish, but `main` still owns the original `tx`. A channel closes only when the queue is empty **and every** sender is gone, so `for msg in rx` keeps waiting for a fourth message that will never come. No error, no crash: just a stuck program. That is why `drop(tx)` (or creating the clones in a way that leaves no original) matters.
+
+</En>
+<Bn>
+
+এটা তিনটে লাইনই print করে, তারপর **চিরকাল আটকে থাকে**। Clone করা তিনটে sender তাদের thread শেষ হলে drop হয়, কিন্তু `main`-এর কাছে তখনো আসল `tx`। Channel বন্ধ হয় শুধু যখন সারি খালি **আর প্রতিটা** sender চলে গেছে, তাই `for msg in rx` চতুর্থ একটা বার্তার জন্য অপেক্ষা করতে থাকে, যা কখনো আসবে না। কোনো error নেই, ভেঙে পড়াও নেই: শুধু আটকে থাকা একটা program। এজন্যই `drop(tx)` (বা এমনভাবে clone বানানো, যাতে আসলটা না থাকে) গুরুত্বপূর্ণ।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+This fails with E0382. Explain why, then fix it so the thread prints `sent hello` and `main` prints `hello`.
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let s = String::from("hello");
+        tx.send(s).unwrap();
+        println!("{s}"); // error: E0382
+    });
+    println!("{}", rx.recv().unwrap());
+}
+```
+
+</En>
+<Bn>
+
+এটা E0382 দিয়ে ব্যর্থ হয়। কেন, ব্যাখ্যা করুন, তারপর এমনভাবে ঠিক করুন, যাতে thread print করে `sent hello` আর `main` print করে `hello`।
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let s = String::from("hello");
+        tx.send(s).unwrap();
+        println!("{s}"); // error: E0382
+    });
+    println!("{}", rx.recv().unwrap());
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+`send(s)` moved the String into the channel; the other thread may already be using it, so this thread may not. Use it **before** sending:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    let h = thread::spawn(move || {
+        let s = String::from("hello");
+        let note = format!("sent {s}");
+        tx.send(s).unwrap();
+        println!("{note}");
+    });
+    println!("{}", rx.recv().unwrap());
+    h.join().unwrap();
+}
+```
+
+The `join` at the end makes sure the thread's `sent hello` line is printed before the program exits; the two lines may appear in either order.
+
+</En>
+<Bn>
+
+`send(s)` String-টাকে channel-এ move করেছে; অন্য thread হয়তো এরই মধ্যে সেটা ব্যবহার করছে, তাই এই thread আর পারে না। পাঠানোর **আগে** ব্যবহার করুন:
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    let h = thread::spawn(move || {
+        let s = String::from("hello");
+        let note = format!("sent {s}");
+        tx.send(s).unwrap();
+        println!("{note}");
+    });
+    println!("{}", rx.recv().unwrap());
+    h.join().unwrap();
+}
+```
+
+শেষের `join` নিশ্চিত করে program শেষের আগে thread-এর `sent hello` লাইন print হবে; দুটো লাইন যেকোনো ক্রমে আসতে পারে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Fan-in: three classes have these marks: `[85, 72, 40]`, `[91, 30]`, `[64, 77, 58, 12]`. Start one thread per class. Each counts how many passed (33 or more) and sends `(class_number, passed, total)` on a shared channel; classes are numbered 6, 7, 8. `main` collects all results, sorts them, and prints `class 6: 3/3 passed`, `class 7: 1/2 passed`, `class 8: 3/4 passed`.
+
+</En>
+<Bn>
+
+Fan-in: তিনটে ক্লাসের নম্বর: `[85, 72, 40]`, `[91, 30]`, `[64, 77, 58, 12]`। প্রতি ক্লাসে একটা thread চালু করুন। প্রত্যেকে গোনে কতজন পাস করেছে (33 বা তার বেশি) আর একটা ভাগের channel-এ পাঠায় `(class_number, passed, total)`; ক্লাসের নম্বর 6, 7, 8। `main` সব ফল জড়ো করে, সাজায়, আর print করে `class 6: 3/3 passed`, `class 7: 1/2 passed`, `class 8: 3/4 passed`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let classes = vec![vec![85, 72, 40], vec![91, 30], vec![64, 77, 58, 12]];
+    let (tx, rx) = mpsc::channel();
+    for (i, marks) in classes.into_iter().enumerate() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let passed = marks.iter().filter(|&&m| m >= 33).count();
+            tx.send((i + 6, passed, marks.len())).unwrap();
+        });
+    }
+    drop(tx);
+    let mut results: Vec<(usize, usize, usize)> = rx.iter().collect();
+    results.sort();
+    for (class, passed, total) in results {
+        println!("class {class}: {passed}/{total} passed");
+    }
+}
+```
+
+`into_iter()` gives each thread **ownership** of its class's `Vec`, so no sharing is needed. The results arrive in any order, so `main` sorts them (tuples sort by their first item, the class number). `rx.iter().collect()` gathers everything until the channel closes, which is why `drop(tx)` is essential again.
+
+</En>
+<Bn>
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let classes = vec![vec![85, 72, 40], vec![91, 30], vec![64, 77, 58, 12]];
+    let (tx, rx) = mpsc::channel();
+    for (i, marks) in classes.into_iter().enumerate() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let passed = marks.iter().filter(|&&m| m >= 33).count();
+            tx.send((i + 6, passed, marks.len())).unwrap();
+        });
+    }
+    drop(tx);
+    let mut results: Vec<(usize, usize, usize)> = rx.iter().collect();
+    results.sort();
+    for (class, passed, total) in results {
+        println!("class {class}: {passed}/{total} passed");
+    }
+}
+```
+
+`into_iter()` প্রতিটা thread-কে তার ক্লাসের `Vec`-এর **ownership** দেয়, তাই কোনো ভাগাভাগি লাগে না। ফল আসে যেকোনো ক্রমে, তাই `main` সেগুলো সাজায় (tuple সাজে প্রথম item, অর্থাৎ ক্লাস নম্বর দিয়ে)। `rx.iter().collect()` channel বন্ধ না হওয়া পর্যন্ত সব জড়ো করে, তাই আবারও `drop(tx)` অপরিহার্য।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizSendFail}
+  options={[
+    { en: 'send(s) moved s into the channel, so it cannot be printed afterwards', bn: 'send(s) s-কে channel-এ move করেছে, তাই পরে print করা যায় না' },
+    { en: 'Strings cannot be sent through a channel', bn: 'Channel দিয়ে String পাঠানো যায় না' },
+    { en: 'rx.recv() must be called inside the thread', bn: 'rx.recv()-কে thread-এর ভেতরে ডাকতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0382: borrow of moved value. Ownership travels with the message, which is what makes channels safe.', bn: 'Error E0382: borrow of moved value। Ownership বার্তার সাথে যায়, আর এটাই channel-কে নিরাপদ বানায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'When does `for msg in rx` stop?', bn: '`for msg in rx` কখন থামে?' }}
+  options={[
+    { en: 'When the queue is empty and every sender has been dropped', bn: 'যখন সারি খালি আর প্রতিটা sender drop হয়ে গেছে' },
+    { en: 'As soon as the queue is empty', bn: 'সারি খালি হলেই' },
+    { en: 'After a fixed timeout', bn: 'নির্দিষ্ট একটা সময় পরে' },
+  ]}
+  answer={0}
+  why={{ en: 'An empty queue alone just means "wait": a sender might still send. Only when no senders exist can no message ever come.', bn: 'শুধু খালি সারি মানে "অপেক্ষা করো": কোনো sender হয়তো এখনো পাঠাবে। কোনো sender না থাকলে তবেই আর কোনো বার্তা আসতে পারে না।' }}
+/>
+
+<Quiz
+  q={{ en: 'How do you let three threads send into the same channel?', bn: 'তিনটে thread-কে একই channel-এ পাঠাতে দেবেন কীভাবে?' }}
+  options={[
+    { en: 'Give each thread its own tx.clone()', bn: 'প্রতিটা thread-কে নিজের একটা tx.clone() দিন' },
+    { en: 'Give each thread its own rx.clone()', bn: 'প্রতিটা thread-কে নিজের একটা rx.clone() দিন' },
+    { en: 'Create three channels and merge them', bn: 'তিনটে channel বানিয়ে জোড়া দিন' },
+  ]}
+  answer={0}
+  why={{ en: 'mpsc = multiple producer, single consumer. Senders can be cloned; the receiver cannot.', bn: 'mpsc = multiple producer, single consumer। Sender clone করা যায়; receiver যায় না।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `let (tx, rx) = mpsc::channel();` makes a one-way queue between threads: many senders, one receiver.
+- `send` moves the value in; `recv` waits for the next one; `try_recv` does not wait.
+- `for msg in rx` reads until the channel closes: queue empty **and** all senders dropped. Remember `drop(tx)` for the original sender.
+- Messages from one sender keep their order; across senders, order is unpredictable.
+- Pipelines (stage → channel → stage) and fan-in (many workers → one channel) are the two everyday designs. `sync_channel(n)` adds a size limit.
+
+</En>
+<Bn>
+
+- `let (tx, rx) = mpsc::channel();` thread-এর মাঝে এক দিকের একটা সারি বানায়: অনেক sender, একজন receiver।
+- `send` value ভেতরে move করে; `recv` পরেরটার জন্য অপেক্ষা করে; `try_recv` অপেক্ষা করে না।
+- `for msg in rx` channel বন্ধ না হওয়া পর্যন্ত পড়ে: সারি খালি **আর** সব sender drop। আসল sender-এর জন্য `drop(tx)` মনে রাখুন।
+- একজন sender-এর বার্তা নিজের ক্রম রাখে; আলাদা sender-এর মধ্যে ক্রম আগে থেকে বলা যায় না।
+- Pipeline (ধাপ → channel → ধাপ) আর fan-in (অনেক worker → একটা channel) রোজকার দুটো design। `sync_channel(n)` আকারের সীমা যোগ করে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** shared state. Sometimes threads really must change the same data: one counter, one list of results. `Mutex` makes that safe, and the traits `Send` and `Sync` explain how Rust knows what is safe to share.
+
+</En>
+<Bn>
+
+**পরের lesson:** shared state। কখনো thread-গুলোকে সত্যিই একই data বদলাতে হয়: একটা counter, ফলের একটা তালিকা। `Mutex` এটা নিরাপদ করে, আর `Send` ও `Sync` trait ব্যাখ্যা করে Rust কীভাবে জানে কী ভাগ করা নিরাপদ।
+
+</Bn>

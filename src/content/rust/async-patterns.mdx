@@ -1,0 +1,807 @@
+---
+title: 'Async patterns'
+titleBn: 'Async pattern'
+summary: 'The everyday tools of async Rust: wait for several futures at once with join!, race them with select!, give up with a timeout, cancel tasks, collect results with JoinSet, pass messages with Tokio channels, and share data with a Mutex without freezing your program. Plus the pitfalls that catch almost everyone.'
+summaryBn: 'Async Rust-এর রোজকার হাতিয়ার: join! দিয়ে একসাথে কয়েকটা future-এর অপেক্ষা, select! দিয়ে তাদের দৌড়, timeout দিয়ে হাল ছেড়ে দেওয়া, task বাতিল করা, JoinSet দিয়ে ফল জড়ো করা, Tokio channel দিয়ে বার্তা পাঠানো, আর program না জমিয়ে Mutex দিয়ে data ভাগ করা। সাথে সেই ফাঁদগুলো, যাতে প্রায় সবাই পড়ে।'
+description: 'Async patterns in Rust with Tokio, in English and Bangla: tokio::join!, tokio::select! and cancellation by drop, tokio::time::timeout, JoinHandle::abort, JoinSet, tokio::sync::mpsc and oneshot channels, std Mutex vs tokio Mutex across .await, and a worker with a shutdown signal, with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const selectCode = `use std::time::Duration;
+use tokio::time::sleep;
+
+async fn server(name: &str, ms: u64) -> String {
+    sleep(Duration::from_millis(ms)).await;
+    println!("{name} replied");
+    format!("answer from {name}")
+}
+
+#[tokio::main]
+async fn main() {
+    tokio::select! {
+        v = server("dhaka", 120) => println!("winner: {v}"),
+        v = server("sylhet", 80) => println!("winner: {v}"),
+    }
+    sleep(Duration::from_millis(100)).await;
+    println!("main ends");
+}`;
+
+export const guardFail = `use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() {
+    let count = Arc::new(Mutex::new(0));
+    let c = Arc::clone(&count);
+    let h = tokio::spawn(async move {
+        let mut n = c.lock().unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        *n += 1;
+    });
+    h.await.unwrap();
+    println!("{}", count.lock().unwrap());
+}`;
+
+<En>
+
+**What you will learn**
+
+- **`tokio::join!`**: wait for several futures at once, inside one task
+- **`tokio::select!`**: race futures, keep the first, and **cancel** the rest
+- **`timeout`**, and cancelling a spawned task with **`abort()`**
+- **`JoinSet`**: spawn many tasks and collect results as they finish
+- Tokio **channels**: `mpsc` for streams of messages, `oneshot` for a single reply
+- Sharing data: why a `std::sync::Mutex` guard must not cross an `.await`, and when to use **`tokio::sync::Mutex`**
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`tokio::join!`**: একটা task-এর ভেতরেই একসাথে কয়েকটা future-এর অপেক্ষা
+- **`tokio::select!`**: future-দের দৌড় করানো, প্রথমটা রাখা, বাকিদের **বাতিল** করা
+- **`timeout`**, আর **`abort()`** দিয়ে spawn করা task বাতিল করা
+- **`JoinSet`**: অনেক task spawn করে শেষ হওয়ার ক্রমে ফল জড়ো করা
+- Tokio **channel**: বার্তার স্রোতের জন্য `mpsc`, একটা মাত্র উত্তরের জন্য `oneshot`
+- Data ভাগ করা: `std::sync::Mutex`-এর guard কেন `.await` পার হতে পারবে না, আর কখন **`tokio::sync::Mutex`** নেবেন
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Every pattern here has a twin from Part 10 or lesson 40. `join!` is like spawning and joining, without the spawn. Tokio's `mpsc` is the async version of lesson 37's channel. `Arc<Mutex<T>>` from lesson 38 still works, with one new rule. And `select!` is new: it only makes sense because a future that is **dropped** simply stops, which is how cancellation works in async Rust.
+
+</En>
+<Bn>
+
+এখানকার প্রতিটা pattern-এর একটা যমজ আছে Part 10 বা lesson 40-এ। `join!` হলো spawn আর join-এর মতো, spawn ছাড়া। Tokio-র `mpsc` হলো lesson 37-এর channel-এর async সংস্করণ। Lesson 38-এর `Arc<Mutex<T>>` এখনো চলে, একটা নতুন নিয়মসহ। আর `select!` নতুন: এর মানে দাঁড়ায় শুধু এই কারণে যে একটা future **drop** হলে সে স্রেফ থেমে যায়, আর async Rust-এ বাতিল করা এভাবেই কাজ করে।
+
+</Bn>
+</Note>
+
+<H2 id="join" en="join!: wait for all of them" bn="join!: সবগুলোর অপেক্ষা" />
+
+<En>
+
+`tokio::join!(f1, f2, ...)` polls all the futures **in the same task**, taking turns, until every one is ready, and gives back a tuple of results. Total time is the slowest one, not the sum:
+
+</En>
+<Bn>
+
+`tokio::join!(f1, f2, ...)` সবগুলো future-কে **একই task-এর ভেতরে** পালা করে poll করে, যতক্ষণ না প্রতিটা তৈরি হয়, তারপর ফলগুলোর একটা tuple ফেরত দেয়। মোট সময় সবচেয়ে ধীরটার সমান, যোগফল নয়:
+
+</Bn>
+
+```rust
+use std::time::{Duration, Instant};
+use tokio::time::sleep;
+
+async fn fetch_name(id: u32) -> String {
+    sleep(Duration::from_millis(200)).await;
+    format!("student-{id}")
+}
+
+async fn fetch_marks(id: u32) -> Vec<u32> {
+    sleep(Duration::from_millis(300)).await;
+    vec![id * 10, 85, 72]
+}
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let (name, marks) = tokio::join!(fetch_name(7), fetch_marks(7));
+    println!("{name}: {marks:?}");
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+```text
+student-7: [70, 85, 72]
+took about 0.3 s
+```
+
+<En>
+
+This is exactly the `join2` you wrote by hand in lesson 39, for any number of futures. Because nothing is spawned, the futures **may borrow** local variables (no `'static` or `move` needed), but they all share one task, so they never run in parallel on two cores. For futures that return `Result`, `tokio::try_join!` stops at the first `Err`, just like `?`.
+
+</En>
+<Bn>
+
+এটা ঠিক lesson 39-এ হাতে লেখা `join2`, যেকোনো সংখ্যক future-এর জন্য। কিছু spawn হয় না বলে future-গুলো local variable **ধার করতে পারে** (`'static` বা `move` লাগে না), কিন্তু সবাই একটা task ভাগ করে, তাই কখনো দুটো core-এ সমান্তরালে চলে না। `Result` ফেরত দেওয়া future-এর জন্য `tokio::try_join!` প্রথম `Err`-এই থামে, ঠিক `?`-এর মতো।
+
+</Bn>
+
+<Figure caption={{ en: 'Two ways to run things side by side.', bn: 'পাশাপাশি চালানোর দুটো উপায়।' }}>
+  <Compare sides={[
+    {
+      title: 'tokio::join!',
+      tag: { en: 'one task', bn: 'একটা task' },
+      tone: 'good',
+      points: [
+        { en: 'A fixed number of futures, known when you write the code', bn: 'নির্দিষ্ট সংখ্যক future, code লেখার সময়েই জানা' },
+        { en: 'Futures may borrow local data', bn: 'Future local data ধার করতে পারে' },
+        { en: 'Concurrent, but never on two cores at once', bn: 'Concurrent, কিন্তু কখনো একসাথে দুটো core-এ নয়' },
+      ],
+    },
+    {
+      title: 'tokio::spawn / JoinSet',
+      tag: { en: 'many tasks', bn: 'অনেক task' },
+      tone: 'good',
+      points: [
+        { en: 'Any number of tasks, decided while running', bn: 'যেকোনো সংখ্যক task, চলার সময় ঠিক হয়' },
+        { en: 'Must own data (move, \'static, Send)', bn: 'Data-র মালিক হতে হবে (move, \'static, Send)' },
+        { en: 'Can run in parallel on several worker threads', bn: 'কয়েকটা worker thread-এ সমান্তরালে চলতে পারে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="select" en="select!: the first one wins" bn="select!: প্রথমজন জেতে" />
+
+<Note kind="analogy">
+<En>
+
+You ask two rickshaw drivers for a ride at the same time and take whichever arrives first. You do not wait for the second one; you just wave them off. `select!` does the same with futures: it polls them all, takes the **first** one that is ready, and **drops** the rest.
+
+</En>
+<Bn>
+
+আপনি একসাথে দুজন রিকশাওয়ালাকে ডাকলেন, আর যে আগে আসে তার রিকশায় উঠলেন। দ্বিতীয়জনের জন্য অপেক্ষা করেন না; শুধু হাত নেড়ে বিদায় দেন। `select!` future নিয়ে একই কাজ করে: সবগুলোকে poll করে, **প্রথম** যেটা তৈরি হয় সেটা নেয়, আর বাকিগুলোকে **drop** করে।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'select! races two servers. The loser is dropped, so it never replies.', bn: 'select! দুটো server-এর দৌড় করায়। হেরে যাওয়াটা drop হয়, তাই সে কখনো উত্তর দেয় না।' }} hint={{ en: 'Watch the dhaka future disappear at step 3.', bn: 'ধাপ 3-এ dhaka future-এর হারিয়ে যাওয়া দেখুন।' }}>
+<CodeTrace
+  code={selectCode}
+  steps={[
+    { line: [12, 13, 14], title: { en: 'Start the race', bn: 'দৌড় শুরু' }, note: { en: 'select! builds both futures and polls each one. Both reach sleep(...).await and answer Pending.', bn: 'select! দুটো future বানিয়ে প্রত্যেকটা poll করে। দুটোই sleep(...).await-এ পৌঁছে Pending বলে।' }, stack: [{ fn: 'main', vars: [{ name: 'dhaka', type: 'future', value: 'sleeping 120 ms', state: 'new' }, { name: 'sylhet', type: 'future', value: 'sleeping 80 ms', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['80 ms: sylhet', '120 ms: dhaka'], state: 'new' }] },
+    { line: [5, 6, 7], title: { en: 't = 80 ms: sylhet is ready', bn: 't = 80 ms: sylhet তৈরি' }, tone: 'ok', note: { en: 'The sylhet timer fires. select! polls again; sylhet prints and returns its String.', bn: 'Sylhet-এর timer বাজে। select! আবার poll করে; sylhet print করে তার String ফেরত দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'dhaka', type: 'future', value: 'sleeping 120 ms' }, { name: 'sylhet', type: 'future', value: 'Ready', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['120 ms: dhaka'], state: 'changed' }], print: 'sylhet replied\n' },
+    { line: 14, title: { en: 'Winner branch; loser dropped', bn: 'বিজয়ীর branch; হেরে যাওয়াটা drop' }, tone: 'warn', note: { en: 'select! runs the sylhet branch. The dhaka future is dropped: it stops at its .await and its timer is removed. That is cancellation.', bn: 'select! sylhet-এর branch চালায়। Dhaka future drop হয়: সে তার .await-এ থেমে যায় আর তার timer সরানো হয়। এটাই বাতিল করা।' }, stack: [{ fn: 'main', vars: [{ name: 'dhaka', type: 'future', value: 'dropped', state: 'dead' }, { name: 'v', type: 'String', value: '"answer from sylhet"', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['(none)'], state: 'changed' }], print: 'winner: answer from sylhet\n' },
+    { line: 16, title: { en: 'Wait past 120 ms', bn: '120 ms পার করে অপেক্ষা' }, note: { en: 'main sleeps until t = 180 ms, well after dhaka would have replied. Nothing prints: the dhaka future no longer exists.', bn: 'main t = 180 ms পর্যন্ত ঘুমায়, dhaka যখন উত্তর দিত তার অনেক পরে। কিছুই print হয় না: dhaka future আর নেই।' }, stack: [{ fn: 'main', vars: [] }], heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['180 ms: main'] }] },
+    { line: 17, tone: 'ok', note: { en: '"dhaka replied" never appeared.', bn: '"dhaka replied" কখনো আসেনি।' }, heap: [{ id: 'h1', label: { en: 'Tokio timers', bn: 'Tokio timer' }, cells: ['(none)'] }], print: 'main ends\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Each branch is `pattern = future => code`. If several futures are ready at the same moment, `select!` picks one **at random** (so no branch is always favoured); write `biased;` as the first line if you want them checked top to bottom. A branch can also have a pattern that may fail, like `Some(job) = rx.recv()`: if the future finishes with `None`, that branch is switched off and `select!` keeps waiting on the others.
+
+</En>
+<Bn>
+
+প্রতিটা branch হলো `pattern = future => code`। একই মুহূর্তে কয়েকটা future তৈরি হলে `select!` **এলোমেলোভাবে** একটা বাছে (যাতে কোনো branch সবসময় সুবিধা না পায়); ওপর থেকে নিচে দেখতে চাইলে প্রথম লাইনে লিখুন `biased;`। একটা branch-এর pattern ব্যর্থও হতে পারে, যেমন `Some(job) = rx.recv()`: future `None` দিয়ে শেষ হলে ওই branch বন্ধ হয়ে যায়, আর `select!` বাকিদের অপেক্ষা করতে থাকে।
+
+</Bn>
+
+<H2 id="cancel" en="Timeouts and cancellation" bn="Timeout আর বাতিল করা" />
+
+<En>
+
+In async Rust, **cancelling a future means dropping it**. It stops at whichever `.await` it was paused on and never continues; its local variables are dropped normally (lesson 35), so files close and locks unlock. `tokio::time::timeout` is built on exactly that: it races your future against a timer.
+
+</En>
+<Bn>
+
+Async Rust-এ **একটা future বাতিল করা মানে তাকে drop করা**। যে `.await`-এ থেমে ছিল সেখানেই থামে, আর কখনো এগোয় না; তার local variable স্বাভাবিকভাবে drop হয় (lesson 35), তাই file বন্ধ হয় আর lock খোলে। `tokio::time::timeout` ঠিক এর ওপরই বানানো: এটা আপনার future-কে একটা timer-এর সাথে দৌড় করায়।
+
+</Bn>
+
+```rust
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
+async fn slow_report() -> u32 {
+    sleep(Duration::from_millis(500)).await;
+    42
+}
+
+#[tokio::main]
+async fn main() {
+    match timeout(Duration::from_millis(100), slow_report()).await {
+        Ok(v) => println!("got {v}"),
+        Err(e) => println!("gave up: {e}"),
+    }
+    match timeout(Duration::from_secs(1), slow_report()).await {
+        Ok(v) => println!("got {v}"),
+        Err(e) => println!("gave up: {e}"),
+    }
+}
+```
+
+```text
+gave up: deadline has elapsed
+got 42
+```
+
+<En>
+
+A **spawned** task is not cancelled when you drop its handle: it keeps running in the background. To stop it, call `handle.abort()`. Awaiting the handle afterwards gives an `Err` whose `is_cancelled()` is `true`:
+
+</En>
+<Bn>
+
+**Spawn করা** task-এর handle drop করলে task বাতিল হয় না: সে পেছনে চলতেই থাকে। থামাতে `handle.abort()` ডাকুন। এরপর handle await করলে একটা `Err` পাবেন, যার `is_cancelled()` হলো `true`:
+
+</Bn>
+
+```rust
+use std::time::Duration;
+use tokio::time::sleep;
+
+#[tokio::main]
+async fn main() {
+    let handle = tokio::spawn(async {
+        for i in 1..=10 {
+            println!("tick {i}");
+            sleep(Duration::from_millis(100)).await;
+        }
+    });
+    sleep(Duration::from_millis(250)).await;
+    handle.abort();
+    let result = handle.await;
+    println!("cancelled? {}", result.unwrap_err().is_cancelled());
+}
+```
+
+```text
+tick 1
+tick 2
+tick 3
+cancelled? true
+```
+
+<En>
+
+Ticks happen at 0, 100 and 200 ms; the abort at 250 ms stops the task while it sleeps, so `tick 4` never comes.
+
+</En>
+<Bn>
+
+Tick হয় 0, 100 আর 200 ms-এ; 250 ms-এর abort task-কে ঘুমন্ত অবস্থায় থামায়, তাই `tick 4` আর আসে না।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+Cancellation can happen at **any** `.await`. So never leave data half-changed across an await. For example, if you take money out of one account, `.await` a network call, then put it in another, a cancel in the middle loses the money. Do both changes together, before or after the await.
+
+</En>
+<Bn>
+
+বাতিল হতে পারে **যেকোনো** `.await`-এ। তাই কখনো একটা await-এর দুই পাশে data আধা-বদলানো রাখবেন না। যেমন, এক account থেকে টাকা তুলে, একটা network call `.await` করে, তারপর অন্য account-এ রাখলে, মাঝখানে বাতিল হলে টাকা হারিয়ে যায়। দুটো বদল একসাথে করুন, await-এর আগে বা পরে।
+
+</Bn>
+</Note>
+
+<H2 id="joinset" en="JoinSet: many tasks, results as they finish" bn="JoinSet: অনেক task, শেষ হওয়ার ক্রমে ফল" />
+
+<En>
+
+In lesson 40 we kept handles in a `Vec` and awaited them in order. `JoinSet` is a better box for that: you `spawn` into it, and `join_next().await` hands back whichever task finishes **next**. It returns `None` once the set is empty. Dropping a `JoinSet` aborts every task still inside it, so nothing is left running by accident.
+
+</En>
+<Bn>
+
+Lesson 40-এ আমরা handle-গুলো একটা `Vec`-এ রেখে ক্রমে await করেছিলাম। এর জন্য `JoinSet` আরও ভালো বাক্স: এতে `spawn` করেন, আর `join_next().await` সেই task ফেরত দেয় যা **পরে** শেষ হয়। Set খালি হলে এটা `None` দেয়। একটা `JoinSet` drop করলে ভেতরে বাকি থাকা প্রতিটা task abort হয়, তাই ভুল করে কিছু চলতে থাকে না।
+
+</Bn>
+
+```rust
+use std::time::Duration;
+use tokio::task::JoinSet;
+
+#[tokio::main]
+async fn main() {
+    let mut set = JoinSet::new();
+    for (name, ms) in [("photo", 300), ("notes", 100), ("song", 200)] {
+        set.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            name
+        });
+    }
+    while let Some(res) = set.join_next().await {
+        println!("finished: {}", res.unwrap());
+    }
+}
+```
+
+```text
+finished: notes
+finished: song
+finished: photo
+```
+
+<H2 id="channels" en="Async channels" bn="Async channel" />
+
+<En>
+
+`std::sync::mpsc` from lesson 37 blocks the thread in `recv()`, so it does not belong inside async code. Tokio has its own channels, where waiting is an `.await`:
+
+- **`mpsc::channel(n)`**: many senders, one receiver, holding at most `n` messages. `tx.send(v).await` waits if the channel is full (this is called **backpressure**: a fast producer is slowed down instead of filling memory). `rx.recv().await` gives `Some(v)`, or `None` once every sender is dropped.
+- **`oneshot::channel()`**: exactly one message, one time. Perfect for "reply to me" or "stop now".
+- Also available: `broadcast` (every receiver gets every message) and `watch` (receivers see only the latest value).
+
+</En>
+<Bn>
+
+Lesson 37-এর `std::sync::mpsc` `recv()`-এ thread আটকে রাখে, তাই async code-এ এর জায়গা নেই। Tokio-র নিজের channel আছে, যেখানে অপেক্ষা মানে একটা `.await`:
+
+- **`mpsc::channel(n)`**: অনেক sender, একজন receiver, সর্বোচ্চ `n`টা বার্তা রাখে। Channel ভরা থাকলে `tx.send(v).await` অপেক্ষা করে (একে বলে **backpressure**: দ্রুত producer-কে memory ভরাতে না দিয়ে ধীর করা হয়)। `rx.recv().await` দেয় `Some(v)`, বা প্রতিটা sender drop হলে `None`।
+- **`oneshot::channel()`**: ঠিক একটা বার্তা, একবারই। "আমাকে উত্তর দাও" বা "এখনই থামো"-র জন্য একদম ঠিক।
+- আরও আছে: `broadcast` (প্রতিটা receiver প্রতিটা বার্তা পায়) আর `watch` (receiver শুধু সর্বশেষ value দেখে)।
+
+</Bn>
+
+```rust
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+#[tokio::main]
+async fn main() {
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    for class in [6, 7, 8] {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(class * 30)).await;
+            tx.send(format!("class {class} ready")).await.unwrap();
+        });
+    }
+    drop(tx);
+    while let Some(msg) = rx.recv().await {
+        println!("{msg}");
+    }
+    println!("all classes reported");
+}
+```
+
+```text
+class 6 ready
+class 7 ready
+class 8 ready
+all classes reported
+```
+
+<En>
+
+The same rule as lesson 37: `drop(tx)` the original sender, or `recv()` would wait forever for a message that can never come.
+
+</En>
+<Bn>
+
+Lesson 37-এর একই নিয়ম: আসল sender-কে `drop(tx)` করুন, নইলে `recv()` এমন বার্তার জন্য চিরকাল অপেক্ষা করবে যা কখনো আসতে পারে না।
+
+</Bn>
+
+<H2 id="mutex" en="Sharing data: the Mutex rule" bn="Data ভাগ করা: Mutex-এর নিয়ম" />
+
+<En>
+
+`Arc<Mutex<T>>` from lesson 38 works in async code too, with one rule: **do not hold a `std::sync::MutexGuard` across an `.await`**. While the task is paused, it would keep the lock, and any other task that tries to lock on the same thread would block it forever. The compiler catches this for spawned tasks, because the guard is not `Send`:
+
+</En>
+<Bn>
+
+Lesson 38-এর `Arc<Mutex<T>>` async code-এও চলে, একটা নিয়মসহ: **`std::sync::MutexGuard`-কে কোনো `.await` পার করাবেন না**। Task থেমে থাকার সময় lock ধরে রাখত, আর একই thread-এ অন্য কোনো task lock করতে গেলে thread-টাকে চিরকাল আটকে দিত। Spawn করা task-এর বেলায় compiler এটা ধরে, কারণ guard `Send` নয়:
+
+</Bn>
+
+```rust
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[tokio::main]
+async fn main() {
+    let count = Arc::new(Mutex::new(0));
+    let c = Arc::clone(&count);
+    let h = tokio::spawn(async move {
+        let mut n = c.lock().unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        *n += 1;
+    });
+    h.await.unwrap();
+    println!("{}", count.lock().unwrap());
+}
+```
+
+```text
+error: future cannot be sent between threads safely
+  |
+  = help: ... the trait `Send` is not implemented for `std::sync::MutexGuard<'_, i32>`
+note: future is not `Send` as this value is used across an await
+  |
+9 |         let mut n = c.lock().unwrap();
+  |             ----- has type `std::sync::MutexGuard<'_, i32>` which is not `Send`
+10|         tokio::time::sleep(Duration::from_millis(10)).await;
+  |                                                       ^^^^^ await occurs here
+```
+
+<En>
+
+Two fixes:
+
+1. **Keep the lock short** (best, and usually possible): finish with the guard before the `.await`, for example `{ *c.lock().unwrap() += 1; }` in its own block, then sleep.
+2. If you really must hold the lock while awaiting, use **`tokio::sync::Mutex`**. Its `lock()` is itself async (`lock().await`), so a task waiting for the lock steps aside instead of blocking the thread:
+
+</En>
+<Bn>
+
+দুটো সমাধান:
+
+1. **Lock ছোট রাখুন** (সবচেয়ে ভালো, আর সাধারণত সম্ভব): `.await`-এর আগেই guard-এর কাজ শেষ করুন, যেমন নিজের block-এ `{ *c.lock().unwrap() += 1; }`, তারপর ঘুমান।
+2. Await করার সময়ও সত্যিই lock ধরে রাখতে হলে **`tokio::sync::Mutex`** নিন। এর `lock()` নিজেই async (`lock().await`), তাই lock-এর অপেক্ষায় থাকা task thread আটকানোর বদলে সরে দাঁড়ায়:
+
+</Bn>
+
+```rust
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+
+#[tokio::main]
+async fn main() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::new();
+    for id in 1..=3 {
+        let log = Arc::clone(&log);
+        handles.push(tokio::spawn(async move {
+            let mut entries = log.lock().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            entries.push(id);
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+    let mut entries = log.lock().await.clone();
+    entries.sort();
+    println!("{entries:?}");
+}
+```
+
+```text
+[1, 2, 3]
+```
+
+<Figure caption={{ en: 'Which tool do I need?', bn: 'কোন হাতিয়ার লাগবে?' }}>
+  <DecisionTree start="all" nodes={{
+    all: { q: { en: 'Do you need the result of every future?', bn: 'প্রতিটা future-এর ফল কি দরকার?' }, yes: 'count', no: 'first' },
+    count: { q: { en: 'Is the number of futures fixed and small?', bn: 'Future-এর সংখ্যা কি নির্দিষ্ট আর অল্প?' }, yes: 'join', no: 'set' },
+    join: { answer: 'tokio::join! / try_join!', detail: { en: 'Simple, can borrow, one task.', bn: 'সহজ, ধার করতে পারে, একটা task।' }, tone: 'ok' },
+    set: { answer: 'JoinSet', detail: { en: 'Spawn as many as you like; results as they finish.', bn: 'যত খুশি spawn করুন; শেষ হওয়ার ক্রমে ফল।' }, tone: 'ok' },
+    first: { q: { en: 'Is one of them just a deadline?', bn: 'এর একটা কি শুধুই একটা সময়সীমা?' }, yes: 'timeout', no: 'select' },
+    timeout: { answer: 'tokio::time::timeout', detail: { en: 'Ok(value) or Err(Elapsed).', bn: 'Ok(value) বা Err(Elapsed)।' }, tone: 'ok' },
+    select: { answer: 'tokio::select!', detail: { en: 'First ready wins; the others are dropped.', bn: 'প্রথম তৈরিটা জেতে; বাকিরা drop হয়।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting that `select!` drops the losers.** If a losing branch was halfway through reading a message, that progress is lost. Inside a loop, prefer futures that are **cancel-safe**; Tokio's docs say which ones are (for example `mpsc::Receiver::recv` is, `read_exact` is not).
+- **Holding a `std::sync::MutexGuard` across `.await`.** Keep locks short, or use `tokio::sync::Mutex`.
+- **Using `std::sync::mpsc` inside async code.** Its `recv()` blocks the thread. Use `tokio::sync::mpsc`.
+- **Expecting a dropped `JoinHandle` to stop its task.** It does not; call `abort()`, or use a `JoinSet`.
+- **Forgetting `drop(tx)`**, so `while let Some(..) = rx.recv().await` never ends.
+- **Leaving data half-changed across an `.await`**: a cancel in the middle leaves it broken.
+
+</En>
+<Bn>
+
+- **ভুলে যাওয়া যে `select!` হেরে যাওয়াদের drop করে।** হেরে যাওয়া branch কোনো বার্তা আধা-পড়া অবস্থায় থাকলে সেই অগ্রগতি হারিয়ে যায়। Loop-এর ভেতরে **cancel-safe** future নিন; কোনগুলো তা Tokio-র docs বলে দেয় (যেমন `mpsc::Receiver::recv` cancel-safe, `read_exact` নয়)।
+- **`.await` পার করে `std::sync::MutexGuard` ধরে রাখা।** Lock ছোট রাখুন, বা `tokio::sync::Mutex` নিন।
+- **Async code-এ `std::sync::mpsc` ব্যবহার।** এর `recv()` thread আটকায়। `tokio::sync::mpsc` নিন।
+- **ভাবা যে `JoinHandle` drop করলে task থামবে।** থামে না; `abort()` ডাকুন, বা `JoinSet` ব্যবহার করুন।
+- **`drop(tx)` ভুলে যাওয়া**, ফলে `while let Some(..) = rx.recv().await` কখনো শেষ হয় না।
+- **একটা `.await`-এর দুই পাশে data আধা-বদলানো রাখা**: মাঝখানে বাতিল হলে সেটা ভাঙা থেকে যায়।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+This takes about 0.6 s. Make it take about 0.3 s by changing only the three `let` lines.
+
+</En>
+<Bn>
+
+এতে মোটামুটি 0.6 s লাগে। শুধু তিনটে `let` লাইন বদলে মোটামুটি 0.3 s করুন।
+
+</Bn>
+
+```rust
+use std::time::{Duration, Instant};
+use tokio::time::sleep;
+
+async fn load(what: &str, ms: u64) -> usize {
+    sleep(Duration::from_millis(ms)).await;
+    what.len()
+}
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let a = load("roster", 100).await;
+    let b = load("timetable", 200).await;
+    let c = load("results", 300).await;
+    println!("{} letters", a + b + c);
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+<Reveal kind="solution">
+
+```rust
+use std::time::{Duration, Instant};
+use tokio::time::sleep;
+
+async fn load(what: &str, ms: u64) -> usize {
+    sleep(Duration::from_millis(ms)).await;
+    what.len()
+}
+
+#[tokio::main]
+async fn main() {
+    let start = Instant::now();
+    let (a, b, c) = tokio::join!(
+        load("roster", 100),
+        load("timetable", 200),
+        load("results", 300),
+    );
+    println!("{} letters", a + b + c);
+    println!("took about {:.1} s", start.elapsed().as_secs_f64());
+}
+```
+
+<En>
+
+It prints `22 letters` (6 + 9 + 7) either way, but `join!` runs the three waits together, so the time drops from 0.6 s to 0.3 s. No spawn was needed, and the string literals did not have to be moved anywhere.
+
+</En>
+<Bn>
+
+দুই ভাবেই print করে `22 letters` (6 + 9 + 7), কিন্তু `join!` তিনটে অপেক্ষা একসাথে চালায়, তাই সময় 0.6 s থেকে নেমে 0.3 s হয়। কোনো spawn লাগেনি, আর string literal-গুলোকে কোথাও move করতে হয়নি।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Three download mirrors answer after 50, 400 and 150 ms. Write `async fn download(ms: u64) -> u64` that sleeps `ms` and returns it. For each mirror, give it at most 200 ms with `timeout` and print `mirror-a: ok in 50 ms`, `mirror-b: timed out`, `mirror-c: ok in 150 ms`.
+
+</En>
+<Bn>
+
+তিনটে download mirror 50, 400 আর 150 ms পরে উত্তর দেয়। লিখুন `async fn download(ms: u64) -> u64`, যা `ms` ঘুমিয়ে সেটাই ফেরত দেয়। প্রতিটা mirror-কে `timeout` দিয়ে সর্বোচ্চ 200 ms দিন আর print করুন `mirror-a: ok in 50 ms`, `mirror-b: timed out`, `mirror-c: ok in 150 ms`।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
+async fn download(ms: u64) -> u64 {
+    sleep(Duration::from_millis(ms)).await;
+    ms
+}
+
+#[tokio::main]
+async fn main() {
+    let mirrors = [("mirror-a", 50), ("mirror-b", 400), ("mirror-c", 150)];
+    for (name, ms) in mirrors {
+        match timeout(Duration::from_millis(200), download(ms)).await {
+            Ok(t) => println!("{name}: ok in {t} ms"),
+            Err(_) => println!("{name}: timed out"),
+        }
+    }
+}
+```
+
+<En>
+
+`timeout` wraps the result: `Ok(value)` if the future finished in time, `Err(Elapsed)` if not. When mirror-b times out, its download future is **dropped**, so the program does not wait the full 400 ms; the loop moves on after 200 ms.
+
+</En>
+<Bn>
+
+`timeout` ফলটাকে মোড়ে: সময়মতো শেষ হলে `Ok(value)`, না হলে `Err(Elapsed)`। Mirror-b-র সময় শেষ হলে তার download future **drop** হয়, তাই program পুরো 400 ms অপেক্ষা করে না; 200 ms পরেই loop এগিয়ে যায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Build a **worker with a stop button**. The worker task owns an `mpsc::Receiver<u32>` of jobs and a `oneshot::Receiver<()>` stop signal. In a loop, it uses `select!` to either take the next job (print `job N: N*N` and count it) or, when the stop signal arrives, print `stop signal` and break. It returns how many jobs it did. `main` sends jobs 1, 2 and 3, waits 50 ms, sends the stop signal, and prints `worker finished 3 jobs`.
+
+</En>
+<Bn>
+
+একটা **stop বোতামসহ worker** বানান। Worker task-এর মালিকানায় থাকে কাজের একটা `mpsc::Receiver<u32>` আর একটা `oneshot::Receiver<()>` stop signal। একটা loop-এ সে `select!` দিয়ে হয় পরের কাজটা নেয় (print করে `job N: N*N` আর গোনে), নয়তো stop signal এলে print করে `stop signal` আর break করে। সে কতগুলো কাজ করেছে তা ফেরত দেয়। `main` 1, 2 আর 3 নম্বর কাজ পাঠায়, 50 ms অপেক্ষা করে, stop signal পাঠায়, আর print করে `worker finished 3 jobs`।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+A `oneshot::Receiver` is itself a future. To poll it again on every loop turn without moving it, use `&mut stop_rx` in the `select!` branch. For the job branch, the pattern `Some(job) = job_rx.recv()` works.
+
+</En>
+<Bn>
+
+একটা `oneshot::Receiver` নিজেই একটা future। প্রতিটা loop পাকে move না করে আবার poll করতে `select!` branch-এ `&mut stop_rx` ব্যবহার করুন। কাজের branch-এর জন্য `Some(job) = job_rx.recv()` pattern চলে।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+#[tokio::main]
+async fn main() {
+    let (job_tx, mut job_rx) = mpsc::channel::<u32>(8);
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+
+    let worker = tokio::spawn(async move {
+        let mut done = 0;
+        loop {
+            tokio::select! {
+                Some(job) = job_rx.recv() => {
+                    println!("job {job}: {}", job * job);
+                    done += 1;
+                }
+                _ = &mut stop_rx => {
+                    println!("stop signal");
+                    break;
+                }
+            }
+        }
+        done
+    });
+
+    for job in 1..=3 {
+        job_tx.send(job).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    stop_tx.send(()).unwrap();
+    let done = worker.await.unwrap();
+    println!("worker finished {done} jobs");
+}
+```
+
+```text
+job 1: 1
+job 2: 4
+job 3: 9
+stop signal
+worker finished 3 jobs
+```
+
+<En>
+
+This "loop + select! over work and a shutdown signal" is one of the most common shapes in real async servers. `recv()` is cancel-safe, so when the stop branch wins, no job is half-taken and lost. `oneshot::Sender::send` is not async: it never needs to wait, because there is room for exactly one message.
+
+</En>
+<Bn>
+
+এই "loop + কাজ আর shutdown signal-এর ওপর select!" আসল async server-এর সবচেয়ে প্রচলিত আকারগুলোর একটা। `recv()` cancel-safe, তাই stop branch জিতলে কোনো কাজ আধা-নেওয়া হয়ে হারায় না। `oneshot::Sender::send` async নয়: এর কখনো অপেক্ষা লাগে না, কারণ ঠিক একটা বার্তার জায়গা আছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why is this rejected by the compiler?', bn: 'Compiler এটা কেন বাতিল করে?' }}
+  code={guardFail}
+  options={[
+    { en: 'A std MutexGuard is held across .await, so the future is not Send', bn: 'একটা std MutexGuard .await পার হয়ে ধরা আছে, তাই future Send নয়' },
+    { en: 'Arc cannot be used with tokio::spawn', bn: 'tokio::spawn-এর সাথে Arc ব্যবহার করা যায় না' },
+    { en: 'tokio::time::sleep cannot be used inside spawn', bn: 'spawn-এর ভেতরে tokio::time::sleep ব্যবহার করা যায় না' },
+  ]}
+  answer={0}
+  why={{ en: 'Finish with the guard before the .await (lock in a small block), or switch to tokio::sync::Mutex and lock().await.', bn: '.await-এর আগেই guard-এর কাজ শেষ করুন (ছোট একটা block-এ lock), বা tokio::sync::Mutex নিয়ে lock().await করুন।' }}
+/>
+
+<Quiz
+  q={{ en: 'In a select! with two branches, the second future finishes first. What happens to the first future?', bn: 'দুই branch-এর একটা select!-এ দ্বিতীয় future আগে শেষ হয়। প্রথম future-এর কী হয়?' }}
+  options={[
+    { en: 'It is dropped, so it stops at its current .await and never finishes', bn: 'সে drop হয়, তাই তার বর্তমান .await-এ থেমে যায় আর কখনো শেষ হয় না' },
+    { en: 'It keeps running in the background', bn: 'সে পেছনে চলতেই থাকে' },
+    { en: 'select! waits for it too, then returns both', bn: 'select! তার জন্যও অপেক্ষা করে, তারপর দুটোই ফেরত দেয়' },
+  ]}
+  answer={0}
+  why={{ en: 'Cancellation in async Rust is just dropping the future. If you need every result, use join! instead.', bn: 'Async Rust-এ বাতিল করা মানে স্রেফ future drop করা। প্রতিটা ফল দরকার হলে বদলে join! নিন।' }}
+/>
+
+<Quiz
+  q={{ en: 'You spawned a task and then dropped its JoinHandle. What happens to the task?', bn: 'একটা task spawn করে তার JoinHandle drop করলেন। Task-এর কী হয়?' }}
+  options={[
+    { en: 'It keeps running; you just cannot get its result any more', bn: 'চলতে থাকে; শুধু তার ফল আর পাওয়া যায় না' },
+    { en: 'It is cancelled immediately', bn: 'সঙ্গে সঙ্গে বাতিল হয়' },
+    { en: 'The program panics', bn: 'Program panic করে' },
+  ]}
+  answer={0}
+  why={{ en: 'A spawned task belongs to the runtime, not to the handle. Use handle.abort() to cancel it, or keep tasks in a JoinSet, which aborts them when dropped.', bn: 'Spawn করা task runtime-এর, handle-এর নয়। বাতিল করতে handle.abort() ডাকুন, বা task-গুলো একটা JoinSet-এ রাখুন, যা drop হলে তাদের abort করে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `join!` waits for all (in one task, can borrow); `try_join!` stops at the first error. `JoinSet` handles any number of spawned tasks, in finishing order.
+- `select!` takes the first ready future and **drops** the rest. Dropping a future is how async cancellation works; `timeout` is a race against a timer.
+- A spawned task keeps running if its handle is dropped. Stop it with `abort()`.
+- Use Tokio's `mpsc` (bounded, with backpressure) and `oneshot` channels in async code, not `std::sync::mpsc`.
+- Never hold a `std::sync::MutexGuard` across `.await`. Keep the lock short, or use `tokio::sync::Mutex`.
+
+</En>
+<Bn>
+
+- `join!` সবার অপেক্ষা করে (একটা task-এ, ধার করতে পারে); `try_join!` প্রথম error-এ থামে। `JoinSet` যেকোনো সংখ্যক spawn করা task সামলায়, শেষ হওয়ার ক্রমে।
+- `select!` প্রথম তৈরি future নেয় আর বাকিদের **drop** করে। Future drop করাই async-এ বাতিলের উপায়; `timeout` হলো একটা timer-এর সাথে দৌড়।
+- Handle drop হলেও spawn করা task চলতে থাকে। `abort()` দিয়ে থামান।
+- Async code-এ Tokio-র `mpsc` (সীমিত, backpressure-সহ) আর `oneshot` channel নিন, `std::sync::mpsc` নয়।
+- `.await` পার করে কখনো `std::sync::MutexGuard` ধরে রাখবেন না। Lock ছোট রাখুন, বা `tokio::sync::Mutex` নিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 12, real projects. You have learned the whole language; now you will put it together, starting with a polished command-line tool built with the `clap` crate.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 12, আসল project। পুরো ভাষাটা শেখা হয়ে গেছে; এবার সব জোড়া লাগাবেন, শুরু করবেন `clap` crate দিয়ে বানানো একটা ঝকঝকে command-line tool দিয়ে।
+
+</Bn>

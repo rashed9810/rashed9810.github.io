@@ -1,0 +1,679 @@
+---
+title: 'Project: a web API with Axum'
+titleBn: 'Project: Axum দিয়ে web API'
+summary: 'Build a small JSON web API for student marks with Axum, the most popular Rust web framework, built on Tokio. Learn routes and handlers, extractors (Path, Json, State), JSON with serde, shared state with Arc<Mutex>, status codes, and clean error responses with your own error type, then add stats, delete and filtering.'
+summaryBn: 'Axum দিয়ে ছাত্রদের নম্বরের জন্য ছোট একটা JSON web API বানান। Axum হলো Tokio-র ওপর বানানো সবচেয়ে জনপ্রিয় Rust web framework। Route আর handler, extractor (Path, Json, State), serde দিয়ে JSON, Arc<Mutex> দিয়ে shared state, status code, আর নিজের error type দিয়ে পরিষ্কার error response শিখবেন, তারপর stats, delete আর filtering যোগ করবেন।'
+description: 'A Rust web API project for beginners in English and Bangla: HTTP basics, Axum 0.8 Router and handlers, Path, Json, Query and State extractors, serde Serialize and Deserialize, shared state with Arc<Mutex<..>>, status codes like 201, 400, 404 and 422, a custom error type implementing IntoResponse, and testing with curl, with an animation, exercises and a quiz.'
+minutes: 45
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const createCode = `async fn create_student(
+    State(db): State<AppState>,
+    Json(new): Json<NewStudent>,
+) -> Result<(StatusCode, Json<Student>), ApiError> {
+    if new.name.trim().is_empty() {
+        return Err(ApiError::BadRequest("name must not be empty".into()));
+    }
+    if new.marks > 100 {
+        return Err(ApiError::BadRequest("marks must be 0 to 100".into()));
+    }
+    let mut db = db.lock().unwrap();
+    db.next_id += 1;
+    let student = Student { id: db.next_id, name: new.name, marks: new.marks };
+    db.students.insert(student.id, student.clone());
+    Ok((StatusCode::CREATED, Json(student)))
+}`;
+
+<En>
+
+**What you will learn**
+
+- Just enough **HTTP**: methods, paths, status codes and JSON bodies
+- **Axum** basics: a `Router`, **routes**, and **handlers** (plain async functions)
+- **Extractors**: `Path`, `Json`, `Query` and `State`, which pull data out of a request for you
+- **serde**: turning Rust structs into JSON and back with two derives
+- **Shared state** between requests with `Arc<Mutex<..>>`
+- Clean **error responses** with your own error type and `IntoResponse`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- যতটুকু দরকার ততটুকু **HTTP**: method, path, status code আর JSON body
+- **Axum**-এর মূল কথা: একটা `Router`, **route**, আর **handler** (সাধারণ async function)
+- **Extractor**: `Path`, `Json`, `Query` আর `State`, যা request থেকে আপনার হয়ে data বের করে দেয়
+- **serde**: দুটো derive দিয়ে Rust struct-কে JSON বানানো আর JSON থেকে ফেরত আনা
+- Request-গুলোর মাঝে `Arc<Mutex<..>>` দিয়ে **shared state**
+- নিজের error type আর `IntoResponse` দিয়ে পরিষ্কার **error response**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+This is where Part 11 pays off. Axum runs on Tokio (lesson 40): every incoming request becomes a cheap **task**, so one server can handle thousands of visitors at once. The shared state is the `Arc<Mutex<T>>` from lesson 38, and the error type uses the "enum of errors" idea from lesson 17 plus a trait implementation (lesson 28).
+
+</En>
+<Bn>
+
+এখানেই Part 11 কাজে লাগে। Axum চলে Tokio-র ওপর (lesson 40): আসা প্রতিটা request একটা সস্তা **task** হয়, তাই একটা server একসাথে হাজারো দর্শক সামলাতে পারে। Shared state হলো lesson 38-এর `Arc<Mutex<T>>`, আর error type ব্যবহার করে lesson 17-এর "error-এর enum" ধারণা, সাথে একটা trait implementation (lesson 28)।
+
+</Bn>
+</Note>
+
+<H2 id="http" en="HTTP in two minutes" bn="দুই মিনিটে HTTP" />
+
+<Note kind="analogy">
+<En>
+
+HTTP is like a counter at a school office. You hand over a **request slip**: what you want to do (the **method**: GET to look, POST to add, DELETE to remove), which record (the **path**, like `/students/2`), and sometimes a form (the **body**). The clerk hands back a **response**: a **status code** (200 "here you go", 201 "created", 404 "no such record", 400 "your form is wrong") and usually a body.
+
+</En>
+<Bn>
+
+HTTP হলো স্কুল অফিসের একটা কাউন্টারের মতো। আপনি একটা **request slip** দেন: কী করতে চান (**method**: দেখতে GET, যোগ করতে POST, সরাতে DELETE), কোন record (**path**, যেমন `/students/2`), আর কখনো একটা ফর্ম (**body**)। কেরানি ফেরত দেন একটা **response**: একটা **status code** (200 "এই নিন", 201 "তৈরি হলো", 404 "এমন record নেই", 400 "আপনার ফর্ম ভুল") আর সাধারণত একটা body।
+
+</Bn>
+</Note>
+
+<En>
+
+Web APIs usually send bodies as **JSON**, a text format that looks a lot like Rust struct literals: `{"name": "Mitu", "marks": 85}`. Our API will have these **endpoints** (method + path):
+
+</En>
+<Bn>
+
+Web API সাধারণত body পাঠায় **JSON** হিসেবে, এমন একটা text format যা দেখতে Rust struct literal-এর মতোই: `{"name": "Mitu", "marks": 85}`। আমাদের API-তে থাকবে এই **endpoint**-গুলো (method + path):
+
+</Bn>
+
+| method | path | does |
+| --- | --- | --- |
+| GET | `/health` | `ok`, to check the server is alive |
+| GET | `/students` | list all students |
+| GET | `/students/{id}` | one student, or 404 |
+| POST | `/students` | add a student from a JSON body, answer 201 |
+
+<H2 id="setup" en="Step 1: the project" bn="ধাপ ১: project" />
+
+```bash
+cargo new marks-api
+cd marks-api
+cargo add axum
+cargo add tokio --features full
+cargo add serde --features derive
+```
+
+<En>
+
+`Cargo.toml` then has (tested with these versions; Axum 0.8 changed the path syntax to `{id}`, so older tutorials that write `:id` will not work):
+
+</En>
+<Bn>
+
+তারপর `Cargo.toml`-এ থাকে (এই version-গুলো দিয়ে পরীক্ষা করা; Axum 0.8 path-এর লেখার ধরন বদলে `{id}` করেছে, তাই যে পুরোনো tutorial `:id` লেখে তা চলবে না):
+
+</Bn>
+
+```toml
+[dependencies]
+axum = "0.8.9"
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["full"] }
+```
+
+<H2 id="handlers" en="Step 2: routes, handlers and extractors" bn="ধাপ ২: route, handler আর extractor" />
+
+<En>
+
+In Axum, a **handler** is just an `async fn`. A **router** maps each method and path to a handler: `.route("/students", get(list_students).post(create_student))` means "GET on `/students` calls `list_students`, POST calls `create_student`".
+
+The clever part is the handler's **parameters**. Each one is an **extractor**: a type that knows how to pull something out of the request. You just ask for what you need, and Axum fills it in before your code runs:
+
+- `Path(id): Path<u32>` takes `{id}` from the URL and parses it as a `u32`.
+- `Json(new): Json<NewStudent>` reads the body, checks it is JSON, and turns it into a `NewStudent`.
+- `State(db): State<AppState>` hands you the shared state.
+- `Query(filter): Query<Filter>` reads `?min_marks=80` from the URL (exercise 3).
+
+The **return type** can be anything that implements `IntoResponse`: a `&str` (a text body), `Json<T>` (a JSON body), a `StatusCode`, a tuple like `(StatusCode, Json<T>)`, or a `Result` of those.
+
+</En>
+<Bn>
+
+Axum-এ একটা **handler** স্রেফ একটা `async fn`। একটা **router** প্রতিটা method আর path-কে একটা handler-এর সাথে জোড়ে: `.route("/students", get(list_students).post(create_student))` মানে "`/students`-এ GET হলে `list_students` ডাকো, POST হলে `create_student`"।
+
+চালাকির অংশ হলো handler-এর **parameter**। প্রতিটা একটা **extractor**: এমন একটা type যা জানে request থেকে কিছু একটা কীভাবে বের করতে হয়। আপনি শুধু যা দরকার চান, আর আপনার code চলার আগেই Axum তা ভরে দেয়:
+
+- `Path(id): Path<u32>` URL থেকে `{id}` নিয়ে `u32` হিসেবে parse করে।
+- `Json(new): Json<NewStudent>` body পড়ে, JSON কিনা দেখে, আর একটা `NewStudent` বানায়।
+- `State(db): State<AppState>` আপনাকে shared state দেয়।
+- `Query(filter): Query<Filter>` URL থেকে `?min_marks=80` পড়ে (exercise 3)।
+
+**Return type** হতে পারে `IntoResponse` মানা যেকোনো কিছু: একটা `&str` (text body), `Json<T>` (JSON body), একটা `StatusCode`, `(StatusCode, Json<T>)`-এর মতো একটা tuple, বা এদের একটা `Result`।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+`Path(id): Path<u32>` is a **pattern** in the parameter position (lesson 15). `Path<u32>` is a one-field tuple struct, and the pattern `Path(id)` unpacks it, so inside the function `id` is a plain `u32`.
+
+</En>
+<Bn>
+
+`Path(id): Path<u32>` হলো parameter-এর জায়গায় একটা **pattern** (lesson 15)। `Path<u32>` এক-field-এর একটা tuple struct, আর `Path(id)` pattern তাকে খুলে দেয়, তাই function-এর ভেতরে `id` একটা সাধারণ `u32`।
+
+</Bn>
+</Note>
+
+<H2 id="serde" en="Step 3: JSON with serde" bn="ধাপ ৩: serde দিয়ে JSON" />
+
+<En>
+
+`serde` (from **ser**ialize and **de**serialize) is how almost every Rust program reads and writes JSON. You add `#[derive(Serialize)]` to types you send out, and `#[derive(Deserialize)]` to types you read in. The field names become the JSON keys:
+
+- `Student { id: 1, name: "Mitu".into(), marks: 85 }` is sent as `{"id":1,"name":"Mitu","marks":85}`.
+- `{"name":"Mitu","marks":85}` is read into `NewStudent`. If a field is missing or has the wrong type, Axum rejects the request with **422 Unprocessable Entity** before your handler even runs.
+
+We use two separate structs on purpose: a client sends a `NewStudent` (no `id`), and the server decides the `id`. Never trust the client to choose ids.
+
+</En>
+<Bn>
+
+`serde` (**ser**ialize আর **de**serialize থেকে) দিয়েই প্রায় প্রতিটা Rust program JSON পড়ে আর লেখে। যে type বাইরে পাঠান তাতে `#[derive(Serialize)]`, আর যে type ভেতরে পড়েন তাতে `#[derive(Deserialize)]` যোগ করুন। Field-এর নামগুলো হয় JSON key:
+
+- `Student { id: 1, name: "Mitu".into(), marks: 85 }` পাঠানো হয় `{"id":1,"name":"Mitu","marks":85}` হিসেবে।
+- `{"name":"Mitu","marks":85}` পড়ে বানানো হয় `NewStudent`। কোনো field না থাকলে বা ভুল type হলে, আপনার handler চলার আগেই Axum request-টা **422 Unprocessable Entity** দিয়ে বাতিল করে।
+
+আমরা ইচ্ছে করেই দুটো আলাদা struct নিই: client পাঠায় একটা `NewStudent` (কোনো `id` নেই), আর `id` ঠিক করে server। Client-কে কখনো id বাছতে দেবেন না।
+
+</Bn>
+
+<H2 id="state" en="Step 4: shared state and errors" bn="ধাপ ৪: shared state আর error" />
+
+<En>
+
+Every request runs as its own task, maybe on a different thread, but they all need the same list of students. That is exactly lesson 38's problem, with the same answer: `Arc<Mutex<Db>>`. Axum clones the `Arc` for each request (cheap: just a counter goes up). A `std::sync::Mutex` is fine here because no handler holds the lock across an `.await` (lesson 41).
+
+For errors, we make an `enum ApiError` and implement `IntoResponse` for it, so a handler can return `Result<..., ApiError>` and use early returns or `?`. Every error then looks the same to the client: a status code and `{"error": "..."}`.
+
+Here is the whole program. Watch the `create_student` handler handle one request step by step first:
+
+</En>
+<Bn>
+
+প্রতিটা request নিজের task হিসেবে চলে, হয়তো আলাদা thread-এ, কিন্তু সবার একই ছাত্র-তালিকা দরকার। এটা ঠিক lesson 38-এর সমস্যা, একই সমাধানসহ: `Arc<Mutex<Db>>`। Axum প্রতিটা request-এর জন্য `Arc` clone করে (সস্তা: শুধু একটা counter বাড়ে)। এখানে `std::sync::Mutex` ঠিক আছে, কারণ কোনো handler `.await` পার করে lock ধরে রাখে না (lesson 41)।
+
+Error-এর জন্য আমরা একটা `enum ApiError` বানিয়ে তার জন্য `IntoResponse` implement করি, যাতে একটা handler `Result<..., ApiError>` ফেরত দিতে আর আগেভাগে return বা `?` ব্যবহার করতে পারে। তাহলে client-এর কাছে প্রতিটা error একই রকম দেখায়: একটা status code আর `{"error": "..."}`।
+
+এই হলো পুরো program। আগে দেখুন `create_student` handler ধাপে ধাপে একটা request সামলায়:
+
+</Bn>
+
+<Figure caption={{ en: 'POST /students with {"name":"Mitu","marks":85}, then with marks 120.', bn: '{"name":"Mitu","marks":85} দিয়ে POST /students, তারপর marks 120 দিয়ে।' }} hint={{ en: 'The output panel shows the HTTP response the client receives.', bn: 'Output panel দেখায় client যে HTTP response পায়।' }}>
+<CodeTrace
+  code={createCode}
+  steps={[
+    { line: [1, 2, 3], title: { en: 'Extractors run first', bn: 'আগে extractor চলে' }, note: { en: 'Before your code runs, State clones the Arc, and Json parses the body into a NewStudent with serde.', bn: 'আপনার code চলার আগেই State Arc clone করে, আর Json serde দিয়ে body-কে একটা NewStudent বানায়।' }, stack: [{ fn: 'create_student (task)', vars: [{ name: 'db', type: 'Arc<Mutex<Db>>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'new', type: 'NewStudent', value: '"Mitu", 85', state: 'new' }] }], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 2', 'lock: free', 'next_id 0', '(no students)'] }] },
+    { line: [5, 8], title: { en: 'Validate', bn: 'যাচাই' }, tone: 'ok', note: { en: 'The name is not empty and 85 is not above 100, so neither early return happens.', bn: 'নাম খালি নয় আর 85 একশোর বেশি নয়, তাই কোনো আগাম return হয় না।' } },
+    { line: 11, title: { en: 'Lock', bn: 'Lock' }, note: { en: 'Take the lock. Any other request that wants the Db now waits a moment.', bn: 'Lock নেওয়া। Db চাওয়া অন্য যেকোনো request এখন একটু অপেক্ষা করে।' }, stack: [{ fn: 'create_student (task)', vars: [{ name: 'db', type: 'MutexGuard<Db>', value: 'guard', to: 'h1', state: 'changed' }, { name: 'new', type: 'NewStudent', value: '"Mitu", 85' }] }], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 2', 'lock: held', 'next_id 0', '(no students)'], state: 'changed' }] },
+    { line: [12, 13, 14], title: { en: 'Give an id and store', bn: 'id দিয়ে জমা' }, note: { en: 'The server picks id 1. name moves out of new into the Student; a clone goes into the map.', bn: 'Server id 1 বাছে। name new থেকে Student-এ move হয়; একটা clone map-এ যায়।' }, stack: [{ fn: 'create_student (task)', vars: [{ name: 'db', type: 'MutexGuard<Db>', value: 'guard', to: 'h1' }, { name: 'student', type: 'Student', value: '1, "Mitu", 85', state: 'new' }] }], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 2', 'lock: held', 'next_id 1', '1: Mitu 85'], state: 'changed' }] },
+    { line: [15, 16], title: { en: '201 Created', bn: '201 Created' }, tone: 'ok', note: { en: 'Return Ok. The guard drops (unlock) and so does this request\'s Arc clone. Axum turns the tuple into a response.', bn: 'Ok ফেরত। Guard drop হয় (unlock), এই request-এর Arc clone-ও। Axum tuple-টাকে একটা response বানায়।' }, stack: [], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 1', 'lock: free', 'next_id 1', '1: Mitu 85'], state: 'changed' }], print: '201 {"id":1,"name":"Mitu","marks":85}\n' },
+    { line: [1, 2, 3, 8], title: { en: 'Next request: marks 120', bn: 'পরের request: marks 120' }, tone: 'warn', note: { en: 'A new request, a new task. This time new.marks is 120, so the second check is true.', bn: 'নতুন request, নতুন task। এবার new.marks 120, তাই দ্বিতীয় যাচাই true।' }, stack: [{ fn: 'create_student (task)', vars: [{ name: 'db', type: 'Arc<Mutex<Db>>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'new', type: 'NewStudent', value: '"Tania", 120', state: 'new' }] }], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 2', 'lock: free', 'next_id 1', '1: Mitu 85'] }] },
+    { line: 9, title: { en: '400 Bad Request', bn: '400 Bad Request' }, tone: 'bad', note: { en: 'Early return with Err. The Db was never locked or changed. ApiError::into_response builds the 400 and the JSON body.', bn: 'Err দিয়ে আগাম return। Db কখনো lock বা বদল হয়নি। ApiError::into_response 400 আর JSON body বানায়।' }, stack: [], heap: [{ id: 'h1', label: 'Arc<Mutex<Db>>', cells: ['owners 1', 'lock: free', 'next_id 1', '1: Mitu 85'] }], print: '400 {"error":"marks must be 0 to 100"}\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+And the complete `src/main.rs`:
+
+</En>
+<Bn>
+
+আর সম্পূর্ণ `src/main.rs`:
+
+</Bn>
+
+```rust
+// src/main.rs
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize)]
+struct Student {
+    id: u32,
+    name: String,
+    marks: u32,
+}
+
+#[derive(Deserialize)]
+struct NewStudent {
+    name: String,
+    marks: u32,
+}
+
+#[derive(Default)]
+struct Db {
+    next_id: u32,
+    students: BTreeMap<u32, Student>,
+}
+
+type AppState = Arc<Mutex<Db>>;
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: String,
+}
+
+enum ApiError {
+    NotFound(u32),
+    BadRequest(String),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            ApiError::NotFound(id) => (StatusCode::NOT_FOUND, format!("student {id} not found")),
+            ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+        };
+        (status, Json(ErrorBody { error: message })).into_response()
+    }
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+async fn list_students(State(db): State<AppState>) -> Json<Vec<Student>> {
+    let db = db.lock().unwrap();
+    Json(db.students.values().cloned().collect())
+}
+
+async fn get_student(
+    State(db): State<AppState>,
+    Path(id): Path<u32>,
+) -> Result<Json<Student>, ApiError> {
+    let db = db.lock().unwrap();
+    match db.students.get(&id) {
+        Some(student) => Ok(Json(student.clone())),
+        None => Err(ApiError::NotFound(id)),
+    }
+}
+
+async fn create_student(
+    State(db): State<AppState>,
+    Json(new): Json<NewStudent>,
+) -> Result<(StatusCode, Json<Student>), ApiError> {
+    if new.name.trim().is_empty() {
+        return Err(ApiError::BadRequest("name must not be empty".into()));
+    }
+    if new.marks > 100 {
+        return Err(ApiError::BadRequest("marks must be 0 to 100".into()));
+    }
+    let mut db = db.lock().unwrap();
+    db.next_id += 1;
+    let student = Student { id: db.next_id, name: new.name, marks: new.marks };
+    db.students.insert(student.id, student.clone());
+    Ok((StatusCode::CREATED, Json(student)))
+}
+
+fn app() -> Router {
+    let state = AppState::default();
+    Router::new()
+        .route("/health", get(health))
+        .route("/students", get(list_students).post(create_student))
+        .route("/students/{id}", get(get_student))
+        .with_state(state)
+}
+
+#[tokio::main]
+async fn main() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await.unwrap();
+    println!("listening on http://127.0.0.1:3000");
+    axum::serve(listener, app()).await.unwrap();
+}
+```
+
+<En>
+
+Notes on the parts you have not seen before:
+
+- **`BTreeMap`** is like `HashMap` but keeps keys sorted, so `/students` always lists students in id order.
+- **`#[derive(Default)]`** on `Db` gives `next_id: 0` and an empty map, and `AppState::default()` wraps that in a new `Arc<Mutex<..>>`.
+- **`.with_state(state)`** hands the state to the router; every `State<AppState>` extractor receives a clone of that `Arc`.
+- **`axum::serve`** runs the server forever on Tokio. Each connection and request becomes a task.
+- In `get_student` the `match` turns `Option` into our `Result`: `Some` → `Ok(Json(..))`, `None` → `Err(ApiError::NotFound(id))`.
+
+</En>
+<Bn>
+
+যে অংশগুলো আগে দেখেননি তার ব্যাখ্যা:
+
+- **`BTreeMap`** `HashMap`-এর মতো, কিন্তু key-গুলো সাজিয়ে রাখে, তাই `/students` সবসময় id-র ক্রমে ছাত্রদের দেখায়।
+- `Db`-তে **`#[derive(Default)]`** দেয় `next_id: 0` আর একটা খালি map, আর `AppState::default()` সেটাকে একটা নতুন `Arc<Mutex<..>>`-এ মোড়ে।
+- **`.with_state(state)`** state-টা router-কে দেয়; প্রতিটা `State<AppState>` extractor সেই `Arc`-এর একটা clone পায়।
+- **`axum::serve`** Tokio-র ওপর server-টা চিরকাল চালায়। প্রতিটা connection আর request একটা task হয়।
+- `get_student`-এ `match` `Option`-কে আমাদের `Result`-এ বদলায়: `Some` → `Ok(Json(..))`, `None` → `Err(ApiError::NotFound(id))`।
+
+</Bn>
+
+<H2 id="try" en="Step 5: try it with curl" bn="ধাপ ৫: curl দিয়ে চালিয়ে দেখুন" />
+
+<En>
+
+Start the server with `cargo run` in one terminal. It prints `listening on http://127.0.0.1:3000` and waits. In a second terminal, use `curl` (built into Windows, macOS and Linux) to send requests. The `[...]` at the end of each answer is the status code:
+
+</En>
+<Bn>
+
+এক terminal-এ `cargo run` দিয়ে server চালু করুন। এটা print করে `listening on http://127.0.0.1:3000` আর অপেক্ষা করে। দ্বিতীয় একটা terminal-এ request পাঠাতে `curl` ব্যবহার করুন (Windows, macOS আর Linux-এ আগে থেকেই আছে)। প্রতিটা উত্তরের শেষে `[...]` হলো status code:
+
+</Bn>
+
+```text
+$ curl http://127.0.0.1:3000/health
+ok [200]
+
+$ curl -X POST http://127.0.0.1:3000/students \
+    -H 'Content-Type: application/json' -d '{"name":"Mitu","marks":85}'
+{"id":1,"name":"Mitu","marks":85} [201]
+
+$ curl -X POST http://127.0.0.1:3000/students \
+    -H 'Content-Type: application/json' -d '{"name":"Rafi","marks":72}'
+{"id":2,"name":"Rafi","marks":72} [201]
+
+$ curl http://127.0.0.1:3000/students
+[{"id":1,"name":"Mitu","marks":85},{"id":2,"name":"Rafi","marks":72}] [200]
+
+$ curl http://127.0.0.1:3000/students/9
+{"error":"student 9 not found"} [404]
+
+$ curl -X POST http://127.0.0.1:3000/students \
+    -H 'Content-Type: application/json' -d '{"name":"Tania","marks":120}'
+{"error":"marks must be 0 to 100"} [400]
+```
+
+<En>
+
+And what Axum answers by itself, before our handlers run:
+
+</En>
+<Bn>
+
+আর আমাদের handler চলার আগেই Axum নিজে যা উত্তর দেয়:
+
+</Bn>
+
+```text
+missing "marks" field  → 422  Failed to deserialize the JSON body into the target type: missing field `marks` ...
+no Content-Type header → 415  Expected request with `Content-Type: application/json`
+GET /students/abc      → 400  Invalid URL: Cannot parse `abc` to a `u32`
+DELETE /students/1     → 405  (that method is not routed for this path)
+GET /nothing           → 404  (no such route)
+```
+
+<Figure caption={{ en: 'The life of one request in Axum.', bn: 'Axum-এ একটা request-এর জীবন।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Connection', bn: 'Connection' }, sub: 'tokio', note: { en: 'A new task reads the HTTP request from the socket.', bn: 'একটা নতুন task socket থেকে HTTP request পড়ে।' } },
+    { title: { en: 'Routing', bn: 'Routing' }, sub: 'Router', note: { en: 'Method + path pick a handler, or 404 / 405.', bn: 'Method + path একটা handler বাছে, বা 404 / 405।' } },
+    { title: { en: 'Extractors', bn: 'Extractor' }, sub: 'Path, Json, State', note: { en: 'Parse the URL and body. On failure: 400, 415 or 422, and the handler never runs.', bn: 'URL আর body parse। ব্যর্থ হলে: 400, 415 বা 422, আর handler কখনো চলে না।' } },
+    { title: { en: 'Your handler', bn: 'আপনার handler' }, sub: 'async fn', note: { en: 'Your logic, with typed, already-checked inputs.', bn: 'আপনার logic, type-সহ আর আগেই যাচাই করা input নিয়ে।' } },
+    { title: { en: 'Response', bn: 'Response' }, sub: 'IntoResponse', tone: 'ok', note: { en: 'The return value becomes status, headers and body.', bn: 'Return value হয়ে যায় status, header আর body।' } },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Old path syntax.** Axum 0.8 uses `/students/{id}`. Writing `/students/:id` (from older tutorials) makes the server panic at startup with a message telling you to use `{id}`.
+- **Putting `Json` before other extractors.** The body can only be read once, so the extractor that consumes it (`Json`) must be the **last** parameter. Otherwise the handler does not compile, with a long error about `Handler` not being implemented.
+- **Forgetting `-H 'Content-Type: application/json'`** in curl: you get 415.
+- **Holding the `MutexGuard` across an `.await`** inside a handler (lesson 41). Keep the lock in a short block.
+- **Letting the client send the `id`.** Use a separate input struct without it.
+- **Returning `500` or panicking for user mistakes.** Bad input is the client's fault: answer 400 or 422 with a helpful message.
+
+</En>
+<Bn>
+
+- **পুরোনো path লেখার ধরন।** Axum 0.8 ব্যবহার করে `/students/{id}`। `/students/:id` লিখলে (পুরোনো tutorial থেকে) server চালুর সময়েই panic করে, এমন বার্তা দিয়ে যা আপনাকে `{id}` ব্যবহার করতে বলে।
+- **অন্য extractor-এর আগে `Json` রাখা।** Body একবারই পড়া যায়, তাই যে extractor তা খরচ করে (`Json`) তাকে **শেষ** parameter হতে হবে। নইলে handler compile হয় না, `Handler` implement না হওয়া নিয়ে লম্বা একটা error দিয়ে।
+- curl-এ **`-H 'Content-Type: application/json'` ভুলে যাওয়া**: 415 পাবেন।
+- Handler-এর ভেতরে **`.await` পার করে `MutexGuard` ধরে রাখা** (lesson 41)। Lock একটা ছোট block-এ রাখুন।
+- **Client-কে `id` পাঠাতে দেওয়া।** id ছাড়া আলাদা একটা input struct নিন।
+- **ব্যবহারকারীর ভুলে `500` দেওয়া বা panic করা।** খারাপ input client-এর দোষ: সাহায্যকারী বার্তাসহ 400 বা 422 দিয়ে উত্তর দিন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice: grow the API" bn="অনুশীলন: API বড় করুন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Add `GET /stats` that answers `{"count":2,"average":78.5}` after Mitu (85) and Rafi (72) were added, and `{"count":0,"average":0.0}` when there are no students.
+
+</En>
+<Bn>
+
+`GET /stats` যোগ করুন, যা Mitu (85) আর Rafi (72) যোগ হওয়ার পরে উত্তর দেয় `{"count":2,"average":78.5}`, আর কোনো ছাত্র না থাকলে `{"count":0,"average":0.0}`।
+
+</Bn>
+<Reveal kind="solution">
+
+```text
+#[derive(Serialize)]
+struct Stats {
+    count: usize,
+    average: f64,
+}
+
+async fn stats(State(db): State<AppState>) -> Json<Stats> {
+    let db = db.lock().unwrap();
+    let count = db.students.len();
+    let total: u32 = db.students.values().map(|s| s.marks).sum();
+    let average = if count == 0 { 0.0 } else { total as f64 / count as f64 };
+    Json(Stats { count, average })
+}
+```
+
+<En>
+
+Register it with `.route("/stats", get(stats))`. The `if count == 0` check avoids dividing by zero: `0.0 / 0.0` would be `NaN`, which is not even valid JSON (serde would send `null`).
+
+</En>
+<Bn>
+
+`.route("/stats", get(stats))` দিয়ে নিবন্ধন করুন। `if count == 0` যাচাই শূন্য দিয়ে ভাগ এড়ায়: `0.0 / 0.0` হতো `NaN`, যা বৈধ JSON-ও নয় (serde পাঠাত `null`)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Add `DELETE /students/{id}`. It answers **204 No Content** (an empty body) if the student existed, and the usual 404 error if not.
+
+</En>
+<Bn>
+
+`DELETE /students/{id}` যোগ করুন। ছাত্র থাকলে উত্তর দেয় **204 No Content** (খালি body), না থাকলে সেই চেনা 404 error।
+
+</Bn>
+<Reveal kind="solution">
+
+```text
+async fn delete_student(
+    State(db): State<AppState>,
+    Path(id): Path<u32>,
+) -> Result<StatusCode, ApiError> {
+    let mut db = db.lock().unwrap();
+    match db.students.remove(&id) {
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(ApiError::NotFound(id)),
+    }
+}
+```
+
+<En>
+
+`BTreeMap::remove` returns the removed value as an `Option`, which tells us whether it existed. Chain it onto the existing route: `.route("/students/{id}", get(get_student).delete(delete_student))`.
+
+</En>
+<Bn>
+
+`BTreeMap::remove` সরানো value-টা একটা `Option` হিসেবে ফেরত দেয়, যা বলে দেয় সেটা ছিল কিনা। আগের route-এর সাথেই জুড়ুন: `.route("/students/{id}", get(get_student).delete(delete_student))`।
+
+</Bn>
+
+```text
+$ curl -X DELETE http://127.0.0.1:3000/students/1
+ [204]
+$ curl -X DELETE http://127.0.0.1:3000/students/1
+{"error":"student 1 not found"} [404]
+```
+
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Let clients filter the list: `GET /students?min_marks=80` returns only students with at least 80 marks, and plain `GET /students` still returns everyone. Use the `Query` extractor with a struct whose field is an `Option<u32>`.
+
+</En>
+<Bn>
+
+Client-দের তালিকা ছাঁকতে দিন: `GET /students?min_marks=80` শুধু অন্তত 80 নম্বর পাওয়া ছাত্রদের দেয়, আর সাধারণ `GET /students` এখনো সবাইকে দেয়। এমন একটা struct-সহ `Query` extractor নিন যার field একটা `Option<u32>`।
+
+</Bn>
+<Reveal kind="solution">
+
+```text
+#[derive(Deserialize)]
+struct Filter {
+    min_marks: Option<u32>,
+}
+
+async fn list_students(
+    State(db): State<AppState>,
+    Query(filter): Query<Filter>,
+) -> Json<Vec<Student>> {
+    let min = filter.min_marks.unwrap_or(0);
+    let db = db.lock().unwrap();
+    Json(db.students.values().filter(|s| s.marks >= min).cloned().collect())
+}
+```
+
+```text
+$ curl 'http://127.0.0.1:3000/students?min_marks=80'
+[{"id":1,"name":"Mitu","marks":85}] [200]
+$ curl 'http://127.0.0.1:3000/students?min_marks=abc'
+Failed to deserialize query string: min_marks: invalid digit found in string [400]
+```
+
+<En>
+
+Add `Query` to the `use axum::extract::{...}` line. Because `min_marks` is an `Option`, the parameter is optional: when it is missing, serde fills in `None`, and `unwrap_or(0)` lets everyone through. A value that is not a number is rejected by the extractor with 400 before your code runs. Quote the URL in the shell, because `?` and `&` mean something special there.
+
+</En>
+<Bn>
+
+`use axum::extract::{...}` লাইনে `Query` যোগ করুন। `min_marks` একটা `Option` বলে parameter-টা ঐচ্ছিক: না থাকলে serde `None` বসায়, আর `unwrap_or(0)` সবাইকে যেতে দেয়। সংখ্যা নয় এমন value-কে আপনার code চলার আগেই extractor 400 দিয়ে বাতিল করে। Shell-এ URL-টা quote করুন, কারণ সেখানে `?` আর `&`-এর বিশেষ মানে আছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'A client POSTs {"name":"Tania"} with no marks field. What happens?', bn: 'একজন client marks field ছাড়া {"name":"Tania"} POST করে। কী হয়?' }}
+  options={[
+    { en: 'The Json extractor rejects it with 422 before create_student runs', bn: 'create_student চলার আগেই Json extractor 422 দিয়ে বাতিল করে' },
+    { en: 'create_student runs with marks = 0', bn: 'marks = 0 নিয়ে create_student চলে' },
+    { en: 'The server panics', bn: 'Server panic করে' },
+  ]}
+  answer={0}
+  why={{ en: 'serde cannot build a NewStudent without marks, so Json<NewStudent> fails: "missing field `marks`". Your handler only ever sees complete, correctly typed input.', bn: 'marks ছাড়া serde একটা NewStudent বানাতে পারে না, তাই Json<NewStudent> ব্যর্থ হয়: "missing field `marks`"। আপনার handler সবসময় শুধু সম্পূর্ণ, সঠিক type-এর input দেখে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why is the state wrapped in Arc<Mutex<Db>>?', bn: 'State কেন Arc<Mutex<Db>>-এ মোড়া?' }}
+  options={[
+    { en: 'Many requests, maybe on different threads, share it (Arc) and change it safely one at a time (Mutex)', bn: 'অনেক request, হয়তো আলাদা thread-এ, এটা ভাগ করে (Arc) আর একবারে একজন নিরাপদে বদলায় (Mutex)' },
+    { en: 'Axum requires every state to be a Mutex', bn: 'Axum চায় প্রতিটা state একটা Mutex হোক' },
+    { en: 'To save the data to disk', bn: 'Data disk-এ save করতে' },
+  ]}
+  answer={0}
+  why={{ en: 'Exactly lesson 38. Note the data is only in memory: restarting the server empties it. A real app would use a database.', bn: 'ঠিক lesson 38। খেয়াল করুন data শুধু memory-তে: server আবার চালু করলে খালি হয়ে যায়। আসল app একটা database ব্যবহার করত।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which status code fits "no student with this id"?', bn: '"এই id-র কোনো ছাত্র নেই"-এর জন্য কোন status code মানানসই?' }}
+  options={[
+    { en: '404 Not Found', bn: '404 Not Found' },
+    { en: '201 Created', bn: '201 Created' },
+    { en: '500 Internal Server Error', bn: '500 Internal Server Error' },
+  ]}
+  answer={0}
+  why={{ en: '4xx codes mean the request has a problem (here: it asks for something that does not exist). 5xx codes mean the server itself failed.', bn: '4xx code মানে request-এ সমস্যা (এখানে: যা নেই তা চাইছে)। 5xx code মানে server নিজেই ব্যর্থ হয়েছে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- An Axum app is a `Router` that maps method + path to `async fn` handlers, served by Tokio with `axum::serve`.
+- Handler parameters are extractors (`Path`, `Query`, `Json`, `State`); bad input is rejected before your code runs. Put `Json` last.
+- `#[derive(Serialize, Deserialize)]` from serde converts between structs and JSON. Use separate input and output structs.
+- Share state with `Arc<Mutex<..>>` via `.with_state(..)`, and keep locks short.
+- Make an error enum that implements `IntoResponse`, return `Result<_, ApiError>`, and answer with honest status codes: 201, 204, 400, 404.
+
+</En>
+<Bn>
+
+- একটা Axum app হলো একটা `Router`, যা method + path-কে `async fn` handler-এর সাথে জোড়ে, আর `axum::serve` দিয়ে Tokio তা চালায়।
+- Handler-এর parameter হলো extractor (`Path`, `Query`, `Json`, `State`); খারাপ input আপনার code চলার আগেই বাতিল হয়। `Json` শেষে রাখুন।
+- serde-র `#[derive(Serialize, Deserialize)]` struct আর JSON-এর মাঝে বদল করে। Input আর output-এর জন্য আলাদা struct নিন।
+- `.with_state(..)` দিয়ে `Arc<Mutex<..>>`-এ state ভাগ করুন, আর lock ছোট রাখুন।
+- `IntoResponse` implement করা একটা error enum বানান, `Result<_, ApiError>` ফেরত দিন, আর সৎ status code দিয়ে উত্তর দিন: 201, 204, 400, 404।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** the last project, a concurrent downloader. Many downloads at once with async tasks, a limit on how many run together, and live progress.
+
+</En>
+<Bn>
+
+**পরের lesson:** শেষ project, একটা concurrent downloader। Async task দিয়ে একসাথে অনেক download, একসাথে কতগুলো চলবে তার সীমা, আর চলমান progress।
+
+</Bn>

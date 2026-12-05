@@ -1,0 +1,645 @@
+---
+title: 'Macros'
+titleBn: 'Macro'
+summary: 'Macros are code that writes code, run by the compiler before your program exists. Learn why println! and vec! are macros and not functions, write your own with macro_rules!: patterns, fragment types like expr and ident, repetition and recursion, see why Rust macros are safer than C macros (hygiene), and find out what derive and other procedural macros generate behind the scenes.'
+summaryBn: 'Macro হলো এমন code যা code লেখে, আর compiler সেটা আপনার program তৈরি হওয়ার আগেই চালায়। println! আর vec! কেন function নয় macro, শিখবেন; macro_rules! দিয়ে নিজের macro লিখবেন: pattern, expr আর ident-এর মতো fragment type, পুনরাবৃত্তি আর recursion; দেখবেন Rust macro কেন C macro-র চেয়ে নিরাপদ (hygiene), আর জানবেন derive আর অন্য procedural macro পর্দার আড়ালে কী বানায়।'
+description: 'Rust macros for beginners in English and Bangla: why macros exist, macro_rules! rules and matchers, fragment specifiers (expr, ident, ty, literal, tt), repetition with $(...),* and $(,)?, recursive macros, hygiene, generating structs and impls, the error "no rules expected", what #[derive(Debug)] expands to, and procedural macros (derive, attribute, function-like), with an animation, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const vecCode = `macro_rules! my_vec {
+    () => {
+        Vec::new()
+    };
+    ($($x:expr),+ $(,)?) => {{
+        let mut v = Vec::new();
+        $(v.push($x);)+
+        v
+    }};
+}
+
+fn main() {
+    let empty: Vec<u32> = my_vec![];
+    let marks = my_vec![85, 72, 40];
+    println!("{empty:?} {marks:?}");
+}`;
+
+export const quizHygiene = `macro_rules! double_it {
+    ($e:expr) => {{
+        let x = 2;
+        $e * x
+    }};
+}
+
+fn main() {
+    let x = 10;
+    println!("{}", double_it!(x + 1));
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a macro is, and why `println!` and `vec!` **cannot** be ordinary functions
+- Writing **`macro_rules!`** macros: rules, matchers and **fragment types**
+- **Repetition** with `$( ... ),*` to accept any number of arguments
+- **Recursive** macros, and generating whole **structs and impls**
+- **Hygiene**: why Rust macros do not have C's famous macro bugs
+- What **`#[derive]`** and other **procedural macros** do
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Macro কী, আর `println!` ও `vec!` কেন সাধারণ function **হতে পারে না**
+- **`macro_rules!`** macro লেখা: rule, matcher আর **fragment type**
+- যেকোনো সংখ্যক argument নিতে `$( ... ),*` দিয়ে **পুনরাবৃত্তি**
+- **Recursive** macro, আর পুরো **struct আর impl** বানানো
+- **Hygiene**: Rust macro-তে কেন C-র বিখ্যাত macro bug নেই
+- **`#[derive]`** আর অন্য **procedural macro** কী করে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have used macros since your very first program: `println!` in lesson 1, `vec!` in lesson 18, `panic!` in lesson 16, `#[derive(Debug)]` in lesson 13, `#[tokio::main]` in lesson 40. The `!` (or the `#[...]`) is how you can tell. Now you will see what they really are.
+
+</En>
+<Bn>
+
+একদম প্রথম program থেকেই macro ব্যবহার করছেন: lesson 1-এ `println!`, lesson 18-এ `vec!`, lesson 16-এ `panic!`, lesson 13-এ `#[derive(Debug)]`, lesson 40-এ `#[tokio::main]`। `!` (বা `#[...]`) দেখেই চেনা যায়। এবার দেখবেন এরা আসলে কী।
+
+</Bn>
+</Note>
+
+<H2 id="why" en="Code that writes code" bn="যে code code লেখে" />
+
+<Note kind="analogy">
+<En>
+
+A function is a **recipe** the cook follows while cooking (at run time). A macro is a **stamp** the printer uses while printing the recipe book (at compile time): it presses a pattern into the page, so by the time anyone cooks, the stamped text is just ordinary recipe text. The compiler **expands** each macro call into normal Rust code, and only then compiles it.
+
+</En>
+<Bn>
+
+Function হলো একটা **রেসিপি**, যা রাঁধুনি রান্নার সময় (run time-এ) মেনে চলেন। Macro হলো একটা **ছাপ**, যা ছাপাখানা রেসিপি-বই ছাপার সময় (compile time-এ) ব্যবহার করে: পাতায় একটা নকশা চেপে দেয়, তাই কেউ রাঁধতে বসার আগেই ছাপা লেখাটা সাধারণ রেসিপির লেখা হয়ে যায়। Compiler প্রতিটা macro call-কে সাধারণ Rust code-এ **expand** করে, তারপরই compile করে।
+
+</Bn>
+</Note>
+
+<En>
+
+Macros can do things functions cannot:
+
+- **Take any number of arguments.** A Rust function has a fixed list of parameters, but `println!("{} {}", a, b)` and `vec![1, 2, 3, 4]` take as many as you like.
+- **Check things at compile time.** `println!("{}")` with no argument is a compile error, because the macro reads the format string while compiling.
+- **Generate items.** A macro can write whole structs, impls and functions, like `#[derive(Debug)]` writing an `impl Debug` for you.
+
+The cost: macros are harder to read, write and debug than functions. The rule of thumb is **use a function or generics first**, and reach for a macro only when they cannot do the job.
+
+</En>
+<Bn>
+
+Macro এমন কাজ করতে পারে যা function পারে না:
+
+- **যেকোনো সংখ্যক argument নেওয়া।** একটা Rust function-এর parameter-এর তালিকা নির্দিষ্ট, কিন্তু `println!("{} {}", a, b)` আর `vec![1, 2, 3, 4]` যত খুশি নেয়।
+- **Compile time-এ জিনিস যাচাই।** Argument ছাড়া `println!("{}")` একটা compile error, কারণ macro compile করার সময়েই format string পড়ে।
+- **Item বানানো।** একটা macro পুরো struct, impl আর function লিখতে পারে, যেমন `#[derive(Debug)]` আপনার হয়ে একটা `impl Debug` লেখে।
+
+খরচ: macro পড়া, লেখা আর debug করা function-এর চেয়ে কঠিন। মোটা দাগের নিয়ম হলো **আগে function বা generic নিন**, আর তারা কাজটা না পারলে তবেই macro-র দিকে হাত বাড়ান।
+
+</Bn>
+
+<H2 id="rules" en="macro_rules!: patterns in, code out" bn="macro_rules!: pattern ঢোকে, code বেরোয়" />
+
+<En>
+
+A `macro_rules!` macro is a list of **rules**, each shaped like a `match` arm: `(matcher) => { transcriber };`. The compiler tries the rules **top to bottom**; the first matcher that fits the call wins, and the call is replaced by that rule's code.
+
+Inside a matcher, `$name:kind` captures a piece of the call. The `kind` (called a **fragment specifier**) says what sort of thing to accept:
+
+| fragment | matches | example |
+| --- | --- | --- |
+| `expr` | an expression | `2 + 3`, `x.len()` |
+| `ident` | a name | `Taka`, `total` |
+| `ty` | a type | `u64`, `Vec<String>` |
+| `literal` | a literal | `"৳"`, `42` |
+| `pat` | a pattern | `Some(x)` |
+| `block` | a `{ ... }` block | `{ a + 1 }` |
+| `tt` | any single token tree | almost anything |
+
+The simplest possible example:
+
+</En>
+<Bn>
+
+একটা `macro_rules!` macro হলো **rule**-এর একটা তালিকা, প্রতিটা দেখতে একটা `match` arm-এর মতো: `(matcher) => { transcriber };`। Compiler rule-গুলো **ওপর থেকে নিচে** চেষ্টা করে; call-এর সাথে প্রথম যে matcher মেলে সেটা জেতে, আর call-টা ওই rule-এর code দিয়ে বদলে যায়।
+
+একটা matcher-এর ভেতরে `$name:kind` call-এর একটা টুকরো ধরে। `kind` (একে বলে **fragment specifier**) বলে কী ধরনের জিনিস নেবে:
+
+| fragment | যা মেলায় | উদাহরণ |
+| --- | --- | --- |
+| `expr` | একটা expression | `2 + 3`, `x.len()` |
+| `ident` | একটা নাম | `Taka`, `total` |
+| `ty` | একটা type | `u64`, `Vec<String>` |
+| `literal` | একটা literal | `"৳"`, `42` |
+| `pat` | একটা pattern | `Some(x)` |
+| `block` | একটা `{ ... }` block | `{ a + 1 }` |
+| `tt` | যেকোনো একটা token tree | প্রায় সব কিছু |
+
+সবচেয়ে সহজ উদাহরণ:
+
+</Bn>
+
+```rust
+macro_rules! square {
+    ($x:expr) => {
+        $x * $x
+    };
+}
+
+fn main() {
+    println!("{}", square!(7));
+    println!("{}", square!(2 + 3));
+}
+```
+
+```text
+49
+25
+```
+
+<Note kind="why">
+<En>
+
+In C, the same macro would give `2 + 3 * 2 + 3` = **11** for the second line, because C macros paste raw text. Rust macros work on the **syntax tree**: `$x` captured the whole expression `2 + 3` as one unit, so the result is `(2 + 3) * (2 + 3)` = 25. You never need C's "wrap everything in parentheses" trick.
+
+</En>
+<Bn>
+
+C-তে একই macro দ্বিতীয় লাইনে দিত `2 + 3 * 2 + 3` = **11**, কারণ C macro কাঁচা লেখা বসিয়ে দেয়। Rust macro কাজ করে **syntax tree**-র ওপর: `$x` পুরো expression `2 + 3`-কে একটা একক হিসেবে ধরেছে, তাই ফল `(2 + 3) * (2 + 3)` = 25। C-র "সব কিছু বন্ধনীতে মোড়ো" কৌশল কখনো লাগে না।
+
+</Bn>
+</Note>
+
+<H2 id="repeat" en="Repetition: any number of arguments" bn="পুনরাবৃত্তি: যেকোনো সংখ্যক argument" />
+
+<En>
+
+`$( ... ),*` in a matcher means "this part, repeated **zero or more** times, separated by commas". Use `+` instead of `*` for "**one or more**", and `?` for "zero or one". In the transcriber, the same `$( ... )*` repeats the code once for each match. Here is our own `vec!`. Watch the compiler choose a rule and expand it:
+
+</En>
+<Bn>
+
+Matcher-এ `$( ... ),*` মানে "এই অংশটা, **শূন্য বা তার বেশি** বার, কমা দিয়ে আলাদা"। "**এক বা তার বেশি**"-র জন্য `*`-এর বদলে `+`, আর "শূন্য বা একবার"-এর জন্য `?`। Transcriber-এ একই `$( ... )*` প্রতিটা মিলের জন্য code একবার করে পুনরাবৃত্তি করে। এই হলো আমাদের নিজের `vec!`। Compiler কীভাবে একটা rule বেছে expand করে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'How the compiler expands my_vec! before the program ever runs.', bn: 'Program চলার আগেই compiler কীভাবে my_vec! expand করে।' }} hint={{ en: 'The heap panel here shows the code the macro generates, not memory.', bn: 'এখানে heap panel memory নয়, macro-র বানানো code দেখায়।' }}>
+<CodeTrace
+  code={vecCode}
+  steps={[
+    { line: [13, 2, 3], title: { en: 'my_vec![]: rule 1', bn: 'my_vec![]: rule 1' }, note: { en: 'Compile time. The call has nothing inside, which matches the first rule, (). The call is replaced by Vec::new().', bn: 'Compile time। Call-এর ভেতরে কিছু নেই, যা প্রথম rule, ()-এর সাথে মেলে। Call-টা Vec::new() দিয়ে বদলে যায়।' }, stack: [{ fn: 'my_vec! (expanding)', vars: [{ name: 'rule', type: 'matched', value: '()', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'generated code', bn: 'বানানো code' }, cells: ['Vec::new()'], state: 'new' }] },
+    { line: [14, 2], title: { en: 'my_vec![85, 72, 40]: rule 1?', bn: 'my_vec![85, 72, 40]: rule 1?' }, tone: 'warn', note: { en: 'The first rule wants an empty call. This call is not empty, so the compiler moves on to the next rule.', bn: 'প্রথম rule খালি call চায়। এই call খালি নয়, তাই compiler পরের rule-এ যায়।' }, stack: [{ fn: 'my_vec! (expanding)', vars: [{ name: 'rule', type: 'try', value: '() no', state: 'dead' }] }], heap: [{ id: 'h1', label: { en: 'generated code', bn: 'বানানো code' }, cells: ['(nothing yet)'], state: 'changed' }] },
+    { line: [14, 5], title: { en: 'Rule 2 matches', bn: 'Rule 2 মেলে' }, tone: 'ok', note: { en: '$( $x:expr ),+ captures each comma-separated expression: $x is 85, then 72, then 40. $(,)? would also allow a trailing comma.', bn: '$( $x:expr ),+ কমা দিয়ে আলাদা প্রতিটা expression ধরে: $x হলো 85, তারপর 72, তারপর 40। $(,)? শেষের একটা বাড়তি কমাও মেনে নিত।' }, stack: [{ fn: 'my_vec! (expanding)', vars: [{ name: '$x (1)', type: 'expr', value: '85', state: 'new' }, { name: '$x (2)', type: 'expr', value: '72', state: 'new' }, { name: '$x (3)', type: 'expr', value: '40', state: 'new' }] }] },
+    { line: [6, 7, 8], title: { en: 'Transcribe with repetition', bn: 'পুনরাবৃত্তিসহ লেখা' }, note: { en: '$(v.push($x);)+ is written once per captured $x. The double braces make the whole thing one block expression whose value is v.', bn: '$(v.push($x);)+ ধরা প্রতিটা $x-এর জন্য একবার করে লেখা হয়। দুই জোড়া বন্ধনী পুরোটাকে একটা block expression বানায়, যার value হলো v।' }, stack: [{ fn: 'my_vec! (expanding)', vars: [{ name: '$x', type: 'expr ×3', value: '85, 72, 40' }] }], heap: [{ id: 'h1', label: { en: 'generated code', bn: 'বানানো code' }, cells: ['let mut v = Vec::new();', 'v.push(85);', 'v.push(72);', 'v.push(40);', 'v'], state: 'changed' }] },
+    { line: 15, title: { en: 'Run time', bn: 'Run time' }, tone: 'ok', note: { en: 'Only now does the program run. The macros are gone: main contains the plain code they produced.', bn: 'এখনই শুধু program চলে। Macro আর নেই: main-এ আছে তাদের বানানো সাধারণ code।' }, stack: [{ fn: 'main', vars: [{ name: 'empty', type: 'Vec<u32>', value: '[]' }, { name: 'marks', type: 'Vec<i32>', value: '[85, 72, 40]' }] }], heap: [{ id: 'h1', label: { en: 'generated code', bn: 'বানানো code' }, cells: ['(compiled)'] }], print: '[] [85, 72, 40]\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Two details from the trace:
+
+- **`{{ ... }}`**: the outer braces belong to the rule syntax; the inner ones are a real block in the generated code. Without them, `let marks = let mut v = ...` would be nonsense. With them, the macro produces **one expression**.
+- **`$(,)?`** lets callers write a trailing comma, like `my_vec![85, 72, 40,]`, which is handy when the list spans several lines.
+
+If no rule matches, the error points at the exact token: `my_vec![85; 72]` gives `` error: no rules expected `;` ``.
+
+</En>
+<Bn>
+
+Trace থেকে দুটো খুঁটিনাটি:
+
+- **`{{ ... }}`**: বাইরের বন্ধনী rule-এর লেখার নিয়মের অংশ; ভেতরেরগুলো বানানো code-এ একটা আসল block। এগুলো ছাড়া `let marks = let mut v = ...` অর্থহীন হতো। এগুলো থাকায় macro **একটা expression** বানায়।
+- **`$(,)?`** caller-কে শেষে একটা বাড়তি কমা লিখতে দেয়, যেমন `my_vec![85, 72, 40,]`, তালিকা কয়েক লাইনে ছড়ালে যা কাজের।
+
+কোনো rule না মিললে error ঠিক সেই token দেখায়: `my_vec![85; 72]` দেয় `` error: no rules expected `;` ``।
+
+</Bn>
+
+<H2 id="items" en="Generating structs and impls" bn="Struct আর impl বানানো" />
+
+<En>
+
+Macros can produce **items**, not just expressions. In lesson 46 you wrote newtypes with a `Display` impl by hand; with `ident`, `ty` and `literal` fragments, one macro writes them all:
+
+</En>
+<Bn>
+
+Macro শুধু expression নয়, **item**-ও বানাতে পারে। Lesson 46-এ `Display` impl-সহ newtype হাতে লিখেছিলেন; `ident`, `ty` আর `literal` fragment দিয়ে একটা macro সবগুলো লেখে:
+
+</Bn>
+
+```rust
+use std::fmt;
+
+macro_rules! newtype {
+    ($name:ident, $inner:ty, $prefix:literal) => {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        struct $name($inner);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "{}{}", $prefix, self.0)
+            }
+        }
+    };
+}
+
+newtype!(Taka, u64, "৳");
+newtype!(Roll, u32, "#");
+
+fn main() {
+    let fee = Taka(1250);
+    let roll = Roll(7);
+    println!("{fee} paid by student {roll}");
+}
+```
+
+```text
+৳1250 paid by student #7
+```
+
+<En>
+
+Two lines create two complete types, each with four derived traits and a `Display`. The standard library uses this trick a lot: the arithmetic traits for all twelve integer types are written once in a macro, not twelve times by hand.
+
+</En>
+<Bn>
+
+দুটো লাইন দুটো সম্পূর্ণ type বানায়, প্রত্যেকটা চারটে derive করা trait আর একটা `Display`-সহ। Standard library এই কৌশল প্রচুর ব্যবহার করে: বারোটা integer type-এর অঙ্কের trait-গুলো হাতে বারোবার নয়, একটা macro-তে একবার লেখা।
+
+</Bn>
+
+<H2 id="hygiene" en="Hygiene" bn="Hygiene" />
+
+<En>
+
+A macro's own variables live in their own little world. If a macro creates a variable called `x`, it can never be confused with **your** `x`, even though the code ends up in the same function. This is called **hygiene**, and it is why the quiz program at the bottom of this page prints 22, not 6. Names you **pass in** (like `$name` above) are used as-is, which is exactly what lets `newtype!` create a struct you can use.
+
+</En>
+<Bn>
+
+একটা macro-র নিজের variable থাকে নিজের ছোট্ট জগতে। Macro `x` নামে একটা variable বানালে তা কখনো **আপনার** `x`-এর সাথে গুলিয়ে যায় না, যদিও code শেষে একই function-এ পৌঁছায়। একে বলে **hygiene**, আর এ কারণেই এই পাতার নিচের quiz program 6 নয়, 22 print করে। আপনি যে নাম **ভেতরে পাঠান** (যেমন ওপরের `$name`) তা যেমন আছে তেমনই ব্যবহার হয়, আর ঠিক এটাই `newtype!`-কে এমন struct বানাতে দেয় যা আপনি ব্যবহার করতে পারেন।
+
+</Bn>
+
+<H2 id="proc" en="derive and other procedural macros" bn="derive আর অন্য procedural macro" />
+
+<En>
+
+`macro_rules!` matches patterns. **Procedural macros** are more powerful: they are real Rust functions that the compiler runs while compiling. They receive your code as a stream of tokens and return new tokens. There are three kinds:
+
+- **Derive macros**: `#[derive(Debug, Serialize)]`. They read a struct or enum and add an `impl`.
+- **Attribute macros**: `#[tokio::main]`, `#[test]`. They rewrite the item they are attached to.
+- **Function-like macros**: look like `macro_rules!` calls (`name!(...)`) but run arbitrary code, like `sqlx::query!` checking SQL against a database at compile time.
+
+For example, `#[derive(Debug)]` on our `Point { x: i32, y: i32 }` expands to this (the real compiler output, slightly simplified):
+
+</En>
+<Bn>
+
+`macro_rules!` pattern মেলায়। **Procedural macro** আরও শক্তিশালী: এরা আসল Rust function, যা compiler compile করার সময় চালায়। এরা আপনার code token-এর স্রোত হিসেবে পায় আর নতুন token ফেরত দেয়। তিন রকম আছে:
+
+- **Derive macro**: `#[derive(Debug, Serialize)]`। একটা struct বা enum পড়ে একটা `impl` যোগ করে।
+- **Attribute macro**: `#[tokio::main]`, `#[test]`। যে item-এ লাগানো তাকে নতুন করে লেখে।
+- **Function-like macro**: দেখতে `macro_rules!` call-এর মতো (`name!(...)`) কিন্তু যেকোনো code চালায়, যেমন `sqlx::query!` compile time-এ একটা database-এর সাথে SQL যাচাই করে।
+
+যেমন, আমাদের `Point { x: i32, y: i32 }`-এ `#[derive(Debug)]` expand হয় এটায় (compiler-এর আসল output, সামান্য সরল করা):
+
+</Bn>
+
+```text
+impl ::core::fmt::Debug for Point {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+        ::core::fmt::Formatter::debug_struct_field2_finish(f, "Point", "x", &self.x, "y", &&self.y)
+    }
+}
+```
+
+<En>
+
+Procedural macros must live in their own crate with `proc-macro = true` in `Cargo.toml`, and are usually written with two helper crates: `syn` (parses the tokens into a syntax tree) and `quote` (turns Rust-like templates back into tokens). Writing one is an advanced project, but now you know what `serde`, `clap` and `tokio` do when you write their attributes: they generate ordinary Rust code that you could, in principle, have written yourself.
+
+To **see** what any macro expands to, install the community tool `cargo-expand` (`cargo install cargo-expand`) and run `cargo expand` in your project.
+
+</En>
+<Bn>
+
+Procedural macro-কে `Cargo.toml`-এ `proc-macro = true`-সহ নিজের আলাদা crate-এ থাকতে হয়, আর সাধারণত দুটো সাহায্যকারী crate দিয়ে লেখা হয়: `syn` (token-গুলোকে syntax tree-তে parse করে) আর `quote` (Rust-এর মতো template-কে আবার token বানায়)। একটা লেখা advanced project, কিন্তু এখন আপনি জানেন `serde`, `clap` আর `tokio`-র attribute লিখলে তারা কী করে: সাধারণ Rust code বানায়, যা নীতিগতভাবে আপনি নিজেও লিখতে পারতেন।
+
+যেকোনো macro কী-তে expand হয় **দেখতে** community tool `cargo-expand` install করুন (`cargo install cargo-expand`) আর আপনার project-এ `cargo expand` চালান।
+
+</Bn>
+
+<Figure caption={{ en: 'The two families of macros.', bn: 'Macro-র দুটো পরিবার।' }}>
+  <Compare sides={[
+    {
+      title: 'macro_rules!',
+      tag: { en: 'declarative', bn: 'declarative' },
+      tone: 'good',
+      points: [
+        { en: 'Pattern in, code out, like a match', bn: 'Pattern ঢোকে, code বেরোয়, একটা match-এর মতো' },
+        { en: 'Written right in your crate', bn: 'আপনার crate-এর ভেতরেই লেখা' },
+        { en: 'Examples: vec!, println!, assert_eq!', bn: 'উদাহরণ: vec!, println!, assert_eq!' },
+      ],
+    },
+    {
+      title: { en: 'Procedural macros', bn: 'Procedural macro' },
+      tag: { en: 'code that runs', bn: 'চলে এমন code' },
+      tone: 'good',
+      points: [
+        { en: 'A Rust function: tokens in, tokens out', bn: 'একটা Rust function: token ঢোকে, token বেরোয়' },
+        { en: 'Needs its own proc-macro crate (syn, quote)', bn: 'নিজের proc-macro crate লাগে (syn, quote)' },
+        { en: 'Examples: derive(Serialize), #[tokio::main]', bn: 'উদাহরণ: derive(Serialize), #[tokio::main]' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Writing a macro when a function would do.** If the arguments have fixed types and count, use a function (or generics). Functions are easier to read, test and document.
+- **Forgetting the double braces** `{{ ... }}` when the expansion has several statements and should be used as a value.
+- **Defining a macro below the place you use it.** `macro_rules!` macros are visible only **after** their definition in the file (unlike functions).
+- **Rule order.** Rules are tried top to bottom, so put specific rules before general ones; a general rule first can "steal" every call.
+- **Confusing errors.** Error messages point into the expanded code. Test macros with small calls first, and use `cargo expand` to see what was generated.
+
+</En>
+<Bn>
+
+- **Function-এই চলত এমন জায়গায় macro লেখা।** Argument-এর type আর সংখ্যা নির্দিষ্ট হলে একটা function (বা generic) নিন। Function পড়া, test করা আর document করা সহজ।
+- Expansion-এ কয়েকটা statement থাকলে আর সেটাকে value হিসেবে ব্যবহার করার কথা হলে **দুই জোড়া বন্ধনী** `{{ ... }}` **ভুলে যাওয়া**।
+- **ব্যবহারের জায়গার নিচে macro সংজ্ঞায়িত করা।** `macro_rules!` macro file-এ শুধু তার সংজ্ঞার **পরে** দেখা যায় (function-এর মতো নয়)।
+- **Rule-এর ক্রম।** Rule-গুলো ওপর থেকে নিচে চেষ্টা হয়, তাই নির্দিষ্ট rule সাধারণ rule-এর আগে রাখুন; সাধারণ rule আগে থাকলে সব call "চুরি" করে নিতে পারে।
+- **বিভ্রান্তিকর error।** Error message expand হওয়া code-এর ভেতরে দেখায়। আগে ছোট call দিয়ে macro test করুন, আর কী বানানো হলো দেখতে `cargo expand` নিন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write a macro `cube!` so that `cube!(3)` is 27. Then predict `cube!(1 + 1)`: would a C-style text macro give the same answer?
+
+</En>
+<Bn>
+
+এমন একটা macro `cube!` লিখুন যাতে `cube!(3)` হয় 27। তারপর `cube!(1 + 1)` অনুমান করুন: C-ধাঁচের লেখা-বসানো macro কি একই উত্তর দিত?
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+macro_rules! cube {
+    ($x:expr) => {
+        $x * $x * $x
+    };
+}
+
+fn main() {
+    println!("{}", cube!(3));
+    println!("{}", cube!(1 + 1));
+}
+```
+
+```text
+27
+8
+```
+
+<En>
+
+`$x` holds `1 + 1` as one expression, so the result is 2 × 2 × 2 = 8. A C text macro would compute `1 + 1 * 1 + 1 * 1 + 1` = 4. (One caution remains: `$x` is evaluated three times, so `cube!(next_number())` would call the function three times. A function avoids that, which is another reason to prefer functions when they can do the job.)
+
+</En>
+<Bn>
+
+`$x` `1 + 1`-কে একটা expression হিসেবে ধরে রাখে, তাই ফল 2 × 2 × 2 = 8। C-র লেখা-বসানো macro হিসাব করত `1 + 1 * 1 + 1 * 1 + 1` = 4। (একটা সাবধানতা থেকে যায়: `$x` তিনবার হিসাব হয়, তাই `cube!(next_number())` function-টা তিনবার ডাকত। Function এটা এড়ায়, যা কাজ চললে function পছন্দ করার আরেকটা কারণ।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `hashmap!` so that `hashmap! { "Mitu" => 85, "Rafi" => 72 }` builds a `HashMap`, a trailing comma is allowed, and `hashmap! {}` gives an empty map. Print `Mitu: 85` and `2 students`.
+
+</En>
+<Bn>
+
+`hashmap!` লিখুন, যাতে `hashmap! { "Mitu" => 85, "Rafi" => 72 }` একটা `HashMap` বানায়, শেষের বাড়তি কমা চলে, আর `hashmap! {}` একটা খালি map দেয়। Print করুন `Mitu: 85` আর `2 students`।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+The matcher can contain plain tokens too: `$key:expr => $value:expr` requires a literal `=>` between the two expressions. Use `*` (zero or more) so the empty call also matches.
+
+</En>
+<Bn>
+
+Matcher-এ সাধারণ token-ও থাকতে পারে: `$key:expr => $value:expr` দুটো expression-এর মাঝে হুবহু একটা `=>` চায়। `*` (শূন্য বা বেশি) নিন, যাতে খালি call-ও মেলে।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use std::collections::HashMap;
+
+macro_rules! hashmap {
+    ($($key:expr => $value:expr),* $(,)?) => {{
+        let mut map = HashMap::new();
+        $(map.insert($key, $value);)*
+        map
+    }};
+}
+
+fn main() {
+    let marks = hashmap! {
+        "Mitu" => 85,
+        "Rafi" => 72,
+    };
+    println!("Mitu: {}", marks["Mitu"]);
+    println!("{} students", marks.len());
+}
+```
+
+<En>
+
+Each repetition captures a **pair**, and the transcriber repeats `map.insert($key, $value);` once per pair, keeping the pairs together. A macro call may use `()`, `[]` or `{}` as its outer brackets; `{}` reads nicely for a map. (An empty `hashmap! {}` works too, but then Rust needs a type annotation to know the key and value types, just like `HashMap::new()`.)
+
+</En>
+<Bn>
+
+প্রতিটা পুনরাবৃত্তি একটা **জোড়া** ধরে, আর transcriber প্রতি জোড়ায় `map.insert($key, $value);` একবার করে লেখে, জোড়াগুলো একসাথে রেখে। একটা macro call বাইরের বন্ধনী হিসেবে `()`, `[]` বা `{}` ব্যবহার করতে পারে; map-এর জন্য `{}` পড়তে সুন্দর। (খালি `hashmap! {}`-ও চলে, কিন্তু তখন key আর value-র type জানতে Rust-এর একটা type annotation লাগে, ঠিক `HashMap::new()`-এর মতো।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write a **recursive** macro `max!` that takes one or more expressions and gives the largest: `max!(3)` is 3, `max!(3, 9, 4)` is 9, `max!(85, 72, 40, 91, 66)` is 91. No loops and no `Vec`: let the macro call itself.
+
+</En>
+<Bn>
+
+একটা **recursive** macro `max!` লিখুন, যা এক বা একাধিক expression নিয়ে সবচেয়ে বড়টা দেয়: `max!(3)` হলো 3, `max!(3, 9, 4)` হলো 9, `max!(85, 72, 40, 91, 66)` হলো 91। কোনো loop নয়, কোনো `Vec` নয়: macro-কে নিজেকেই ডাকতে দিন।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Two rules. The **base case** matches a single `$x:expr` and returns it. The other matches `$x:expr, $($rest:expr),+`: compare `$x` with `max!($($rest),+)`.
+
+</En>
+<Bn>
+
+দুটো rule। **Base case** একটা মাত্র `$x:expr` মেলায় আর সেটাই ফেরত দেয়। অন্যটা মেলায় `$x:expr, $($rest:expr),+`: `$x`-কে `max!($($rest),+)`-এর সাথে তুলনা করুন।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+macro_rules! max {
+    ($x:expr) => {
+        $x
+    };
+    ($x:expr, $($rest:expr),+) => {{
+        let a = $x;
+        let b = max!($($rest),+);
+        if a > b { a } else { b }
+    }};
+}
+
+fn main() {
+    println!("{}", max!(3));
+    println!("{}", max!(3, 9, 4));
+    println!("{}", max!(85, 72, 40, 91, 66));
+}
+```
+
+```text
+3
+9
+91
+```
+
+<En>
+
+`max!(3, 9, 4)` expands step by step at compile time: it compares 3 with `max!(9, 4)`, which compares 9 with `max!(4)`, which is just `4`. Storing `$x` in `a` first means each argument is evaluated exactly once. Here the rule order happens not to matter, because a single argument simply fails to match the comma in the recursive rule; still, putting the base case first is a good habit that makes the macro easy to read.
+
+</En>
+<Bn>
+
+`max!(3, 9, 4)` compile time-এ ধাপে ধাপে expand হয়: 3-কে তুলনা করে `max!(9, 4)`-এর সাথে, যা 9-কে তুলনা করে `max!(4)`-এর সাথে, যা স্রেফ `4`। আগে `$x`-কে `a`-তে রাখায় প্রতিটা argument ঠিক একবার হিসাব হয়। এখানে rule-এর ক্রমে কিছু যায় আসে না, কারণ একটা মাত্র argument recursive rule-এর কমার সাথে মেলে না বলে স্রেফ পরের rule-এ যায়; তবু base case আগে রাখা ভালো অভ্যাস, এতে macro পড়া সহজ হয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করে?' }}
+  code={quizHygiene}
+  options={[
+    { en: '22', bn: '22' },
+    { en: '6', bn: '6' },
+    { en: 'It does not compile', bn: 'এটা compile হয় না' },
+  ]}
+  answer={0}
+  why={{ en: 'Hygiene: the macro\'s x = 2 and your x = 10 are different variables. $e is your x + 1 = 11, and 11 * 2 = 22. A text-pasting macro would have used the inner x and printed 6.', bn: 'Hygiene: macro-র x = 2 আর আপনার x = 10 আলাদা variable। $e হলো আপনার x + 1 = 11, আর 11 * 2 = 22। লেখা-বসানো macro ভেতরের x নিত আর 6 print করত।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why is vec! a macro and not a function?', bn: 'vec! কেন function নয়, macro?' }}
+  options={[
+    { en: 'It accepts any number of elements, and Rust functions have a fixed number of parameters', bn: 'এটা যেকোনো সংখ্যক element নেয়, আর Rust function-এর parameter-এর সংখ্যা নির্দিষ্ট' },
+    { en: 'Macros run faster than functions at run time', bn: 'Run time-এ macro function-এর চেয়ে দ্রুত চলে' },
+    { en: 'Functions cannot create a Vec', bn: 'Function একটা Vec বানাতে পারে না' },
+  ]}
+  answer={0}
+  why={{ en: 'vec![1, 2, 3] and vec![1, 2, 3, 4, 5] need different numbers of arguments. A macro expands each call into the right code at compile time.', bn: 'vec![1, 2, 3] আর vec![1, 2, 3, 4, 5]-এর আলাদা সংখ্যক argument লাগে। একটা macro compile time-এ প্রতিটা call-কে ঠিক code-এ expand করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does #[derive(Debug)] actually do?', bn: '#[derive(Debug)] আসলে কী করে?' }}
+  options={[
+    { en: 'A procedural macro writes an impl Debug for your type at compile time', bn: 'একটা procedural macro compile time-এ আপনার type-এর জন্য একটা impl Debug লেখে' },
+    { en: 'It makes the program print debug information at run time', bn: 'এটা program-কে run time-এ debug তথ্য print করায়' },
+    { en: 'It turns on the debugger', bn: 'এটা debugger চালু করে' },
+  ]}
+  answer={0}
+  why={{ en: 'derive macros read your struct or enum and generate ordinary Rust code: here, an impl of fmt::Debug that prints each field.', bn: 'Derive macro আপনার struct বা enum পড়ে সাধারণ Rust code বানায়: এখানে, fmt::Debug-এর একটা impl, যা প্রতিটা field print করে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A macro is expanded into normal Rust code at compile time. Use one only when a function or generics cannot do the job.
+- `macro_rules!` rules are `(matcher) => { transcriber }`, tried top to bottom. `$name:expr`, `ident`, `ty`, `literal`, `tt` capture pieces of the call.
+- `$( ... ),*` (zero or more), `+` (one or more) and `?` repeat; `$(,)?` allows a trailing comma. Use `{{ ... }}` to produce one expression.
+- Rust macros work on syntax, not text, and are **hygienic**, so C-style precedence and name-clash bugs do not happen.
+- Procedural macros (`derive`, attributes like `#[tokio::main]`) are Rust functions over tokens, in their own crate; `cargo expand` shows what any macro generates.
+
+</En>
+<Bn>
+
+- Compile time-এ একটা macro সাধারণ Rust code-এ expand হয়। Function বা generic কাজটা না পারলে তবেই macro নিন।
+- `macro_rules!`-এর rule হলো `(matcher) => { transcriber }`, ওপর থেকে নিচে চেষ্টা হয়। `$name:expr`, `ident`, `ty`, `literal`, `tt` call-এর টুকরো ধরে।
+- `$( ... ),*` (শূন্য বা বেশি), `+` (এক বা বেশি) আর `?` পুনরাবৃত্তি করে; `$(,)?` শেষের বাড়তি কমা মানে। একটা expression বানাতে `{{ ... }}` নিন।
+- Rust macro লেখা নয়, syntax-এর ওপর কাজ করে আর **hygienic**, তাই C-ধাঁচের precedence আর নামের সংঘাতের bug হয় না।
+- Procedural macro (`derive`, `#[tokio::main]`-এর মতো attribute) হলো token-এর ওপর Rust function, নিজের crate-এ; `cargo expand` দেখায় যেকোনো macro কী বানায়।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** unsafe Rust and FFI. What `unsafe` really allows (and what it does not), raw pointers, and how Rust calls code written in C.
+
+</En>
+<Bn>
+
+**পরের lesson:** unsafe Rust আর FFI। `unsafe` আসলে কী করতে দেয় (আর কী দেয় না), raw pointer, আর Rust কীভাবে C-তে লেখা code ডাকে।
+
+</Bn>

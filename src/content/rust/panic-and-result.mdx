@@ -1,0 +1,519 @@
+---
+title: 'panic! and Result'
+titleBn: 'panic! আর Result'
+summary: 'Things go wrong: files are missing, users type nonsense. Rust splits errors into two kinds. Bugs stop the program with panic!. Expected failures are returned as a Result, so the caller decides. Learn both, and when to use which.'
+summaryBn: 'গোলমাল হবেই: file থাকে না, user আবোলতাবোল টাইপ করে। Rust error-কে দুই ভাগে ভাগ করে। Bug হলে panic! দিয়ে program থামে। প্রত্যাশিত ব্যর্থতা ফেরত আসে Result হয়ে, যাতে caller সিদ্ধান্ত নিতে পারে। দুটোই শিখবেন, আর কখন কোনটা।'
+description: 'Rust error handling part 1 in English and Bangla: unrecoverable errors with panic!, unwinding, recoverable errors with Result<T, E>, Ok and Err, match, unwrap, expect, unwrap_or, reading files and parsing numbers safely, and a guide for when to panic, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const panicCode = `fn main() {
+    let marks = vec![80, 72, 91];
+    let i = 7;
+    println!("start");
+    println!("{}", marks[i]);
+    println!("end");
+}`;
+
+export const resultCode = `fn parse_mark(s: &str) -> Result<u32, String> {
+    let n: u32 = match s.trim().parse() {
+        Ok(n) => n,
+        Err(_) => return Err(format!("'{s}' is not a number")),
+    };
+    if n > 100 {
+        return Err(format!("{n} is more than 100"));
+    }
+    Ok(n)
+}
+
+fn main() {
+    for input in ["85", "abc", "150"] {
+        match parse_mark(input) {
+            Ok(m) => println!("mark: {m}"),
+            Err(e) => println!("error: {e}"),
+        }
+    }
+}`;
+
+export const fileCode = `use std::fs;
+
+fn main() {
+    match fs::read_to_string("marks.txt") {
+        Ok(text) => println!("{text}"),
+        Err(e) => println!("could not read: {e}"),
+    }
+}`;
+
+export const quizUnwrap = `fn main() {
+    let a: u32 = "12".parse().unwrap_or(0);
+    let b: u32 = "1 2".parse().unwrap_or(0);
+    println!("{}", a + b);
+}`;
+
+<En>
+
+**What you will learn**
+
+- The two kinds of errors: **bugs** (unrecoverable) and **expected failures** (recoverable)
+- What `panic!` does: stop, print a message, clean up
+- **`Result<T, E>`**: `Ok(value)` or `Err(error)`, an enum like `Option`
+- How to handle a `Result` with `match`, `unwrap_or`, `unwrap` and `expect`
+- How to write your own functions that return `Result`
+- A simple guide for **when to panic** and when to return an error
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- দুই রকম error: **bug** (সামলানো যায় না) আর **প্রত্যাশিত ব্যর্থতা** (সামলানো যায়)
+- `panic!` কী করে: থামে, বার্তা দেখায়, পরিষ্কার করে
+- **`Result<T, E>`**: `Ok(value)` অথবা `Err(error)`, `Option`-এর মতোই একটা enum
+- `match`, `unwrap_or`, `unwrap` আর `expect` দিয়ে কীভাবে `Result` সামলাবেন
+- `Result` ফেরত দেওয়া নিজের function কীভাবে লিখবেন
+- **কখন panic করবেন** আর কখন error ফেরত দেবেন, তার সহজ একটা নির্দেশিকা
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have seen both already. In lesson 4, reading past the end of an array **panicked**. In lesson 7, `parse` returned a **`Result`**, and you used `match` to handle `Ok` and `Err` so the guessing game would not crash on bad input. And lesson 14's `Option` was "maybe a value"; `Result` is "a value, or the reason there is none".
+
+</En>
+<Bn>
+
+দুটোই আপনি এর মধ্যে দেখেছেন। Lesson 4-এ array-র শেষ পেরিয়ে পড়লে **panic** হয়েছিল। Lesson 7-এ `parse` ফেরত দিয়েছিল একটা **`Result`**, আর ভুল ইনপুটে guessing game যাতে crash না করে, সেজন্য `match` দিয়ে `Ok` আর `Err` সামলেছিলেন। আর lesson 14-এর `Option` ছিল "হয়তো একটা value"; `Result` হলো "একটা value, নয়তো কেন নেই তার কারণ"।
+
+</Bn>
+</Note>
+
+<H2 id="kinds" en="Two kinds of errors" bn="দুই রকম error" />
+
+<En>
+
+Think about what can go wrong in a program, and you will find two very different kinds:
+
+- **Bugs**: the program itself is wrong. An index past the end, a value that "can't possibly" be negative but is. There is nothing sensible to do except stop, so the programmer can fix the code.
+- **Expected failures**: the program is fine, but the world is messy. The file does not exist, the user typed "abc" instead of a number, the network is down. These *will* happen, and a good program handles them gracefully.
+
+Many languages use one mechanism (exceptions) for both. Rust uses two: **`panic!`** for bugs, **`Result`** for expected failures. And because `Result` is part of a function's return type, you can see from the signature alone that a function can fail.
+
+</En>
+<Bn>
+
+Program-এ কী কী গোলমাল হতে পারে ভাবলে দুটো একদম আলাদা রকম পাবেন:
+
+- **Bug**: program নিজেই ভুল। শেষের পরের index, যে value-র ঋণাত্মক হওয়া "অসম্ভব" অথচ হয়েছে। থেমে যাওয়া ছাড়া বুদ্ধিমানের মতো কিছু করার নেই, যাতে programmer code ঠিক করতে পারে।
+- **প্রত্যাশিত ব্যর্থতা**: program ঠিক আছে, কিন্তু দুনিয়াটা অগোছালো। File নেই, user সংখ্যার বদলে "abc" টাইপ করেছে, network বন্ধ। এগুলো ঘটবে*ই*, আর ভালো program এগুলো সুন্দরভাবে সামলায়।
+
+অনেক ভাষা দুটোর জন্যই একটা ব্যবস্থা (exception) ব্যবহার করে। Rust ব্যবহার করে দুটো: bug-এর জন্য **`panic!`**, প্রত্যাশিত ব্যর্থতার জন্য **`Result`**। আর `Result` যেহেতু function-এর return type-এর অংশ, শুধু signature দেখেই বোঝা যায় function-টা ব্যর্থ হতে পারে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A **panic** is pulling the **emergency brake** on a train: everything stops, right now, because something is badly wrong. A **Result** is the **ticket inspector's report**: "Passenger in seat 12 has no ticket." The train keeps running; the report goes to someone who decides what to do (fine, warn, or put them off at the next stop).
+
+</En>
+<Bn>
+
+**Panic** হলো ট্রেনের **জরুরি brake** টানা: সবকিছু থেমে যায়, এখনই, কারণ মারাত্মক কিছু ভুল হয়েছে। **Result** হলো **টিকিট পরীক্ষকের রিপোর্ট**: "১২ নম্বর সিটের যাত্রীর টিকিট নেই।" ট্রেন চলতে থাকে; রিপোর্ট যায় এমন কারো কাছে, যে ঠিক করে কী করা হবে (জরিমানা, সতর্ক করা, বা পরের স্টেশনে নামিয়ে দেওয়া)।
+
+</Bn>
+</Note>
+
+<H2 id="panic" en="panic!: stop, report, clean up" bn="panic!: থামো, জানাও, পরিষ্কার করো" />
+
+<En>
+
+A panic happens when Rust's own checks fail (like an out-of-bounds index) or when you call `panic!("message")` yourself. Three things happen:
+
+1. A message is printed: what went wrong and **where** (file, line, column).
+2. Rust **unwinds** the stack: it walks back up through every function frame and **drops** every value, so heap memory is freed and files are closed (the ownership rules from lesson 9 still apply).
+3. The program (or, later, just that thread) ends with a failure code.
+
+</En>
+<Bn>
+
+Panic হয় যখন Rust-এর নিজের কোনো যাচাই ব্যর্থ হয় (যেমন সীমার বাইরের index), বা যখন আপনি নিজেই `panic!("message")` ডাকেন। তিনটে জিনিস ঘটে:
+
+1. একটা বার্তা print হয়: কী ভুল হয়েছে আর **কোথায়** (file, লাইন, কলাম)।
+2. Rust stack **unwind** করে: প্রতিটা function frame ধরে ধরে ওপরে ফিরে যায় আর প্রতিটা value **drop** করে, তাই heap memory ছাড়া পায় আর file বন্ধ হয় (lesson 9-এর ownership নিয়ম তখনও খাটে)।
+3. Program (বা পরে দেখবেন, শুধু ওই thread) ব্যর্থতার code নিয়ে শেষ হয়।
+
+</Bn>
+
+<Figure caption={{ en: 'The index check fails, the program panics, and everything owned is dropped on the way out. "end" is never printed.', bn: 'Index যাচাই ব্যর্থ হয়, program panic করে, আর বেরোনোর পথে owned সবকিছু drop হয়। "end" কখনো print হয় না।' }}>
+<CodeTrace
+  code={panicCode}
+  steps={[
+    { line: [2, 3], note: { en: 'A Vec with 3 marks, and an index 7 (imagine it came from user input).', bn: '৩টা নম্বরের একটা Vec, আর index 7 (ধরুন user-এর ইনপুট থেকে এসেছে)।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 3', to: 'h1', state: 'new' }, { name: 'i', type: 'usize', value: '7', state: 'new' }] }], heap: [{ id: 'h1', cells: ['80', '72', '91'], state: 'new' }] },
+    { line: 4, note: { en: 'Fine so far.', bn: 'এখন পর্যন্ত ঠিক।' }, print: 'start\n' },
+    { line: 5, tone: 'danger', title: { en: 'Panic', bn: 'Panic' }, note: { en: 'Indexing checks 7 < 3: false. Instead of reading someone else\'s memory, Rust panics with a precise message. The number in brackets is the thread\'s id and changes from run to run.', bn: 'Index করার সময় যাচাই হয় 7 < 3: মিথ্যা। অন্যের memory না পড়ে Rust নিখুঁত একটা বার্তাসহ panic করে। বন্ধনীর সংখ্যাটা thread-এর id, প্রতিবার চালালে বদলায়।' }, error: "thread 'main' (8172) panicked at src/main.rs:5:25:\nindex out of bounds: the len is 3 but the index is 7\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace" },
+    { line: 7, tone: 'warn', title: { en: 'Unwinding', bn: 'Unwinding' }, note: { en: 'On the way out, main\'s frame is cleaned up: marks is dropped and its heap block freed. Line 6 never runs.', bn: 'বেরোনোর পথে main-এর frame পরিষ্কার হয়: marks drop হয় আর তার heap খণ্ড ছাড়া পায়। ৬ নম্বর লাইন কখনো চলে না।' }, stack: [], heap: [{ id: 'h1', cells: ['80', '72', '91'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip">
+<En>
+
+Set the environment variable `RUST_BACKTRACE=1` (for example `RUST_BACKTRACE=1 cargo run`) and a panic also prints the **backtrace**: the chain of function calls that led to it. Lesson 26 shows how to read one.
+
+</En>
+<Bn>
+
+Environment variable `RUST_BACKTRACE=1` দিলে (যেমন `RUST_BACKTRACE=1 cargo run`) panic-এর সাথে **backtrace**-ও print হয়: যে function call-গুলোর শিকল ধরে সেখানে পৌঁছানো গেছে। কীভাবে পড়বেন, lesson 26 দেখাবে।
+
+</Bn>
+</Note>
+
+<H2 id="result" en="Result: Ok or Err" bn="Result: Ok অথবা Err" />
+
+<En>
+
+`Result` is an ordinary enum from the standard library, exactly like `Option` but with a reason attached to the failure:
+
+```rust
+enum Result<T, E> {
+    Ok(T),  // success, carrying the value
+    Err(E), // failure, carrying the error
+}
+```
+
+`T` is the type you get on success and `E` the type of the error. For example `"42".parse::<u32>()` gives a `Result<u32, ParseIntError>`. Like `Option`, you cannot use a `Result<u32, …>` as a `u32`: you must deal with the `Err` case first.
+
+</En>
+<Bn>
+
+`Result` হলো standard library-র একটা সাধারণ enum, ঠিক `Option`-এর মতো, তবে ব্যর্থতার সাথে একটা কারণ জোড়া:
+
+```rust
+enum Result<T, E> {
+    Ok(T),  // সফল, value বহন করে
+    Err(E), // ব্যর্থ, error বহন করে
+}
+```
+
+`T` হলো সফল হলে যে type পাবেন, আর `E` error-এর type। যেমন `"42".parse::<u32>()` দেয় একটা `Result<u32, ParseIntError>`। `Option`-এর মতোই, `Result<u32, …>`-কে `u32` হিসেবে ব্যবহার করা যায় না: আগে `Err`-এর ব্যাপারটা সামলাতে হবে।
+
+</Bn>
+
+<Figure caption={{ en: 'One error type and one success type in the signature. The caller sees every outcome and chooses what to do.', bn: 'Signature-এ একটা error type আর একটা সফলতার type। Caller প্রতিটা ফলাফল দেখে, আর কী করবে ঠিক করে।' }} hint={{ en: 'Three inputs, three paths.', bn: 'তিনটে ইনপুট, তিনটে পথ।' }}>
+<CodeTrace
+  code={resultCode}
+  steps={[
+    { line: [13, 14, 1, 2, 3], title: { en: 'Ok path', bn: 'Ok পথ' }, note: { en: '"85" parses to Ok(85). The match unpacks it: n = 85.', bn: '"85" parse হয়ে হয় Ok(85)। match সেটা খুলে নেয়: n = 85।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: '&str', value: '"85"' }] }, { fn: 'parse_mark', vars: [{ name: 's', type: '&str', value: '"85"' }, { name: 'n', type: 'u32', value: '85', state: 'new' }] }] },
+    { line: [6, 9], tone: 'ok', note: { en: '85 is not more than 100, so Ok(85) is returned.', bn: '85, 100-এর বেশি নয়, তাই Ok(85) ফেরত যায়।' } },
+    { line: 15, note: { en: 'The caller matches Ok(m).', bn: 'Caller Ok(m)-এর সাথে মেলায়।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: '&str', value: '"85"' }] }], print: 'mark: 85\n' },
+    { line: [13, 14, 2, 4], tone: 'warn', title: { en: 'Err path 1', bn: 'Err পথ ১' }, note: { en: '"abc" fails to parse. The Err arm returns early with our own message: Err("\'abc\' is not a number").', bn: '"abc" parse হয় না। Err arm আমাদের নিজের বার্তাসহ আগেভাগেই ফেরে: Err("\'abc\' is not a number")।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: '&str', value: '"abc"' }] }, { fn: 'parse_mark', vars: [{ name: 's', type: '&str', value: '"abc"' }] }] },
+    { line: 16, note: { en: 'The caller matches Err(e) and decides to print it. No crash.', bn: 'Caller Err(e)-এর সাথে মেলায় আর সেটা print করার সিদ্ধান্ত নেয়। কোনো crash নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: '&str', value: '"abc"' }] }], print: "error: 'abc' is not a number\n" },
+    { line: [13, 14, 6, 7], tone: 'warn', title: { en: 'Err path 2', bn: 'Err পথ ২' }, note: { en: '"150" is a valid number but breaks our rule, so we return a different Err.', bn: '"150" বৈধ সংখ্যা, কিন্তু আমাদের নিয়ম ভাঙে, তাই আলাদা একটা Err ফেরত দিই।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: '&str', value: '"150"' }] }, { fn: 'parse_mark', vars: [{ name: 's', type: '&str', value: '"150"' }, { name: 'n', type: 'u32', value: '150', state: 'error' }] }] },
+    { line: 16, tone: 'ok', note: { en: 'All three inputs handled; the loop finished normally.', bn: 'তিনটে ইনপুটই সামলানো হলো; loop স্বাভাবিকভাবে শেষ।' }, stack: [{ fn: 'main', vars: [] }], print: 'error: 150 is more than 100\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Here, the error type is a simple `String` message. That is perfectly fine to start with. Lesson 17 shows how to make a proper error type, and how the `?` operator removes most of this `match` boilerplate.
+
+The standard library returns `Result` wherever the outside world is involved. Reading a file is the classic example; the error value even explains itself when printed:
+
+</En>
+<Bn>
+
+এখানে error type হলো সাধারণ একটা `String` বার্তা। শুরু করার জন্য এটা একদম ঠিক আছে। ঠিকঠাক একটা error type কীভাবে বানাবেন, আর `?` operator কীভাবে এই `match`-এর বেশিরভাগ বাড়তি লেখা মুছে দেয়, lesson 17 দেখাবে।
+
+বাইরের দুনিয়া জড়িত থাকলেই standard library `Result` ফেরত দেয়। File পড়া হলো ক্লাসিক উদাহরণ; print করলে error value নিজেই নিজেকে ব্যাখ্যা করে:
+
+</Bn>
+
+```rust
+use std::fs;
+
+fn main() {
+    match fs::read_to_string("marks.txt") {
+        Ok(text) => println!("{text}"),
+        Err(e) => println!("could not read: {e}"),
+        // could not read: No such file or directory (os error 2)
+    }
+}
+```
+
+<H2 id="shortcuts" en="Handling a Result quickly" bn="ঝটপট Result সামলানো" />
+
+<En>
+
+`match` always works, but `Result` has helpers for common cases:
+
+| Code | On `Ok(v)` | On `Err(e)` |
+|---|---|---|
+| `r.unwrap_or(d)` | `v` | the default `d` |
+| `r.unwrap_or_else(\|e\| …)` | `v` | runs your code to make a value |
+| `r.is_ok()` / `r.is_err()` | `true` / `false` | `false` / `true` |
+| `r.ok()` | `Some(v)` | `None` (turns it into an `Option`) |
+| `r.unwrap()` | `v` | **panics**, showing the error |
+| `r.expect("msg")` | `v` | **panics** with *your* message plus the error |
+
+Between `unwrap` and `expect`, prefer **`expect`**: when it panics, your message explains *what you assumed*:
+
+```text
+thread 'main' (8172) panicked at src/main.rs:1:40:
+age must be a whole number: ParseIntError { kind: InvalidDigit }
+```
+
+</En>
+<Bn>
+
+`match` সবসময় কাজ করে, তবে সাধারণ অবস্থাগুলোর জন্য `Result`-এর কিছু সহায়ক আছে:
+
+| Code | `Ok(v)` হলে | `Err(e)` হলে |
+|---|---|---|
+| `r.unwrap_or(d)` | `v` | default `d` |
+| `r.unwrap_or_else(\|e\| …)` | `v` | value বানাতে আপনার code চালায় |
+| `r.is_ok()` / `r.is_err()` | `true` / `false` | `false` / `true` |
+| `r.ok()` | `Some(v)` | `None` (একে `Option` বানিয়ে দেয়) |
+| `r.unwrap()` | `v` | **panic** করে, error দেখিয়ে |
+| `r.expect("msg")` | `v` | **panic** করে, *আপনার* বার্তা আর error দেখিয়ে |
+
+`unwrap` আর `expect`-এর মধ্যে **`expect`** বেছে নিন: panic হলে আপনার বার্তা বুঝিয়ে দেয় *আপনি কী ধরে নিয়েছিলেন*:
+
+```text
+thread 'main' (8172) panicked at src/main.rs:1:40:
+age must be a whole number: ParseIntError { kind: InvalidDigit }
+```
+
+</Bn>
+
+<H2 id="when" en="When to panic, when to return Result" bn="কখন panic, কখন Result" />
+
+<Figure caption={{ en: 'A rule of thumb for library code and applications.', bn: 'Library code আর application-এর জন্য মোটা দাগের একটা নিয়ম।' }}>
+  <DecisionTree start="world" nodes={{
+    world: { q: { en: 'Could this fail even if your code is completely correct? (bad input, missing file, network…)', bn: 'আপনার code পুরোপুরি ঠিক থাকলেও কি এটা ব্যর্থ হতে পারে? (ভুল ইনপুট, file নেই, network…)' }, yes: 'result', no: 'bug' },
+    bug: { q: { en: 'Is it something that "cannot happen" unless there is a bug?', bn: 'এটা কি এমন কিছু, যা bug না থাকলে "ঘটতেই পারে না"?' }, yes: 'panic', no: 'result' },
+    result: { answer: { en: 'Return a Result', bn: 'Result ফেরত দিন' }, detail: { en: 'Let the caller decide: retry, ask again, use a default, or report it.', bn: 'Caller-কে ঠিক করতে দিন: আবার চেষ্টা, আবার জিজ্ঞেস, একটা default, নাকি জানানো।' }, tone: 'ok' },
+    panic: { answer: { en: 'Panic (expect / unwrap / panic!)', bn: 'Panic (expect / unwrap / panic!)' }, detail: { en: 'Continuing would be wrong. Stop loudly so the bug gets fixed. Tests, examples and quick prototypes may also unwrap.', bn: 'চালিয়ে যাওয়া ভুল হবে। জোরে থামুন, যাতে bug ঠিক হয়। Test, উদাহরণ আর ঝটপট prototype-এও unwrap চলে।' }, tone: 'warn' },
+  }} />
+</Figure>
+
+<Figure caption={{ en: 'Exceptions hide failure; Result shows it.', bn: 'Exception ব্যর্থতা লুকায়; Result দেখায়।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Exceptions (Java, Python…)', bn: 'Exception (Java, Python…)' },
+      tone: 'bad',
+      flow: [{ en: 'call a function', bn: 'function ডাকুন' }, { en: 'it may throw…', bn: 'হয়তো throw করবে…' }, { en: 'nothing in the signature says so', bn: 'signature-এ লেখা নেই' }],
+      points: [
+        { en: 'Easy to forget a try/catch', bn: 'try/catch ভুলে যাওয়া সহজ' },
+        { en: 'Failure jumps out of the middle of your code', bn: 'ব্যর্থতা code-এর মাঝখান থেকে লাফিয়ে বেরোয়' },
+      ],
+    },
+    {
+      title: 'Result',
+      tone: 'good',
+      flow: [{ en: 'call a function', bn: 'function ডাকুন' }, { en: 'get Ok or Err', bn: 'পান Ok অথবা Err' }, { en: 'the type forces you to look', bn: 'type আপনাকে দেখতে বাধ্য করে' }],
+      points: [
+        { en: 'The signature tells you it can fail', bn: 'Signature-ই বলে এটা ব্যর্থ হতে পারে' },
+        { en: 'Errors are ordinary values: store, compare, print them', bn: 'Error সাধারণ value: রাখুন, তুলনা করুন, print করুন' },
+        { en: 'An ignored Result triggers a compiler warning', bn: 'Result উপেক্ষা করলে compiler সতর্ক করে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'unwrap on user input', bn: 'User-এর ইনপুটে unwrap' }}>
+<En>
+
+`let n: u32 = input.trim().parse().unwrap();` crashes the moment a user types a letter. User input is the textbook "expected failure". Match on it, as you did in the guessing game.
+
+</En>
+<Bn>
+
+`let n: u32 = input.trim().parse().unwrap();` user একটা অক্ষর টাইপ করামাত্র crash করে। User-এর ইনপুট হলো পাঠ্যবইয়ের "প্রত্যাশিত ব্যর্থতা"। Guessing game-এর মতো match করে সামলান।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Ignoring a Result', bn: 'Result উপেক্ষা করা' }}>
+<En>
+
+Calling a function that returns `Result` and doing nothing with it gives `` warning: unused `Result` that must be used ``. Rust is telling you a failure could slip by silently. Handle it, or write `let _ = …;` to say "I really don't care".
+
+</En>
+<Bn>
+
+`Result` ফেরত দেওয়া function ডেকে কিছু না করলে আসে `` warning: unused `Result` that must be used ``। Rust বলছে একটা ব্যর্থতা চুপচাপ পার পেয়ে যেতে পারে। সামলান, নয়তো "সত্যিই পরোয়া করি না" বোঝাতে লিখুন `let _ = …;`।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+For each, panic or `Result`? (a) A config file might be missing. (b) A function receives a list that your own code always fills first, yet it is empty. (c) Dividing two numbers typed by the user. (d) Connecting to a website.
+
+</En>
+<Bn>
+
+প্রতিটার জন্য, panic নাকি `Result`? (ক) একটা config file হয়তো নেই। (খ) একটা function এমন list পেল, যা আপনার নিজের code সবসময় আগে ভরে দেয়, অথচ খালি। (গ) User-এর টাইপ করা দুটো সংখ্যা ভাগ করা। (ঘ) একটা website-এ connect করা।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) `Result`: missing files are normal. (b) panic: it means your own code has a bug. (c) `Result`: the user may type 0 or letters. (d) `Result`: networks fail all the time.
+
+</En>
+<Bn>
+
+(ক) `Result`: file না থাকা স্বাভাবিক। (খ) panic: মানে আপনার নিজের code-এ bug। (গ) `Result`: user 0 বা অক্ষর টাইপ করতে পারে। (ঘ) `Result`: network সবসময়ই ব্যর্থ হয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn safe_div(a: i32, b: i32) -> Result<i32, String>` that returns an error when `b` is 0. Print `safe_div(10, 3)` and `safe_div(1, 0)` with `match`.
+
+</En>
+<Bn>
+
+`fn safe_div(a: i32, b: i32) -> Result<i32, String>` লিখুন, যা `b` 0 হলে error দেয়। `match` দিয়ে `safe_div(10, 3)` আর `safe_div(1, 0)` print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn safe_div(a: i32, b: i32) -> Result<i32, String> {
+    if b == 0 {
+        return Err(String::from("cannot divide by zero"));
+    }
+    Ok(a / b)
+}
+
+fn main() {
+    for (a, b) in [(10, 3), (1, 0)] {
+        match safe_div(a, b) {
+            Ok(q) => println!("{a} / {b} = {q}"),
+            Err(e) => println!("error: {e}"),
+        }
+    }
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Read numbers from a list of strings, skipping any that fail to parse, and print their sum. Input: `["4", "x", "10", "", "6"]`. Expected: `20`. Use `if let Ok(n) = …`.
+
+</En>
+<Bn>
+
+String-এর একটা list থেকে সংখ্যা পড়ুন, যেগুলো parse হয় না সেগুলো বাদ দিয়ে, আর যোগফল print করুন। ইনপুট: `["4", "x", "10", "", "6"]`। প্রত্যাশিত: `20`। `if let Ok(n) = …` ব্যবহার করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let items = ["4", "x", "10", "", "6"];
+    let mut sum = 0;
+    for s in items {
+        if let Ok(n) = s.parse::<i32>() {
+            sum += n;
+        }
+    }
+    println!("{sum}"); // 20
+}
+```
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizUnwrap}
+  options={['12', '24', '3']}
+  answer={0}
+  why={{ en: '"12" parses to 12. "1 2" contains a space, so it is an Err and unwrap_or gives 0. 12 + 0 = 12.', bn: '"12" parse হয়ে 12। "1 2"-এ একটা space আছে, তাই Err, আর unwrap_or দেয় 0। 12 + 0 = 12।' }}
+/>
+
+<Quiz
+  q={{ en: 'What happens to heap memory owned by main when the program panics?', bn: 'Program panic করলে main-এর owned heap memory-র কী হয়?' }}
+  options={[
+    { en: 'It leaks', bn: 'Leak হয়' },
+    { en: 'It is dropped during unwinding', bn: 'Unwinding-এর সময় drop হয়' },
+    { en: 'It stays until the computer restarts', bn: 'Computer restart না হওয়া পর্যন্ত থাকে' },
+  ]}
+  answer={1}
+  why={{ en: 'Unwinding walks back up the stack and drops every owned value, just like a normal scope end.', bn: 'Unwinding stack ধরে ওপরে ফিরে যায় আর প্রতিটা owned value drop করে, ঠিক স্বাভাবিক scope শেষ হওয়ার মতো।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why prefer expect("…") over unwrap()?', bn: 'unwrap()-এর বদলে expect("…") কেন?' }}
+  options={[
+    { en: 'It never panics', bn: 'এটা কখনো panic করে না' },
+    { en: 'If it panics, your message explains what you assumed', bn: 'Panic করলে আপনার বার্তা বুঝিয়ে দেয় আপনি কী ধরে নিয়েছিলেন' },
+    { en: 'It is faster', bn: 'এটা দ্রুততর' },
+  ]}
+  answer={1}
+  why={{ en: 'Both panic on Err. expect adds context that makes the crash much easier to understand.', bn: 'Err হলে দুটোই panic করে। expect বাড়তি প্রসঙ্গ যোগ করে, যাতে crash বোঝা অনেক সহজ হয়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- **Bugs** → `panic!`: print where, unwind (dropping everything), stop.
+- **Expected failures** → `Result<T, E>`: `Ok(value)` or `Err(error)`, visible in the signature.
+- Handle a `Result` with `match`, or helpers like `unwrap_or`, `is_ok`, `ok()`.
+- `unwrap` and `expect` panic on `Err`; prefer `expect("why this can't fail")`, and never use either on user input.
+- Rule of thumb: if it could fail even when your code is right, return a `Result`.
+
+</En>
+<Bn>
+
+- **Bug** → `panic!`: কোথায় তা print, unwind (সব drop করে), থামা।
+- **প্রত্যাশিত ব্যর্থতা** → `Result<T, E>`: `Ok(value)` অথবা `Err(error)`, signature-এ দেখা যায়।
+- `Result` সামলান `match` দিয়ে, বা `unwrap_or`, `is_ok`, `ok()`-এর মতো সহায়ক দিয়ে।
+- `Err` হলে `unwrap` আর `expect` panic করে; `expect("কেন এটা ব্যর্থ হতে পারে না")` বেছে নিন, আর user-এর ইনপুটে কোনোটাই নয়।
+- মোটা দাগের নিয়ম: আপনার code ঠিক থাকলেও ব্যর্থ হতে পারলে `Result` ফেরত দিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** the `?` operator and custom error types. You will turn ten lines of `match` into one character, and build an error type your callers can understand.
+
+</En>
+<Bn>
+
+**পরের lesson:** `?` operator আর নিজের error type। দশ লাইনের `match`-কে একটা অক্ষরে নামিয়ে আনবেন, আর এমন error type বানাবেন, যা আপনার caller বুঝতে পারে।
+
+</Bn>

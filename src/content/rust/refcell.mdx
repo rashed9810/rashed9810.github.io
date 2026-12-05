@@ -1,0 +1,627 @@
+---
+title: 'RefCell and interior mutability'
+titleBn: 'RefCell আর interior mutability'
+summary: 'Sometimes you must change something that you can only reach through a shared reference: a diary that many students share, or a recorder inside a test. RefCell makes this possible by checking the borrowing rules while the program runs instead of at compile time. Learn borrow and borrow_mut, the panic you get when the rules are broken, Cell for small Copy values, and the Rc<RefCell<T>> pattern.'
+summaryBn: 'কখনো এমন কিছু বদলাতে হয়, যার কাছে পৌঁছানো যায় শুধু ভাগের reference দিয়ে: অনেক ছাত্রের ভাগের একটা ডায়েরি, বা test-এর ভেতরে একটা recorder। RefCell এটা সম্ভব করে borrowing-এর নিয়ম compile time-এর বদলে program চলার সময় যাচাই করে। borrow আর borrow_mut, নিয়ম ভাঙলে যে panic আসে, ছোট Copy value-র জন্য Cell, আর Rc<RefCell<T>> ধরন শিখবেন।'
+description: 'Rust RefCell and interior mutability for beginners in English and Bangla: changing data behind &self, borrow() and borrow_mut(), the "RefCell already borrowed" panic, try_borrow_mut, Cell for Copy values, Rc<RefCell<T>> for shared mutable data, and a test recorder, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const diaryCode = `use std::cell::RefCell;
+use std::rc::Rc;
+
+struct Student {
+    name: String,
+    diary: Rc<RefCell<Vec<String>>>,
+}
+
+impl Student {
+    fn write(&self, note: &str) {
+        self.diary.borrow_mut().push(format!("{}: {note}", self.name));
+    }
+}
+
+fn main() {
+    let diary = Rc::new(RefCell::new(Vec::new()));
+    let a = Student { name: String::from("Rahim"), diary: Rc::clone(&diary) };
+    let b = Student { name: String::from("Karim"), diary: Rc::clone(&diary) };
+    a.write("Homework done");
+    b.write("Bring a ruler");
+    for line in diary.borrow().iter() {
+        println!("{line}");
+    }
+}`;
+
+export const panicCode = `use std::cell::RefCell;
+
+fn main() {
+    let marks = RefCell::new(vec![85, 72]);
+    let first = marks.borrow();
+    marks.borrow_mut().push(40);
+    println!("{}", first[0]);
+}`;
+
+<En>
+
+**What you will learn**
+
+- What **interior mutability** means: changing data behind a shared reference
+- **`RefCell<T>`**: `borrow()` and `borrow_mut()`, with the rules checked **at run time**
+- The panic **"RefCell already borrowed"**, and `try_borrow_mut` to avoid it
+- **`Cell<T>`** for small `Copy` values
+- The **`Rc<RefCell<T>>`** pattern: shared **and** changeable
+- When to use it, and when plain `&mut` is better
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Interior mutability** মানে কী: ভাগের reference-এর পেছনের data বদলানো
+- **`RefCell<T>`**: `borrow()` আর `borrow_mut()`, নিয়ম যাচাই হয় **run time-এ**
+- **"RefCell already borrowed"** panic, আর এড়াতে `try_borrow_mut`
+- ছোট `Copy` value-র জন্য **`Cell<T>`**
+- **`Rc<RefCell<T>>`** ধরন: ভাগের **আর** বদলানো যায়
+- কখন এটা ব্যবহার করবেন, আর কখন সাধারণ `&mut` ভালো
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 10's rule: at any moment, **many readers** (`&T`) **or one writer** (`&mut T`), never both. The compiler checks it before the program runs. Lesson 33 ended with a problem: data inside an `Rc` is shared, so it only gives `&T`, and you cannot change it. `RefCell` keeps the same rule, but checks it **while the program runs**, which lets you change data that is shared.
+
+</En>
+<Bn>
+
+Lesson 10-এর নিয়ম: যেকোনো মুহূর্তে **অনেক পাঠক** (`&T`) **অথবা একজন লেখক** (`&mut T`), কখনো দুটো একসাথে নয়। Compiler program চলার আগেই এটা যাচাই করে। Lesson 33 শেষ হয়েছিল একটা সমস্যা দিয়ে: `Rc`-এর ভেতরের data ভাগের, তাই শুধু `&T` দেয়, আর আপনি বদলাতে পারেন না। `RefCell` একই নিয়ম রাখে, কিন্তু যাচাই করে **program চলার সময়**, তাতে ভাগের data বদলানো যায়।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="Moving the borrow check to run time" bn="Borrow check-কে run time-এ সরানো" />
+
+<En>
+
+The compiler's borrow checker is careful: if it cannot **prove** your code is safe, it says no. Some safe programs are too complicated for it to prove, especially when several owners share one value. `RefCell<T>` says: "trust me for now, and check while running". It keeps a small **borrow counter** next to the value:
+
+- `.borrow()` gives a read handle (`Ref<T>`) and counts one more reader.
+- `.borrow_mut()` gives a write handle (`RefMut<T>`), but only if there are no readers and no writer. Otherwise it **panics**.
+- When a handle is dropped, the counter goes back down.
+
+The key trick: both methods take **`&self`**. So you can change the inside through a shared reference. That is **interior mutability**: the outside looks unchangeable, the inside can change.
+
+</En>
+<Bn>
+
+Compiler-এর borrow checker সাবধানী: আপনার code নিরাপদ, এটা **প্রমাণ** করতে না পারলে সে না বলে। কিছু নিরাপদ program তার পক্ষে প্রমাণ করা খুব জটিল, বিশেষ করে যখন কয়েকজন মালিক একটা value ভাগ করে। `RefCell<T>` বলে: "আপাতত বিশ্বাস করো, চলার সময় যাচাই করব"। এটা value-র পাশে ছোট্ট একটা **borrow counter** রাখে:
+
+- `.borrow()` একটা পড়ার হাতল দেয় (`Ref<T>`) আর আরও একজন পাঠক গোনে।
+- `.borrow_mut()` একটা লেখার হাতল দেয় (`RefMut<T>`), তবে শুধু যদি কোনো পাঠক বা লেখক না থাকে। নইলে **panic** করে।
+- হাতল drop হলে counter আবার কমে।
+
+আসল কৌশল: দুটো method-ই নেয় **`&self`**। তাই ভাগের reference দিয়েই ভেতরটা বদলানো যায়। এটাই **interior mutability**: বাইরে থেকে অপরিবর্তনীয় দেখায়, ভেতরটা বদলাতে পারে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of the **class diary kept at the front desk**. Anyone in the class may come and read it, several at once. To **write** in it, you must take it to your seat, and you may only do that when nobody else is holding it. The desk clerk (the `RefCell`) watches who holds the diary right now. If you try to take it while someone is reading, the clerk stops everything (a panic), instead of letting two people scribble over each other.
+
+</En>
+<Bn>
+
+**সামনের ডেস্কে রাখা ক্লাসের ডায়েরির** কথা ভাবুন। ক্লাসের যে কেউ এসে পড়তে পারে, একসাথে কয়েকজনও। এতে **লিখতে** হলে আপনাকে ডায়েরিটা নিজের আসনে নিয়ে যেতে হয়, আর তা পারবেন শুধু যখন আর কেউ ধরে নেই। ডেস্কের করণিক (`RefCell`) নজর রাখেন এই মুহূর্তে ডায়েরি কার হাতে। কেউ পড়ার সময় আপনি নিতে চাইলে করণিক সব থামিয়ে দেন (একটা panic), দুজনকে একে অপরের লেখার ওপর হিজিবিজি করতে না দিয়ে।
+
+</Bn>
+</Note>
+
+<H2 id="pattern" en="Rc<RefCell<T>>: shared and changeable" bn="Rc<RefCell<T>>: ভাগের আর বদলানো যায়" />
+
+<En>
+
+Put the two together: `Rc` gives **many owners**, `RefCell` gives **changes through a shared reference**. Here two students share one diary and both write in it:
+
+</En>
+<Bn>
+
+দুটো একসাথে করুন: `Rc` দেয় **অনেক মালিক**, `RefCell` দেয় **ভাগের reference দিয়ে পরিবর্তন**। এখানে দুজন ছাত্র একটা ডায়েরি ভাগ করে, আর দুজনেই তাতে লেখে:
+
+</Bn>
+
+<Figure caption={{ en: 'One diary on the heap, owned by three Rc pointers, with a run-time borrow flag.', bn: 'Heap-এ একটা ডায়েরি, তিনটে Rc pointer যার মালিক, সাথে run time-এর একটা borrow flag।' }} hint={{ en: 'Watch the borrow cell: it shows who holds the diary right now.', bn: 'borrow ঘরটা খেয়াল করুন: এই মুহূর্তে ডায়েরি কার হাতে, তা দেখায়।' }}>
+<CodeTrace
+  code={diaryCode}
+  steps={[
+    { line: [9, 10, 11, 12], title: { en: 'Changing through &self', bn: '&self দিয়ে বদলানো' }, note: { en: 'write takes &self, not &mut self, yet it pushes into the diary. borrow_mut() is what makes this allowed.', bn: 'write নেয় &self, &mut self নয়, তবুও ডায়েরিতে push করে। borrow_mut()-ই এটা সম্ভব করে।' } },
+    { line: [16, 17, 18], title: 'Rc<RefCell<Vec>>', note: { en: 'One RefCell holding an empty Vec, shared by three owners: diary, a and b.', bn: 'একটা খালি Vec রাখা একটা RefCell, তিনজন মালিকের ভাগে: diary, a আর b।' }, stack: [{ fn: 'main', vars: [{ name: 'diary', type: 'Rc<RefCell<Vec<String>>>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'a.diary', type: 'Rc<…>', value: 'ptr', to: 'h1', state: 'new' }, { name: 'b.diary', type: 'Rc<…>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Rc + RefCell', cells: ['count 3', 'borrow: none', '[ ]'], state: 'new' }] },
+    { line: [19, 11], title: { en: 'borrow_mut', bn: 'borrow_mut' }, tone: 'ok', note: { en: 'Nobody holds the diary, so borrow_mut succeeds. The flag says "writing" until the RefMut handle is dropped at the end of the line.', bn: 'কারও হাতে ডায়েরি নেই, তাই borrow_mut সফল। RefMut হাতলটা লাইনের শেষে drop না হওয়া পর্যন্ত flag বলে "লেখা চলছে"।' }, stack: [{ fn: 'main', vars: [{ name: 'diary', type: 'Rc<RefCell<Vec<String>>>', value: 'ptr', to: 'h1' }, { name: 'a.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }, { name: 'b.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }] }, { fn: 'write', vars: [{ name: 'self', type: '&Student', value: '&a' }] }], heap: [{ id: 'h1', label: 'Rc + RefCell', cells: ['count 3', 'borrow: writing', 'Rahim: Homework done'], state: 'changed' }] },
+    { line: [20, 11], tone: 'ok', note: { en: 'The first handle is gone, so Karim can write too.', bn: 'প্রথম হাতলটা চলে গেছে, তাই করিমও লিখতে পারে।' }, stack: [{ fn: 'main', vars: [{ name: 'diary', type: 'Rc<RefCell<Vec<String>>>', value: 'ptr', to: 'h1' }, { name: 'a.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }, { name: 'b.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }] }, { fn: 'write', vars: [{ name: 'self', type: '&Student', value: '&b' }] }], heap: [{ id: 'h1', label: 'Rc + RefCell', cells: ['count 3', 'borrow: writing', 'Rahim: Homework done', 'Karim: Bring a ruler'], state: 'changed' }] },
+    { line: [21, 22, 23], title: 'borrow', tone: 'ok', note: { en: 'borrow() gives a read handle for the whole loop. Reading many times is fine; another borrow_mut inside the loop would panic.', bn: 'borrow() পুরো loop-এর জন্য একটা পড়ার হাতল দেয়। বহুবার পড়া ঠিক আছে; loop-এর ভেতরে আরেকটা borrow_mut panic করত।' }, stack: [{ fn: 'main', vars: [{ name: 'diary', type: 'Rc<RefCell<Vec<String>>>', value: 'ptr', to: 'h1' }, { name: 'a.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }, { name: 'b.diary', type: 'Rc<…>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Rc + RefCell', cells: ['count 3', 'borrow: 1 reader', 'Rahim: Homework done', 'Karim: Bring a ruler'], state: 'changed' }], print: 'Rahim: Homework done\nKarim: Bring a ruler\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="panic" en="When the rules are broken: a panic" bn="নিয়ম ভাঙলে: panic" />
+
+<En>
+
+With `RefCell`, a borrowing mistake still **compiles**, and fails when that line runs. Here a read handle is still alive when we ask to write:
+
+</En>
+<Bn>
+
+`RefCell`-এ borrowing-এর ভুলও **compile হয়**, আর ব্যর্থ হয় ওই লাইন চলার সময়। এখানে একটা পড়ার হাতল তখনো বেঁচে আছে, যখন আমরা লিখতে চাই:
+
+</Bn>
+
+<Figure caption={{ en: 'A borrow mistake that the compiler cannot see, caught at run time.', bn: 'Borrow-এর এমন ভুল, যা compiler দেখতে পায় না, ধরা পড়ে run time-এ।' }}>
+<CodeTrace
+  code={panicCode}
+  steps={[
+    { line: 4, note: { en: 'A RefCell holding a Vec.', bn: 'একটা Vec রাখা একটা RefCell।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'RefCell<Vec<i32>>', value: 'borrow: none', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72'], state: 'new' }] },
+    { line: 5, title: { en: 'A reader', bn: 'একজন পাঠক' }, note: { en: 'first is a Ref handle. It stays alive until the end of main, because we use it on line 7.', bn: 'first হলো একটা Ref হাতল। main-এর শেষ পর্যন্ত এটা বেঁচে থাকে, কারণ লাইন 7-এ আমরা এটা ব্যবহার করি।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'RefCell<Vec<i32>>', value: 'borrow: 1 reader', to: 'h1', state: 'changed' }, { name: 'first', type: 'Ref<Vec<i32>>', value: '&', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72'] }] },
+    { line: 6, title: 'panic', tone: 'danger', note: { en: 'borrow_mut checks the flag: 1 reader, so writing is not allowed. Pushing could move the Vec\'s buffer and leave first pointing at freed memory, so RefCell panics instead.', bn: 'borrow_mut flag দেখে: 1 জন পাঠক, তাই লেখা নিষেধ। Push করলে Vec-এর buffer সরে যেতে পারত আর first মুক্ত হওয়া memory দেখাত, তাই RefCell বরং panic করে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'RefCell<Vec<i32>>', value: 'borrow: 1 reader', to: 'h1' }, { name: 'first', type: 'Ref<Vec<i32>>', value: '&', to: 'h1' }] }], heap: [{ id: 'h1', cells: ['85', '72'] }], error: "thread 'main' (16365) panicked at src/main.rs:6:11:\nRefCell already borrowed" },
+  ]}
+/>
+</Figure>
+
+<En>
+
+This is the same mistake the compiler catches with plain references (error E0502, lesson 10). `RefCell` did not remove the rule; it moved the check from "before running" to "while running". The fix is the same too: make the read handle end before you write, by limiting it to a block or using it before the write.
+
+If you would rather handle it than crash, **`try_borrow_mut()`** returns a `Result`:
+
+```rust
+use std::cell::RefCell;
+
+fn main() {
+    let marks = RefCell::new(vec![85]);
+    let r = marks.borrow();
+    match marks.try_borrow_mut() {
+        Ok(_) => println!("got it"),
+        Err(e) => println!("busy: {e}"),
+    }
+    drop(r);
+    marks.borrow_mut().push(72);
+    println!("{:?}", marks.borrow());
+}
+```
+
+This prints `busy: RefCell already borrowed`, then `[85, 72]` once the reader `r` is dropped.
+
+</En>
+<Bn>
+
+এটা সেই একই ভুল, যা compiler সাধারণ reference-এ ধরে (error E0502, lesson 10)। `RefCell` নিয়মটা সরায়নি; যাচাইটা "চলার আগে" থেকে "চলার সময়ে" সরিয়েছে। সমাধানও একই: লেখার আগে পড়ার হাতলটা শেষ করুন, একটা block-এ সীমিত রেখে বা লেখার আগেই ব্যবহার করে।
+
+ভেঙে পড়ার বদলে সামলাতে চাইলে **`try_borrow_mut()`** একটা `Result` ফেরত দেয়:
+
+```rust
+use std::cell::RefCell;
+
+fn main() {
+    let marks = RefCell::new(vec![85]);
+    let r = marks.borrow();
+    match marks.try_borrow_mut() {
+        Ok(_) => println!("got it"),
+        Err(e) => println!("busy: {e}"),
+    }
+    drop(r);
+    marks.borrow_mut().push(72);
+    println!("{:?}", marks.borrow());
+}
+```
+
+এটা print করে `busy: RefCell already borrowed`, তারপর পাঠক `r` drop হলে `[85, 72]`।
+
+</Bn>
+
+<H2 id="cell" en="Cell: for small Copy values" bn="Cell: ছোট Copy value-র জন্য" />
+
+<En>
+
+For a simple `Copy` value like a counter, `RefCell` is more than you need. **`Cell<T>`** never hands out references at all: you `get()` a copy out and `set()` a new value in. With no references, there is nothing to check, so it cannot panic and has no counter:
+
+```rust
+use std::cell::Cell;
+
+fn main() {
+    let views = Cell::new(0);
+    views.set(views.get() + 1);
+    views.set(views.get() + 1);
+    println!("{}", views.get());
+}
+```
+
+This prints `2`, even though `views` is not `mut`.
+
+</En>
+<Bn>
+
+একটা counter-এর মতো সাধারণ `Copy` value-র জন্য `RefCell` দরকারের চেয়ে বেশি। **`Cell<T>`** কখনো reference-ই দেয় না: `get()` দিয়ে একটা copy বের করেন আর `set()` দিয়ে নতুন value ঢোকান। Reference না থাকায় যাচাই করার কিছু নেই, তাই এটা panic করতে পারে না আর এর কোনো counter নেই:
+
+```rust
+use std::cell::Cell;
+
+fn main() {
+    let views = Cell::new(0);
+    views.set(views.get() + 1);
+    views.set(views.get() + 1);
+    println!("{}", views.get());
+}
+```
+
+এটা print করে `2`, যদিও `views` `mut` নয়।
+
+</Bn>
+
+<Figure caption={{ en: 'Three ways to allow changes, from strictest to most flexible.', bn: 'পরিবর্তনের অনুমতি দেওয়ার তিন উপায়, সবচেয়ে কড়া থেকে সবচেয়ে নমনীয়।' }}>
+  <Compare sides={[
+    {
+      title: '&mut T',
+      tag: { en: 'compile time', bn: 'compile time' },
+      tone: 'good',
+      points: [
+        { en: 'Checked before running: zero cost', bn: 'চলার আগে যাচাই: শূন্য খরচ' },
+        { en: 'Needs one clear owner', bn: 'একজন স্পষ্ট মালিক লাগে' },
+        { en: 'Always try this first', bn: 'সবসময় আগে এটা চেষ্টা করুন' },
+      ],
+    },
+    {
+      title: 'Cell<T>',
+      tag: 'Copy',
+      tone: 'good',
+      points: [
+        { en: 'get/set, never references', bn: 'get/set, কখনো reference নয়' },
+        { en: 'Cannot panic', bn: 'Panic করতে পারে না' },
+        { en: 'Best for small Copy values', bn: 'ছোট Copy value-র জন্য সেরা' },
+      ],
+    },
+    {
+      title: 'RefCell<T>',
+      tag: { en: 'run time', bn: 'run time' },
+      tone: 'neutral',
+      points: [
+        { en: 'borrow/borrow_mut on any type', bn: 'যেকোনো type-এ borrow/borrow_mut' },
+        { en: 'Panics if you break the rules', bn: 'নিয়ম ভাঙলে panic' },
+        { en: 'One thread only (Mutex for threads, lesson 38)', bn: 'শুধু একটা thread (thread-এর জন্য Mutex, lesson 38)' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Keeping a `borrow()` handle alive too long.** `let first = x.borrow();` lives until the end of the block. Then any `borrow_mut()` in that block panics. Use the value and let the handle go, or put it in a smaller block.
+- **Calling a method that borrows mutably while you are iterating over `borrow()`.** The loop holds a read handle the whole time.
+- **Using `RefCell` to escape the compiler.** If plain `&mut` works, use it. `RefCell` turns compile errors into run-time panics, which are found later and by users.
+- **Using `RefCell` or `Rc` with threads.** They are not thread-safe, and the compiler stops you. Use `Arc<Mutex<T>>` (lesson 38).
+
+</En>
+<Bn>
+
+- **`borrow()` হাতল বেশিক্ষণ বাঁচিয়ে রাখা।** `let first = x.borrow();` block-এর শেষ পর্যন্ত বাঁচে। তখন ওই block-এ যেকোনো `borrow_mut()` panic করে। Value ব্যবহার করে হাতল ছেড়ে দিন, বা ছোট একটা block-এ রাখুন।
+- **`borrow()`-এর ওপর iterate করার সময় mutable borrow করে এমন method ডাকা।** Loop পুরো সময় একটা পড়ার হাতল ধরে রাখে।
+- **Compiler এড়াতে `RefCell` ব্যবহার।** সাধারণ `&mut`-এ কাজ হলে সেটাই নিন। `RefCell` compile error-কে run time-এর panic-এ বদলায়, যা ধরা পড়ে পরে, আর user-এর হাতে।
+- **Thread-এ `RefCell` বা `Rc` ব্যবহার।** এরা thread-এ নিরাপদ নয়, আর compiler আপনাকে থামায়। `Arc<Mutex<T>>` নিন (lesson 38)।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Does this panic? If not, what does it print? Explain using the borrow counter.
+
+```rust
+use std::cell::RefCell;
+
+fn main() {
+    let c = RefCell::new(5);
+    {
+        let mut m = c.borrow_mut();
+        *m += 1;
+    }
+    let a = c.borrow();
+    let b = c.borrow();
+    println!("{a} {b}");
+}
+```
+
+</En>
+<Bn>
+
+এটা কি panic করে? না করলে কী print করে? Borrow counter দিয়ে ব্যাখ্যা করুন।
+
+```rust
+use std::cell::RefCell;
+
+fn main() {
+    let c = RefCell::new(5);
+    {
+        let mut m = c.borrow_mut();
+        *m += 1;
+    }
+    let a = c.borrow();
+    let b = c.borrow();
+    println!("{a} {b}");
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+No panic; it prints `6 6`. The writer `m` lives only inside the inner block, so when the block ends, the counter is back to "nobody". After that, two readers at once are fine: many readers are always allowed together.
+
+</En>
+<Bn>
+
+Panic হয় না; print করে `6 6`। লেখক `m` বাঁচে শুধু ভেতরের block-এ, তাই block শেষ হলে counter আবার "কেউ নেই"। তারপর একসাথে দুজন পাঠক ঠিক আছে: অনেক পাঠক সবসময় একসাথে চলতে পারে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+A common real use: testing. `check_marks` sends a notice through any `Notifier` for each mark below 33. For a test, make a `Recorder` that **remembers** the messages instead of sending them. The trait method takes `&self`, so you cannot push into a plain `Vec` field. Use `RefCell`. For the marks `[85, 20, 40, 12]` it should record two messages.
+
+```rust
+trait Notifier {
+    fn notify(&self, msg: &str);
+}
+
+fn check_marks(n: &impl Notifier, marks: &[u32]) {
+    for &m in marks {
+        if m < 33 {
+            n.notify(&format!("failed with {m}"));
+        }
+    }
+}
+```
+
+</En>
+<Bn>
+
+একটা প্রচলিত বাস্তব ব্যবহার: testing। `check_marks` 33-এর নিচের প্রতিটা নম্বরের জন্য যেকোনো `Notifier` দিয়ে একটা notice পাঠায়। Test-এর জন্য একটা `Recorder` বানান, যা বার্তা না পাঠিয়ে **মনে রাখে**। Trait method নেয় `&self`, তাই সাধারণ একটা `Vec` field-এ push করা যায় না। `RefCell` ব্যবহার করুন। `[85, 20, 40, 12]` নম্বরে দুটো বার্তা রেকর্ড হওয়া উচিত।
+
+```rust
+trait Notifier {
+    fn notify(&self, msg: &str);
+}
+
+fn check_marks(n: &impl Notifier, marks: &[u32]) {
+    for &m in marks {
+        if m < 33 {
+            n.notify(&format!("failed with {m}"));
+        }
+    }
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::cell::RefCell;
+
+trait Notifier {
+    fn notify(&self, msg: &str);
+}
+
+struct Recorder {
+    sent: RefCell<Vec<String>>,
+}
+
+impl Notifier for Recorder {
+    fn notify(&self, msg: &str) {
+        self.sent.borrow_mut().push(msg.to_string());
+    }
+}
+
+fn check_marks(n: &impl Notifier, marks: &[u32]) {
+    for &m in marks {
+        if m < 33 {
+            n.notify(&format!("failed with {m}"));
+        }
+    }
+}
+
+fn main() {
+    let rec = Recorder { sent: RefCell::new(Vec::new()) };
+    check_marks(&rec, &[85, 20, 40, 12]);
+    println!("{:?}", rec.sent.borrow());
+}
+```
+
+It prints `["failed with 20", "failed with 12"]`. The real notifier might send an SMS; the recorder only notes what would have been sent, so a test can check it. Changing the trait to `&mut self` just for testing would be the wrong fix: the real code has no reason to need it.
+
+</En>
+<Bn>
+
+```rust
+use std::cell::RefCell;
+
+trait Notifier {
+    fn notify(&self, msg: &str);
+}
+
+struct Recorder {
+    sent: RefCell<Vec<String>>,
+}
+
+impl Notifier for Recorder {
+    fn notify(&self, msg: &str) {
+        self.sent.borrow_mut().push(msg.to_string());
+    }
+}
+
+fn check_marks(n: &impl Notifier, marks: &[u32]) {
+    for &m in marks {
+        if m < 33 {
+            n.notify(&format!("failed with {m}"));
+        }
+    }
+}
+
+fn main() {
+    let rec = Recorder { sent: RefCell::new(Vec::new()) };
+    check_marks(&rec, &[85, 20, 40, 12]);
+    println!("{:?}", rec.sent.borrow());
+}
+```
+
+এটা print করে `["failed with 20", "failed with 12"]`। আসল notifier হয়তো SMS পাঠাত; recorder শুধু লিখে রাখে কী পাঠানো হতো, যাতে test যাচাই করতে পারে। শুধু test-এর জন্য trait-কে `&mut self` বানানো ভুল সমাধান হতো: আসল code-এর এর কোনো দরকার নেই।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+The class teacher and the class monitor both hold the same marks list, as `Rc<RefCell<Vec<u32>>>`. Through the teacher's handle, add 5 grace marks to every student (`iter_mut`). Then print the list through the monitor's handle. Starting from `[85, 30, 64]`, it should print `[90, 35, 69]`.
+
+</En>
+<Bn>
+
+Class teacher আর class monitor দুজনের কাছেই একই নম্বরের তালিকা আছে, `Rc<RefCell<Vec<u32>>>` হিসেবে। Teacher-এর হাতল দিয়ে প্রত্যেক ছাত্রের নম্বরে 5 grace mark যোগ করুন (`iter_mut`)। তারপর monitor-এর হাতল দিয়ে তালিকা print করুন। `[85, 30, 64]` থেকে শুরু করলে print হবে `[90, 35, 69]`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn main() {
+    let marks = Rc::new(RefCell::new(vec![85, 30, 64]));
+    let teacher = Rc::clone(&marks);
+    let monitor = Rc::clone(&marks);
+
+    for m in teacher.borrow_mut().iter_mut() {
+        *m += 5;
+    }
+    println!("{:?}", monitor.borrow());
+}
+```
+
+The write handle from `teacher.borrow_mut()` lives only for the `for` loop. By the time `monitor.borrow()` runs, it is gone, so there is no panic. The monitor sees the change because both handles point to the same `RefCell`.
+
+</En>
+<Bn>
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn main() {
+    let marks = Rc::new(RefCell::new(vec![85, 30, 64]));
+    let teacher = Rc::clone(&marks);
+    let monitor = Rc::clone(&marks);
+
+    for m in teacher.borrow_mut().iter_mut() {
+        *m += 5;
+    }
+    println!("{:?}", monitor.borrow());
+}
+```
+
+`teacher.borrow_mut()`-এর লেখার হাতল বাঁচে শুধু `for` loop-এর জন্য। `monitor.borrow()` চলার সময় সেটা চলে গেছে, তাই panic হয় না। Monitor পরিবর্তন দেখে, কারণ দুটো হাতলই একই `RefCell` দেখায়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What happens when this runs?', bn: 'এটা চালালে কী হয়?' }}
+  code={panicCode}
+  options={[
+    { en: 'It compiles, then panics with "RefCell already borrowed"', bn: 'Compile হয়, তারপর "RefCell already borrowed" বলে panic করে' },
+    { en: 'It fails to compile with E0502', bn: 'E0502 দিয়ে compile ব্যর্থ হয়' },
+    { en: 'It prints 85', bn: 'এটা 85 print করে' },
+  ]}
+  answer={0}
+  why={{ en: 'RefCell checks borrows at run time. first is still a live reader when borrow_mut is called.', bn: 'RefCell borrow যাচাই করে run time-এ। borrow_mut ডাকার সময় first তখনো জীবিত একজন পাঠক।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why can RefCell::borrow_mut be called on a value you only have &self to?', bn: 'যে value-র শুধু &self আছে, তার ওপর RefCell::borrow_mut কেন ডাকা যায়?' }}
+  options={[
+    { en: 'It takes &self and enforces "one writer" with a run-time counter instead', bn: 'এটা &self নেয়, আর তার বদলে run time-এর counter দিয়ে "একজন লেখক" বজায় রাখে' },
+    { en: 'It turns off the borrowing rules', bn: 'এটা borrowing-এর নিয়ম বন্ধ করে দেয়' },
+    { en: 'It copies the value first', bn: 'এটা আগে value copy করে' },
+  ]}
+  answer={0}
+  why={{ en: 'This is interior mutability: the same rules, checked at a different time.', bn: 'এটাই interior mutability: একই নিয়ম, অন্য সময়ে যাচাই।' }}
+/>
+
+<Quiz
+  q={{ en: 'You need a shared counter (a u32) that several parts of one thread increase. What is simplest?', bn: 'একটা thread-এর কয়েকটা অংশ বাড়ায় এমন একটা ভাগের counter (u32) লাগবে। সবচেয়ে সহজ কী?' }}
+  options={[
+    { en: 'Rc<Cell<u32>>', bn: 'Rc<Cell<u32>>' },
+    { en: 'Rc<u32>', bn: 'Rc<u32>' },
+    { en: 'Box<u32>', bn: 'Box<u32>' },
+  ]}
+  answer={0}
+  why={{ en: 'Rc gives shared ownership, and Cell allows get/set through a shared reference with no risk of panic. Rc<u32> alone is read-only.', bn: 'Rc দেয় ভাগের ownership, আর Cell ভাগের reference দিয়ে get/set করতে দেয়, panic-এর ঝুঁকি ছাড়া। শুধু Rc<u32> শুধু-পড়া।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Interior mutability: changing data behind `&self`, with the borrowing rules checked while running.
+- `RefCell<T>`: `borrow()` gives `Ref`, `borrow_mut()` gives `RefMut`; breaking "many readers or one writer" panics with "RefCell already borrowed". `try_borrow_mut` returns a `Result`.
+- `Cell<T>`: `get`/`set` for small `Copy` values; no references, no panics.
+- `Rc<RefCell<T>>` = many owners **and** changes. One thread only.
+- Prefer plain `&mut` when it works; reach for `RefCell` when shared ownership or a `&self` API requires it.
+
+</En>
+<Bn>
+
+- Interior mutability: `&self`-এর পেছনের data বদলানো, borrowing-এর নিয়ম যাচাই হয় চলার সময়।
+- `RefCell<T>`: `borrow()` দেয় `Ref`, `borrow_mut()` দেয় `RefMut`; "অনেক পাঠক অথবা একজন লেখক" ভাঙলে "RefCell already borrowed" বলে panic। `try_borrow_mut` একটা `Result` ফেরত দেয়।
+- `Cell<T>`: ছোট `Copy` value-র জন্য `get`/`set`; reference নেই, panic নেই।
+- `Rc<RefCell<T>>` = অনেক মালিক **আর** পরিবর্তন। শুধু একটা thread।
+- সাধারণ `&mut`-এ কাজ হলে সেটাই নিন; ভাগের ownership বা `&self` API দরকার হলে তবেই `RefCell`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** `Drop`, `Deref` and `Weak`. Write your own clean-up code, see how smart pointers behave like references, and break the reference cycles that `Rc<RefCell<T>>` can create.
+
+</En>
+<Bn>
+
+**পরের lesson:** `Drop`, `Deref` আর `Weak`। নিজের পরিষ্কারের code লিখুন, দেখুন smart pointer কীভাবে reference-এর মতো আচরণ করে, আর `Rc<RefCell<T>>` যে reference cycle বানাতে পারে, সেগুলো ভাঙুন।
+
+</Bn>
