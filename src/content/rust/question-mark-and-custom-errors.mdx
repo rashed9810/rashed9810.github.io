@@ -1,0 +1,688 @@
+---
+title: 'The ? operator and custom errors'
+titleBn: '? operator আর নিজের error'
+summary: 'Pass errors up with one character. Learn what ? really does, use it with Result and Option, make main return a Result, build your own error type with Display and From, and meet the two crates almost every Rust project uses for errors: thiserror and anyhow.'
+summaryBn: 'একটা অক্ষর দিয়ে error ওপরে পাঠিয়ে দিন। ? আসলে কী করে, Result আর Option-এর সাথে কীভাবে ব্যবহার করবেন, main থেকে কীভাবে Result ফেরত দেবেন, Display আর From দিয়ে নিজের error type কীভাবে বানাবেন শিখবেন, আর পরিচয় হবে প্রায় প্রতিটা Rust project-এ error-এর জন্য ব্যবহৃত দুটো crate-এর সাথে: thiserror আর anyhow।'
+description: 'Rust error propagation in English and Bangla: the ? operator explained as an early-return match, ? on Option, main returning Result, Box<dyn Error>, custom error enums with Display, std::error::Error and From, and the thiserror and anyhow crates, with animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const qCode = `use std::num::ParseIntError;
+
+fn add_strs(a: &str, b: &str) -> Result<i32, ParseIntError> {
+    let x: i32 = a.trim().parse()?;
+    let y: i32 = b.trim().parse()?;
+    Ok(x + y)
+}
+
+fn main() {
+    println!("{:?}", add_strs("2", " 40"));
+    println!("{:?}", add_strs("2", "forty"));
+}`;
+
+export const customCode = `use std::fmt;
+use std::num::ParseIntError;
+
+#[derive(Debug)]
+enum MarkError {
+    NotANumber(ParseIntError),
+    OutOfRange(u32),
+}
+
+impl fmt::Display for MarkError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            MarkError::NotANumber(e) => write!(f, "not a number ({e})"),
+            MarkError::OutOfRange(n) => write!(f, "{n} is not between 0 and 100"),
+        }
+    }
+}
+
+impl std::error::Error for MarkError {}
+
+impl From<ParseIntError> for MarkError {
+    fn from(e: ParseIntError) -> Self {
+        MarkError::NotANumber(e)
+    }
+}
+
+fn parse_mark(s: &str) -> Result<u32, MarkError> {
+    let n: u32 = s.trim().parse()?;
+    if n > 100 {
+        return Err(MarkError::OutOfRange(n));
+    }
+    Ok(n)
+}
+
+fn main() {
+    for s in ["88", "eighty", "150"] {
+        match parse_mark(s) {
+            Ok(m) => println!("ok: {m}"),
+            Err(e) => println!("error: {e}"),
+        }
+    }
+}`;
+
+export const mainCode = `use std::error::Error;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let age: u32 = "21".parse()?;
+    println!("next year: {}", age + 1);
+    let bad: u32 = "2l".parse()?;
+    println!("never printed {bad}");
+    Ok(())
+}`;
+
+export const quizQFail = `fn double(s: &str) -> i32 {
+    let n: i32 = s.parse()?;
+    n * 2
+}
+
+fn main() {
+    println!("{}", double("4"));
+}`;
+
+export const quizOpt = `fn initials(first: &str, last: &str) -> Option<String> {
+    let a = first.chars().next()?;
+    let b = last.chars().next()?;
+    Some(format!("{a}.{b}."))
+}
+
+fn main() {
+    println!("{:?} {:?}", initials("Rina", "Akter"), initials("Rina", ""));
+}`;
+
+<En>
+
+**What you will learn**
+
+- What **`?`** does: unwrap an `Ok`, or return the `Err` to the caller right away
+- How `?` works on **`Option`** too
+- How `main` can return a `Result`, so `?` works there as well
+- How to build your **own error type**: an enum with `Display`, `Error` and `From`
+- Why `From` lets `?` convert errors automatically
+- The crates **`thiserror`** (for libraries) and **`anyhow`** (for applications)
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`?`** কী করে: `Ok` খুলে দেয়, নয়তো `Err`-টা তখনই caller-এর কাছে ফেরত পাঠায়
+- `?` কীভাবে **`Option`**-এর ওপরেও কাজ করে
+- `main` কীভাবে `Result` ফেরত দিতে পারে, যাতে সেখানেও `?` চলে
+- **নিজের error type** কীভাবে বানাবেন: `Display`, `Error` আর `From`-সহ একটা enum
+- `From` থাকলে `?` কেন নিজে থেকেই error রূপান্তর করে
+- **`thiserror`** (library-র জন্য) আর **`anyhow`** (application-এর জন্য) crate
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In lesson 16, `parse_mark` needed a whole `match` just to say "if parsing failed, return the error". Real programs do this constantly: read a file, parse it, validate it, each step able to fail. Writing a `match` for every step buries the logic. The `?` operator is Rust's answer.
+
+</En>
+<Bn>
+
+Lesson 16-এ শুধু "parse ব্যর্থ হলে error ফেরত দাও" বলতে `parse_mark`-এর একটা পুরো `match` লেগেছিল। আসল program এটা সারাক্ষণ করে: file পড়ো, parse করো, যাচাই করো, প্রতিটা ধাপ ব্যর্থ হতে পারে। প্রতিটা ধাপে `match` লিখলে মূল যুক্তি চাপা পড়ে যায়। Rust-এর উত্তর হলো `?` operator।
+
+</Bn>
+</Note>
+
+<H2 id="question" en="What ? does" bn="? কী করে" />
+
+<En>
+
+Put `?` after an expression that gives a `Result`:
+
+- If it is **`Ok(v)`**, the `?` expression becomes `v`, and the function carries on.
+- If it is **`Err(e)`**, the function **returns `Err(e)` immediately**.
+
+In other words, these two are (almost) the same:
+
+```rust
+let x: i32 = a.parse()?;
+
+let x: i32 = match a.parse() {
+    Ok(v) => v,
+    Err(e) => return Err(e.into()), // .into() converts the error, see below
+};
+```
+
+</En>
+<Bn>
+
+`Result` দেয় এমন একটা expression-এর পরে `?` বসান:
+
+- যদি সেটা **`Ok(v)`** হয়, `?` expression হয়ে যায় `v`, আর function এগোয়।
+- যদি সেটা **`Err(e)`** হয়, function **তখনই `Err(e)` ফেরত দেয়**।
+
+অর্থাৎ এই দুটো (প্রায়) একই:
+
+```rust
+let x: i32 = a.parse()?;
+
+let x: i32 = match a.parse() {
+    Ok(v) => v,
+    Err(e) => return Err(e.into()), // .into() error রূপান্তর করে, নিচে দেখুন
+};
+```
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+`?` is a **quality-control checkpoint on an assembly line**. A good part passes straight through to the next station. A faulty part is pulled off the line *right there* and sent back to the supervisor with a tag saying what was wrong; the stations further down never see it.
+
+</En>
+<Bn>
+
+`?` হলো **কারখানার assembly line-এর মান-যাচাইয়ের চৌকি**। ভালো যন্ত্রাংশ সোজা পরের ধাপে চলে যায়। ত্রুটিপূর্ণটা *ঠিক সেখানেই* line থেকে তুলে, কী ভুল তার একটা tag লাগিয়ে supervisor-এর কাছে ফেরত পাঠানো হয়; পরের ধাপগুলো সেটা দেখেই না।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'The first call passes both checkpoints. In the second, the second ? sends the error straight back to main, and Ok(x + y) never runs.', bn: 'প্রথম call দুটো চৌকিই পার হয়। দ্বিতীয়টায়, দ্বিতীয় ? error সোজা main-এ ফেরত পাঠায়, আর Ok(x + y) কখনো চলে না।' }} hint={{ en: 'Watch line 6 get skipped.', bn: 'দেখুন ৬ নম্বর লাইন বাদ পড়ে।' }}>
+<CodeTrace
+  code={qCode}
+  steps={[
+    { line: [10, 3, 4], note: { en: '"2" parses to Ok(2); ? unwraps it, so x = 2.', bn: '"2" parse হয়ে Ok(2); ? সেটা খুলে দেয়, তাই x = 2।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'add_strs', vars: [{ name: 'x', type: 'i32', value: '2', state: 'new' }] }] },
+    { line: 5, note: { en: '" 40" is trimmed and parsed: Ok(40), so y = 40.', bn: '" 40" trim করে parse: Ok(40), তাই y = 40।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'add_strs', vars: [{ name: 'x', type: 'i32', value: '2' }, { name: 'y', type: 'i32', value: '40', state: 'new' }] }] },
+    { line: [6, 10], tone: 'ok', note: { en: 'Both passed: Ok(42) is returned and printed.', bn: 'দুটোই পার হলো: Ok(42) ফেরত গিয়ে print হয়।' }, stack: [{ fn: 'main', vars: [] }], print: 'Ok(42)\n' },
+    { line: [11, 3, 4], note: { en: 'Second call: x = 2 again.', bn: 'দ্বিতীয় call: আবার x = 2।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'add_strs', vars: [{ name: 'x', type: 'i32', value: '2', state: 'new' }] }] },
+    { line: 5, tone: 'danger', title: { en: '? returns early', bn: '? আগেভাগে ফেরে' }, note: { en: '"forty" fails: Err(ParseIntError). The ? returns that Err from add_strs right now. y is never created, and line 6 is skipped.', bn: '"forty" ব্যর্থ: Err(ParseIntError)। ? সেই Err এখনই add_strs থেকে ফেরত দেয়। y কখনো তৈরি হয় না, আর ৬ নম্বর লাইন বাদ পড়ে।' } },
+    { line: 11, tone: 'warn', note: { en: 'main receives the error and prints it.', bn: 'main error-টা পেয়ে print করে।' }, stack: [{ fn: 'main', vars: [] }], print: 'Err(ParseIntError { kind: InvalidDigit })\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="mistake" title={{ en: '? only works in functions that can return the error', bn: '? চলে শুধু সেই function-এ, যা error ফেরত দিতে পারে' }}>
+<En>
+
+`?` might `return Err(…)`, so the function must return a `Result` (or an `Option`, for `?` on an `Option`). Use it in a function that returns `i32` and the compiler says:
+
+```text
+error[E0277]: the `?` operator can only be used in a function that returns
+              `Result` or `Option` (or another type that implements `FromResidual`)
+```
+
+</En>
+<Bn>
+
+`?` হয়তো `return Err(…)` করবে, তাই function-কে `Result` ফেরত দিতে হবে (বা `Option`-এর ওপর `?` হলে `Option`)। যে function `i32` ফেরত দেয় তাতে ব্যবহার করলে compiler বলে:
+
+```text
+error[E0277]: the `?` operator can only be used in a function that returns
+              `Result` or `Option` (or another type that implements `FromResidual`)
+```
+
+</Bn>
+</Note>
+
+<H2 id="option" en="? on Option" bn="Option-এর ওপর ?" />
+
+<En>
+
+`?` works the same way on an `Option` inside a function that returns an `Option`: `Some(v)` gives `v`, and `None` makes the whole function return `None`.
+
+```rust
+fn initials(first: &str, last: &str) -> Option<String> {
+    let a = first.chars().next()?; // None if first is empty
+    let b = last.chars().next()?;  // None if last is empty
+    Some(format!("{a}.{b}."))
+}
+```
+
+</En>
+<Bn>
+
+`Option` ফেরত দেওয়া function-এর ভেতরে `Option`-এর ওপর `?` একইভাবে কাজ করে: `Some(v)` দেয় `v`, আর `None` হলে পুরো function `None` ফেরত দেয়।
+
+```rust
+fn initials(first: &str, last: &str) -> Option<String> {
+    let a = first.chars().next()?; // first খালি হলে None
+    let b = last.chars().next()?;  // last খালি হলে None
+    Some(format!("{a}.{b}."))
+}
+```
+
+</Bn>
+
+<H2 id="main" en="main can return a Result too" bn="main-ও Result ফেরত দিতে পারে" />
+
+<En>
+
+If `main` returns `Result<(), E>`, you can use `?` inside it. When `main` returns an `Err`, the program prints `Error: ` followed by the error's debug form, and exits with a failure code. The type `Box<dyn Error>` means "any kind of error"; you will learn exactly what `Box` and `dyn` are in lessons 29 and 32. For now, read it as "whatever error comes, I'll pass it on".
+
+</En>
+<Bn>
+
+`main` যদি `Result<(), E>` ফেরত দেয়, তার ভেতরেও `?` ব্যবহার করা যায়। `main` `Err` ফেরত দিলে program print করে `Error: `, তারপর error-এর debug রূপ, আর ব্যর্থতার code নিয়ে বেরিয়ে যায়। `Box<dyn Error>` type মানে "যেকোনো রকমের error"; `Box` আর `dyn` ঠিক কী, শিখবেন lesson 29 আর 32-এ। আপাতত পড়ুন "যে error-ই আসুক, ওপরে পাঠিয়ে দেব"।
+
+</Bn>
+
+<Figure caption={{ en: 'With main returning Result, ? works everywhere. The second parse fails ("2l" has a letter L, not a 1), so main ends with the error.', bn: 'main Result ফেরত দিলে ? সব জায়গায় চলে। দ্বিতীয় parse ব্যর্থ হয় ("2l"-এ ১ নয়, ইংরেজি L অক্ষর), তাই main error নিয়ে শেষ হয়।' }}>
+<CodeTrace
+  code={mainCode}
+  steps={[
+    { line: 4, note: { en: '"21" parses fine; age = 21.', bn: '"21" ঠিকঠাক parse হয়; age = 21।' }, stack: [{ fn: 'main', vars: [{ name: 'age', type: 'u32', value: '21', state: 'new' }] }] },
+    { line: 5, print: 'next year: 22\n', note: { en: 'Normal work.', bn: 'স্বাভাবিক কাজ।' } },
+    { line: 6, tone: 'danger', title: { en: 'Error out of main', bn: 'main থেকে error' }, note: { en: 'The ? returns the Err from main. Rust prints it with Error: in front and exits with code 1. Line 7 never runs.', bn: '? main থেকে Err ফেরত দেয়। Rust সামনে Error: বসিয়ে print করে, আর code 1 নিয়ে বেরিয়ে যায়। ৭ নম্বর লাইন কখনো চলে না।' }, error: 'Error: ParseIntError { kind: InvalidDigit }' },
+  ]}
+/>
+</Figure>
+
+<H2 id="custom" en="Your own error type" bn="নিজের error type" />
+
+<En>
+
+A `String` error is fine for small programs, but the caller can't easily tell *which* failure happened. A better design is an **enum of everything that can go wrong** in your function. A good error type does four things:
+
+</En>
+<Bn>
+
+ছোট program-এর জন্য `String` error চলে, কিন্তু caller সহজে বুঝতে পারে না *কোন* ব্যর্থতা ঘটল। ভালো নকশা হলো আপনার function-এ যা যা ভুল হতে পারে, **তার সবকিছুর একটা enum**। ভালো একটা error type চারটে কাজ করে:
+
+</Bn>
+
+<Figure caption={{ en: 'The four parts of a custom error type.', bn: 'নিজের error type-এর চারটে অংশ।' }}>
+  <StepFlow steps={[
+    { title: { en: 'An enum of cases', bn: 'অবস্থাগুলোর enum' }, sub: 'enum MarkError', note: { en: 'One variant per kind of failure. Variants can carry details, like the bad number.', bn: 'প্রতিটা ব্যর্থতার জন্য একটা variant। Variant বিস্তারিত বহন করতে পারে, যেমন ভুল সংখ্যাটা।' } },
+    { title: { en: 'Debug', bn: 'Debug' }, sub: '#[derive(Debug)]', note: { en: 'So it can be printed with {:?}, and so main can show it.', bn: 'যাতে {:?} দিয়ে print করা যায়, আর main দেখাতে পারে।' } },
+    { title: { en: 'Display', bn: 'Display' }, sub: 'impl fmt::Display', note: { en: 'A human-friendly message for {}: what went wrong, in words.', bn: '{}-এর জন্য মানুষের বোঝার মতো বার্তা: কী ভুল হলো, কথায়।' } },
+    { title: { en: 'Error + From', bn: 'Error + From' }, sub: 'impl Error, From<…>', tone: 'ok', note: { en: 'Error marks it as a proper error type. From<ParseIntError> lets ? convert a parse error into yours automatically.', bn: 'Error একে ঠিকঠাক error type হিসেবে চিহ্নিত করে। From<ParseIntError> থাকলে ? নিজে থেকেই parse error-কে আপনারটায় রূপান্তর করে।' } },
+  ]} />
+</Figure>
+
+<En>
+
+Here is the full version of lesson 16's `parse_mark`, now with a real error type. The `impl … for …` blocks are **trait implementations**; lesson 28 explains traits properly. For now, read them as "here is how a `MarkError` prints" and "here is how to turn a `ParseIntError` into a `MarkError`".
+
+</En>
+<Bn>
+
+এই হলো lesson 16-এর `parse_mark`-এর পুরো রূপ, এবার আসল একটা error type-সহ। `impl … for …` block-গুলো হলো **trait implementation**; trait ঠিকমতো ব্যাখ্যা করবে lesson 28। আপাতত পড়ুন "একটা `MarkError` এভাবে print হয়" আর "একটা `ParseIntError`-কে এভাবে `MarkError` বানাও"।
+
+</Bn>
+
+<Figure caption={{ en: 'The ? on line 28 converts a ParseIntError into MarkError::NotANumber using the From implementation.', bn: '২৮ নম্বর লাইনের ? From implementation ব্যবহার করে ParseIntError-কে MarkError::NotANumber বানায়।' }}>
+<CodeTrace
+  code={customCode}
+  steps={[
+    { line: [4, 5, 6, 7, 8], title: { en: 'The cases', bn: 'অবস্থাগুলো' }, note: { en: 'Two ways parse_mark can fail. NotANumber keeps the original parse error inside; OutOfRange keeps the bad number.', bn: 'parse_mark দুইভাবে ব্যর্থ হতে পারে। NotANumber ভেতরে মূল parse error রাখে; OutOfRange রাখে ভুল সংখ্যাটা।' } },
+    { line: [10, 11, 12, 13, 14, 15, 16, 17], title: 'Display', note: { en: 'How each case reads for a human. write! is like format!, but writes into the formatter f.', bn: 'প্রতিটা অবস্থা মানুষের কাছে কেমন পড়াবে। write! হলো format!-এর মতো, তবে formatter f-এ লেখে।' } },
+    { line: [21, 22, 23, 24, 25], title: 'From', note: { en: 'The bridge that ? uses: given a ParseIntError, make a MarkError.', bn: '? যে সেতু ব্যবহার করে: একটা ParseIntError পেলে MarkError বানাও।' } },
+    { line: [36, 37, 28, 29, 32], tone: 'ok', note: { en: '"88": parses, is in range, Ok(88).', bn: '"88": parse হয়, সীমার ভেতরে, Ok(88)।' }, print: 'ok: 88\n' },
+    { line: [37, 28, 22, 23], tone: 'warn', title: { en: '? converts', bn: '? রূপান্তর করে' }, note: { en: '"eighty" fails to parse. Because the function returns MarkError, ? calls From::from to wrap the ParseIntError, then returns Err(NotANumber(…)).', bn: '"eighty" parse হয় না। Function যেহেতু MarkError ফেরত দেয়, ? From::from ডেকে ParseIntError-কে মুড়ে নেয়, তারপর ফেরত দেয় Err(NotANumber(…))।' } },
+    { line: [39, 13], note: { en: 'Printing with {} uses Display.', bn: '{} দিয়ে print করলে Display ব্যবহার হয়।' }, print: 'error: not a number (invalid digit found in string)\n' },
+    { line: [37, 29, 30, 39, 14], tone: 'warn', note: { en: '"150" parses, but is out of range.', bn: '"150" parse হয়, কিন্তু সীমার বাইরে।' }, print: 'error: 150 is not between 0 and 100\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="why">
+<En>
+
+Why an enum and not just a message? Because the caller can now **react differently** to each case with a `match`: ask the user to type digits for `NotANumber`, but show "maximum is 100" for `OutOfRange`. A string can only be printed; an enum can be understood by code.
+
+</En>
+<Bn>
+
+শুধু একটা বার্তা কেন নয়, enum কেন? কারণ caller এখন `match` দিয়ে প্রতিটা অবস্থায় **আলাদা প্রতিক্রিয়া** দেখাতে পারে: `NotANumber` হলে user-কে অঙ্ক টাইপ করতে বলা, আর `OutOfRange` হলে "সর্বোচ্চ ১০০" দেখানো। String শুধু print করা যায়; enum code বুঝতে পারে।
+
+</Bn>
+</Note>
+
+<H2 id="crates" en="thiserror and anyhow" bn="thiserror আর anyhow" />
+
+<En>
+
+Writing `Display` and `From` by hand gets repetitive. Two small, very popular crates remove the boilerplate. Add them with `cargo add thiserror anyhow`.
+
+**`thiserror`** writes the `Display`, `Error` and `From` code for you from attributes. Use it for errors that **callers will inspect**, typically in libraries:
+
+```rust
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+enum MarkError {
+    #[error("not a number")]
+    NotANumber(#[from] std::num::ParseIntError),
+    #[error("{0} is not between 0 and 100")]
+    OutOfRange(u32),
+}
+```
+
+**`anyhow`** gives you one error type that can hold *any* error, plus `.context()` to add a human explanation. Use it in **applications**, where errors are mostly reported, not inspected:
+
+```rust
+use anyhow::{Context, Result};
+
+fn main() -> Result<()> {
+    let text = std::fs::read_to_string("marks.txt")
+        .context("could not open marks.txt")?;
+    println!("{text}");
+    Ok(())
+}
+```
+
+If the file is missing, the program prints the chain of causes:
+
+```text
+Error: could not open marks.txt
+
+Caused by:
+    No such file or directory (os error 2)
+```
+
+A common rule: **thiserror for libraries, anyhow for applications.** You will use both in the projects in Part 12.
+
+</En>
+<Bn>
+
+হাতে `Display` আর `From` লেখা একঘেয়ে হয়ে যায়। খুব জনপ্রিয় দুটো ছোট crate এই বাড়তি লেখা মুছে দেয়। যোগ করুন `cargo add thiserror anyhow` দিয়ে।
+
+**`thiserror`** attribute দেখে আপনার হয়ে `Display`, `Error` আর `From`-এর code লিখে দেয়। এমন error-এর জন্য ব্যবহার করুন, যা **caller খুঁটিয়ে দেখবে**, সাধারণত library-তে:
+
+```rust
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+enum MarkError {
+    #[error("not a number")]
+    NotANumber(#[from] std::num::ParseIntError),
+    #[error("{0} is not between 0 and 100")]
+    OutOfRange(u32),
+}
+```
+
+**`anyhow`** দেয় এমন একটা error type, যা *যেকোনো* error রাখতে পারে, সাথে `.context()`, যা দিয়ে মানুষের বোঝার মতো ব্যাখ্যা যোগ করা যায়। **Application**-এ ব্যবহার করুন, যেখানে error মূলত জানানো হয়, খুঁটিয়ে দেখা হয় না:
+
+```rust
+use anyhow::{Context, Result};
+
+fn main() -> Result<()> {
+    let text = std::fs::read_to_string("marks.txt")
+        .context("could not open marks.txt")?;
+    println!("{text}");
+    Ok(())
+}
+```
+
+File না থাকলে program কারণগুলোর শিকল print করে:
+
+```text
+Error: could not open marks.txt
+
+Caused by:
+    No such file or directory (os error 2)
+```
+
+প্রচলিত নিয়ম: **library-র জন্য thiserror, application-এর জন্য anyhow।** Part 12-এর project-গুলোতে দুটোই ব্যবহার করবেন।
+
+</Bn>
+
+<Figure caption={{ en: 'Three levels of error handling. Pick by who reads the error.', bn: 'Error সামলানোর তিনটে স্তর। Error কে পড়বে, সেই অনুযায়ী বাছুন।' }}>
+  <Compare sides={[
+    {
+      title: 'String / Box<dyn Error>',
+      tone: 'neutral',
+      points: [
+        { en: 'Quick scripts and learning', bn: 'ছোট script আর শেখার সময়' },
+        { en: 'No setup', bn: 'কোনো প্রস্তুতি লাগে না' },
+        { en: 'Callers cannot tell cases apart', bn: 'Caller অবস্থাগুলো আলাদা করতে পারে না' },
+      ],
+    },
+    {
+      title: 'enum + thiserror',
+      tone: 'good',
+      points: [
+        { en: 'Libraries and modules others call', bn: 'Library আর অন্যরা ডাকে এমন module' },
+        { en: 'Callers can match on each case', bn: 'Caller প্রতিটা অবস্থায় match করতে পারে' },
+        { en: 'Part of your public API', bn: 'আপনার public API-র অংশ' },
+      ],
+    },
+    {
+      title: 'anyhow',
+      tone: 'good',
+      points: [
+        { en: 'Applications and command-line tools', bn: 'Application আর command-line tool' },
+        { en: 'Add context with .context("…")', bn: '.context("…") দিয়ে প্রসঙ্গ যোগ' },
+        { en: 'Great messages for the person running it', bn: 'যে চালায়, তার জন্য চমৎকার বার্তা' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Mismatched error types with ?', bn: '?-এর সাথে error type না মেলা' }}>
+<En>
+
+If your function returns `Result<_, MarkError>` and you use `?` on an `io::Error`, the compiler complains that it can't convert. Fix it by adding a variant and `impl From<io::Error> for MarkError` (or `#[from]` with thiserror), or return `Box<dyn Error>` / `anyhow::Result` instead.
+
+</En>
+<Bn>
+
+আপনার function `Result<_, MarkError>` ফেরত দিলে আর `io::Error`-এর ওপর `?` ব্যবহার করলে compiler অভিযোগ করে যে রূপান্তর করতে পারছে না। সমাধান: একটা variant আর `impl From<io::Error> for MarkError` যোগ করুন (thiserror-এ `#[from]`), নয়তো তার বদলে `Box<dyn Error>` / `anyhow::Result` ফেরত দিন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Losing the cause', bn: 'মূল কারণ হারিয়ে ফেলা' }}>
+<En>
+
+`.map_err(|_| "bad input")` throws away the original error. Keep it inside your variant (like `NotANumber(ParseIntError)`) or use `.context(…)`, so whoever debugs it later can see what really happened.
+
+</En>
+<Bn>
+
+`.map_err(|_| "bad input")` মূল error ফেলে দেয়। সেটা আপনার variant-এর ভেতরে রাখুন (যেমন `NotANumber(ParseIntError)`), নয়তো `.context(…)` ব্যবহার করুন, যাতে পরে যে debug করবে, সে আসলে কী ঘটেছিল দেখতে পায়।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Rewrite lesson 16's `parse_mark` using `?` (keep `String` as the error type). Hint: `parse()` gives a `ParseIntError`; turn it into a String with `.map_err(|e| e.to_string())?`.
+
+</En>
+<Bn>
+
+Lesson 16-এর `parse_mark` আবার লিখুন `?` দিয়ে (error type `String`-ই রাখুন)। Hint: `parse()` দেয় একটা `ParseIntError`; `.map_err(|e| e.to_string())?` দিয়ে তাকে String বানান।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn parse_mark(s: &str) -> Result<u32, String> {
+    let n: u32 = s.trim().parse().map_err(|e: std::num::ParseIntError| e.to_string())?;
+    if n > 100 {
+        return Err(format!("{n} is more than 100"));
+    }
+    Ok(n)
+}
+
+fn main() {
+    println!("{:?}", parse_mark("85"));  // Ok(85)
+    println!("{:?}", parse_mark("x"));   // Err("invalid digit found in string")
+}
+```
+
+<En>
+
+`map_err` changes the error inside an `Err` and leaves an `Ok` alone. The `|e| …` is a **closure**, a small inline function (lesson 21).
+
+</En>
+<Bn>
+
+`map_err` একটা `Err`-এর ভেতরের error বদলায়, আর `Ok` হলে কিছু করে না। `|e| …` হলো একটা **closure**, ছোট্ট inline function (lesson 21)।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn total(items: &[&str]) -> Result<u32, MarkError>` that parses every item with `parse_mark` (from the example above) and adds them, stopping at the first error. Test with `["80", "90"]` and `["80", "x", "90"]`.
+
+</En>
+<Bn>
+
+`fn total(items: &[&str]) -> Result<u32, MarkError>` লিখুন, যা ওপরের উদাহরণের `parse_mark` দিয়ে প্রতিটা item parse করে যোগ করে, আর প্রথম error-এই থেমে যায়। `["80", "90"]` আর `["80", "x", "90"]` দিয়ে পরীক্ষা করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+Add this to the example program (keeping `MarkError` and `parse_mark`):
+
+</En>
+<Bn>
+
+উদাহরণ program-এ এটা যোগ করুন (`MarkError` আর `parse_mark` রেখে):
+
+</Bn>
+
+```rust
+fn total(items: &[&str]) -> Result<u32, MarkError> {
+    let mut sum = 0;
+    for s in items {
+        sum += parse_mark(s)?;
+    }
+    Ok(sum)
+}
+
+// total(&["80", "90"])       -> Ok(170)
+// total(&["80", "x", "90"])  -> Err(NotANumber(..)), "90" is never looked at
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Make `main` return `Result<(), Box<dyn std::error::Error>>`, read a line from the keyboard (as in lesson 7), parse it with `?`, and print the square. What does the user see if they type `abc`?
+
+</En>
+<Bn>
+
+`main`-কে `Result<(), Box<dyn std::error::Error>>` ফেরত দেওয়া বানান, keyboard থেকে একটা লাইন পড়ুন (lesson 7-এর মতো), `?` দিয়ে parse করুন, আর বর্গ print করুন। User `abc` টাইপ করলে কী দেখবে?
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::io;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?; // io::Error is passed up too
+    let n: i64 = line.trim().parse()?;
+    println!("{}", n * n);
+    Ok(())
+}
+```
+
+<En>
+
+Typing `abc` prints `Error: ParseIntError { kind: InvalidDigit }` and the program exits with code 1. Both `io::Error` and `ParseIntError` convert into `Box<dyn Error>` automatically, so `?` works on both.
+
+</En>
+<Bn>
+
+`abc` টাইপ করলে print হয় `Error: ParseIntError { kind: InvalidDigit }`, আর program code 1 নিয়ে বেরিয়ে যায়। `io::Error` আর `ParseIntError` দুটোই নিজে থেকে `Box<dyn Error>`-এ রূপান্তরিত হয়, তাই দুটোর ওপরেই `?` চলে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizQFail}
+  options={[
+    { en: 'double returns i32, so ? has no way to return the error', bn: 'double ফেরত দেয় i32, তাই error ফেরত দেওয়ার কোনো পথ ?-এর নেই' },
+    { en: 'parse cannot be used on &str', bn: '&str-এ parse ব্যবহার করা যায় না' },
+    { en: 'n * 2 might overflow', bn: 'n * 2 overflow করতে পারে' },
+  ]}
+  answer={0}
+  why={{ en: '? may need to return Err(…), so the function must return a Result (or Option). Change the return type to Result<i32, std::num::ParseIntError> and end with Ok(n * 2).', bn: '?-কে হয়তো Err(…) ফেরত দিতে হবে, তাই function-কে Result (বা Option) ফেরত দিতে হবে। Return type Result<i32, std::num::ParseIntError> করে শেষে Ok(n * 2) লিখুন।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizOpt}
+  options={['Some("R.A.") None', 'Some("R.A.") Some("R.")', 'It panics']}
+  answer={0}
+  why={{ en: 'For the empty last name, chars().next() is None, so ? returns None from the whole function.', bn: 'খালি last name-এর জন্য chars().next() হলো None, তাই ? পুরো function থেকে None ফেরত দেয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'What lets ? turn a ParseIntError into your MarkError automatically?', bn: 'কী থাকলে ? নিজে থেকেই ParseIntError-কে আপনার MarkError বানায়?' }}
+  options={[
+    { en: 'impl Display for MarkError', bn: 'impl Display for MarkError' },
+    { en: 'impl From<ParseIntError> for MarkError', bn: 'impl From<ParseIntError> for MarkError' },
+    { en: '#[derive(Debug)]', bn: '#[derive(Debug)]' },
+  ]}
+  answer={1}
+  why={{ en: 'On an Err, ? calls From::from to convert the error into the function\'s error type. thiserror\'s #[from] writes that impl for you.', bn: 'Err হলে ? From::from ডেকে error-কে function-এর error type-এ রূপান্তর করে। thiserror-এর #[from] সেই impl আপনার হয়ে লিখে দেয়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `expr?` = "if `Ok(v)`, give me `v`; if `Err(e)`, return it now (converted with `From`)". On `Option`, `None` is returned.
+- `?` only works inside functions returning `Result` (or `Option`). `main` can return `Result<(), Box<dyn Error>>`.
+- A good custom error is an **enum** with `Debug`, `Display`, `Error`, and `From` for the errors it wraps.
+- Keep the original cause inside your error; don't throw it away.
+- **thiserror** writes error types for libraries; **anyhow** + `.context()` gives great messages in applications.
+
+**Part 5 complete.** Your programs can now fail politely.
+
+</En>
+<Bn>
+
+- `expr?` = "`Ok(v)` হলে আমাকে `v` দাও; `Err(e)` হলে এখনই সেটা ফেরত দাও (`From` দিয়ে রূপান্তর করে)"। `Option`-এ `None` ফেরত যায়।
+- `?` চলে শুধু `Result` (বা `Option`) ফেরত দেওয়া function-এ। `main` ফেরত দিতে পারে `Result<(), Box<dyn Error>>`।
+- ভালো নিজস্ব error হলো `Debug`, `Display`, `Error`, আর যে error মুড়ে রাখে তাদের জন্য `From`-সহ একটা **enum**।
+- মূল কারণ আপনার error-এর ভেতরে রাখুন; ফেলে দেবেন না।
+- **thiserror** library-র জন্য error type লিখে দেয়; **anyhow** + `.context()` application-এ চমৎকার বার্তা দেয়।
+
+**Part 5 শেষ।** আপনার program এখন ভদ্রভাবে ব্যর্থ হতে পারে।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 6 begins with `Vec`, the growable list you will use more than any other collection.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 6 শুরু হচ্ছে `Vec` দিয়ে, বাড়তে পারা সেই list, যা অন্য যেকোনো collection-এর চেয়ে বেশি ব্যবহার করবেন।
+
+</Bn>
