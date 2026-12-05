@@ -1,0 +1,654 @@
+---
+title: 'Box<T>: a value on the heap'
+titleBn: 'Box<T>: heap-এ একটা value'
+summary: 'Box is the simplest smart pointer: it puts one value on the heap and keeps a small pointer on the stack. Learn how to create and use a Box, why recursive types like lists and trees need one, how boxing makes large values cheap to move, how it powers trait objects, and what makes a pointer "smart".'
+summaryBn: 'Box হলো সবচেয়ে সহজ smart pointer: এটা একটা value heap-এ রাখে আর stack-এ রাখে ছোট্ট একটা pointer। Box কীভাবে বানাবেন ও ব্যবহার করবেন, list আর tree-এর মতো recursive type-এর কেন এটা লাগে, box করলে বড় value move করা কেন সস্তা হয়, trait object-কে এটা কীভাবে চালায়, আর একটা pointer-কে কী "smart" বানায়, সব শিখবেন।'
+description: 'Rust Box<T> for beginners in English and Bangla: Box::new, dereferencing with *, automatic drop, recursive types and error E0072, a linked list and an expression tree evaluated with recursion, moving large values cheaply, Box<dyn Trait>, and what a smart pointer is, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const basicCode = `fn main() {
+    let b = Box::new(5);
+    let n = *b + 1;
+    println!("{b} {n}");
+}`;
+
+export const listCode = `enum List {
+    Node(u32, Box<List>),
+    End,
+}
+
+use List::{End, Node};
+
+fn sum(list: &List) -> u32 {
+    match list {
+        Node(value, rest) => value + sum(rest),
+        End => 0,
+    }
+}
+
+fn main() {
+    let marks = Node(85, Box::new(Node(72, Box::new(Node(40, Box::new(End))))));
+    println!("{}", sum(&marks));
+}`;
+
+export const quizListFail = `enum List {
+    Node(u32, List),
+    End,
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **`Box<T>`** is: a value on the heap, owned through a pointer on the stack
+- Creating a box with **`Box::new`** and reading through it with **`*`**
+- Why **recursive types** (lists, trees) need a box, and error **E0072**
+- Building and walking a **linked list** and an **expression tree**
+- Two more uses: moving **large values** cheaply, and **trait objects**
+- What makes a pointer **smart**: `Deref` and `Drop`
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`Box<T>`** কী: heap-এ একটা value, যার মালিকানা stack-এর একটা pointer দিয়ে
+- **`Box::new`** দিয়ে box বানানো আর **`*`** দিয়ে ভেতরটা পড়া
+- **Recursive type**-এর (list, tree) কেন box লাগে, আর error **E0072**
+- একটা **linked list** আর একটা **expression tree** বানানো ও ঘুরে দেখা
+- আরও দুটো ব্যবহার: **বড় value** সস্তায় move করা, আর **trait object**
+- একটা pointer-কে কী **smart** বানায়: `Deref` আর `Drop`
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Part 9 is about **smart pointers**. You already know two of them without the name: `String` and `Vec<T>` both keep a small pointer on the stack and their data on the heap, and free it when dropped (lesson 8). `Box<T>` is the simplest smart pointer of all: it does exactly that for **one** value of any type. You also just used it in lesson 29 for `Box<dyn Area>`.
+
+</En>
+<Bn>
+
+Part 9 হলো **smart pointer** নিয়ে। এদের দুজনকে আপনি নাম না জেনেই চেনেন: `String` আর `Vec<T>` দুটোই stack-এ ছোট্ট একটা pointer আর heap-এ data রাখে, আর drop হলে তা মুক্ত করে (lesson 8)। `Box<T>` হলো সবচেয়ে সহজ smart pointer: যেকোনো type-এর **একটা** value-র জন্য ঠিক এই কাজটাই করে। Lesson 29-এ `Box<dyn Area>`-এর জন্য এটা এইমাত্র ব্যবহারও করেছেন।
+
+</Bn>
+</Note>
+
+<H2 id="basics" en="A box holds one value on the heap" bn="Box heap-এ একটা value রাখে" />
+
+<Note kind="analogy">
+<En>
+
+A `Box` is like a **locker key**. The bag (the value) sits in a locker (the heap). You carry only the small key (the pointer) in your pocket (the stack). Handing someone the key hands them the bag, without carrying the bag around. And when the key is thrown away, the locker is emptied automatically.
+
+</En>
+<Bn>
+
+একটা `Box` হলো **লকারের চাবির** মতো। ব্যাগটা (value) থাকে একটা লকারে (heap)। আপনি পকেটে (stack) রাখেন শুধু ছোট্ট চাবিটা (pointer)। কাউকে চাবি দেওয়া মানে ব্যাগটাই দেওয়া, ব্যাগ বয়ে না নিয়ে। আর চাবি ফেলে দিলে লকার আপনাআপনি খালি হয়ে যায়।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Box::new moves a value to the heap; * reads it back.', bn: 'Box::new একটা value heap-এ সরায়; * সেটা ফিরে পড়ে।' }}>
+<CodeTrace
+  code={basicCode}
+  steps={[
+    { line: 2, title: 'Box::new', note: { en: 'The number 5 is placed on the heap. b, on the stack, is just a pointer to it, and b owns it.', bn: 'সংখ্যা 5 রাখা হয় heap-এ। Stack-এর b হলো শুধু তার একটা pointer, আর b-ই তার মালিক।' }, stack: [{ fn: 'main', vars: [{ name: 'b', type: 'Box<i32>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['5'], state: 'new' }] },
+    { line: 3, title: { en: 'Dereference with *', bn: '* দিয়ে dereference' }, note: { en: '*b means "the value the box points to". *b + 1 is 6. Without the *, Rust would not add a box and a number.', bn: '*b মানে "box যে value দেখায়"। *b + 1 হলো 6। * ছাড়া Rust একটা box আর একটা সংখ্যা যোগ করত না।' }, stack: [{ fn: 'main', vars: [{ name: 'b', type: 'Box<i32>', value: 'ptr', to: 'h1' }, { name: 'n', type: 'i32', value: '6', state: 'new' }] }], heap: [{ id: 'h1', cells: ['5'] }] },
+    { line: 4, tone: 'ok', note: { en: 'Printing a box prints the value inside: Box implements Display whenever the inner type does.', bn: 'একটা box print করলে ভেতরের value print হয়: ভেতরের type Display হলে Box-ও Display implement করে।' }, stack: [{ fn: 'main', vars: [{ name: 'b', type: 'Box<i32>', value: 'ptr', to: 'h1' }, { name: 'n', type: 'i32', value: '6' }] }], heap: [{ id: 'h1', cells: ['5'] }], print: '5 6\n' },
+    { line: 5, title: 'Drop', tone: 'ok', note: { en: 'main ends: b goes out of scope, and the Box frees its heap memory. No free(), no garbage collector.', bn: 'main শেষ: b scope-এর বাইরে যায়, আর Box তার heap memory মুক্ত করে। কোনো free() নেই, কোনো garbage collector নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'b', type: 'Box<i32>', value: 'dropped', state: 'dead' }, { name: 'n', type: 'i32', value: '6' }] }], heap: [{ id: 'h1', cells: ['5'], state: 'dead' }] },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Boxing a single `i32` like this is pointless: a number is perfectly happy on the stack. A box earns its place in three situations, which the rest of the lesson covers.
+
+</En>
+<Bn>
+
+এভাবে একটা মাত্র `i32` box করা অর্থহীন: একটা সংখ্যা stack-এ দিব্যি থাকে। Box তার জায়গা পায় তিনটে অবস্থায়, পাঠের বাকিটা সেগুলো নিয়ে।
+
+</Bn>
+
+<H2 id="recursive" en="1. Recursive types" bn="১. Recursive type" />
+
+<En>
+
+Suppose you want a chain of marks: each link holds a number and **the rest of the chain**. A natural first try:
+
+```text
+enum List {
+    Node(u32, List),
+    End,
+}
+```
+
+Rust refuses:
+
+```text
+error[E0072]: recursive type `List` has infinite size
+ --> src/main.rs:1:1
+  |
+1 | enum List {
+  | ^^^^^^^^^
+2 |     Node(u32, List),
+  |               ---- recursive without indirection
+  |
+help: insert some indirection (e.g., a `Box`, `Rc`, or `&`) to break the cycle
+  |
+2 |     Node(u32, Box<List>),
+  |               ++++    +
+```
+
+Rust must know the size of every type at compile time (lesson 8). How big is a `List`? A `u32` plus a `List`, which is a `u32` plus a `List`, which is… forever. It is like a box that must contain a copy of itself. The fix, as the help says, is **indirection**: store a **pointer** to the rest. A pointer always has the same size (8 bytes), so the size becomes finite: `u32` + one pointer.
+
+</En>
+<Bn>
+
+ধরুন নম্বরের একটা শিকল চান: প্রতিটা আংটায় থাকে একটা সংখ্যা আর **শিকলের বাকিটা**। স্বাভাবিক প্রথম চেষ্টা:
+
+```text
+enum List {
+    Node(u32, List),
+    End,
+}
+```
+
+Rust রাজি হয় না:
+
+```text
+error[E0072]: recursive type `List` has infinite size
+ --> src/main.rs:1:1
+  |
+1 | enum List {
+  | ^^^^^^^^^
+2 |     Node(u32, List),
+  |               ---- recursive without indirection
+  |
+help: insert some indirection (e.g., a `Box`, `Rc`, or `&`) to break the cycle
+  |
+2 |     Node(u32, Box<List>),
+  |               ++++    +
+```
+
+Rust-কে compile time-এ প্রতিটা type-এর আকার জানতে হয় (lesson 8)। একটা `List` কত বড়? একটা `u32` আর একটা `List`, যা একটা `u32` আর একটা `List`, যা… অনন্তকাল। এ যেন এমন একটা বাক্স, যার ভেতরে নিজেরই একটা copy রাখতে হবে। সমাধান, help যেমন বলছে, **indirection**: বাকিটার একটা **pointer** রাখুন। Pointer-এর আকার সবসময় একই (8 byte), তাই আকার সসীম হয়ে যায়: `u32` + একটা pointer।
+
+</Bn>
+
+<Figure caption={{ en: 'A linked list of marks, and a recursive function that adds them up.', bn: 'নম্বরের একটা linked list, আর সেগুলো যোগ করার একটা recursive function।' }} hint={{ en: 'Watch the stack grow by one frame per node, then shrink.', bn: 'খেয়াল করুন, প্রতিটা node-এ stack একটা করে frame বাড়ে, তারপর কমে।' }}>
+<CodeTrace
+  code={listCode}
+  steps={[
+    { line: [1, 2, 3, 4], title: { en: 'A recursive type, made finite', bn: 'Recursive type, সসীম করা' }, note: { en: 'Node holds a u32 and a Box pointing to the rest of the list. End marks the end.', bn: 'Node রাখে একটা u32 আর বাকি list-এর দিকে একটা Box। End মানে শেষ।' } },
+    { line: 6, note: { en: 'Lets us write Node and End instead of List::Node and List::End.', bn: 'এতে List::Node আর List::End না লিখে Node আর End লেখা যায়।' } },
+    { line: 16, title: { en: 'Build the chain', bn: 'শিকল বানানো' }, note: { en: 'The first Node is on the stack; every Box puts the next link on the heap.', bn: 'প্রথম Node থাকে stack-এ; প্রতিটা Box পরের আংটাটা heap-এ রাখে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'List', value: 'Node(85, ·)', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Node', cells: ['72', '→'], state: 'new' }, { id: 'h2', label: 'Node', cells: ['40', '→'], state: 'new' }, { id: 'h3', label: 'End', cells: ['End'], state: 'new' }] },
+    { line: [17, 8, 9, 10], title: 'sum(85…)', note: { en: 'match finds a Node: value is 85, rest is the Box. It must first compute sum(rest).', bn: 'match একটা Node পায়: value 85, rest হলো Box। আগে sum(rest) হিসাব করতে হবে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'List', value: 'Node(85, ·)', to: 'h1' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '85', state: 'new' }, { name: 'rest', type: '&Box<List>', value: '&', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Node', cells: ['72', '→'] }, { id: 'h2', label: 'Node', cells: ['40', '→'] }, { id: 'h3', label: 'End', cells: ['End'] }] },
+    { line: [10], title: { en: 'Deeper', bn: 'আরও গভীরে' }, note: { en: 'Each call waits for the next: sum(72…), then sum(40…). Passing &Box<List> where &List is expected works automatically (deref coercion, lesson 35).', bn: 'প্রতিটা call পরেরটার জন্য অপেক্ষা করে: sum(72…), তারপর sum(40…)। যেখানে &List চাওয়া, সেখানে &Box<List> দিলে আপনাআপনি কাজ করে (deref coercion, lesson 35)।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'List', value: 'Node(85, ·)', to: 'h1' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '85' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '72', state: 'new' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '40', state: 'new' }, { name: 'rest', type: '&Box<List>', value: '&', to: 'h3', state: 'new' }] }], heap: [{ id: 'h1', label: 'Node', cells: ['72', '→'] }, { id: 'h2', label: 'Node', cells: ['40', '→'] }, { id: 'h3', label: 'End', cells: ['End'] }] },
+    { line: 11, title: { en: 'Base case', bn: 'Base case' }, tone: 'ok', note: { en: 'The last call meets End and returns 0 without calling again. Every recursive function needs a case like this.', bn: 'শেষ call End পায় আর আবার না ডেকে 0 ফেরত দেয়। প্রতিটা recursive function-এ এমন একটা case লাগে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'List', value: 'Node(85, ·)', to: 'h1' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '85' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '72' }] }, { fn: 'sum', vars: [{ name: 'value', type: '&u32', value: '40' }] }, { fn: 'sum', vars: [{ name: 'list', type: '&List', value: 'End', to: 'h3', state: 'new' }] }], heap: [{ id: 'h1', label: 'Node', cells: ['72', '→'] }, { id: 'h2', label: 'Node', cells: ['40', '→'] }, { id: 'h3', label: 'End', cells: ['End'], state: 'changed' }] },
+    { line: [10, 17], title: { en: 'Unwind', bn: 'ফিরে আসা' }, tone: 'ok', note: { en: 'The answers flow back up: 40 + 0 = 40, 72 + 40 = 112, 85 + 112 = 197.', bn: 'উত্তর ওপরে ফিরে আসে: 40 + 0 = 40, 72 + 40 = 112, 85 + 112 = 197।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'List', value: 'Node(85, ·)', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Node', cells: ['72', '→'] }, { id: 'h2', label: 'Node', cells: ['40', '→'] }, { id: 'h3', label: 'End', cells: ['End'] }], print: '197\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Trees work the same way, with **two** boxes per node. Here is a tiny calculator that stores `2 + 3 * 4` as a tree and evaluates it:
+
+```rust
+enum Expr {
+    Num(f64),
+    Add(Box<Expr>, Box<Expr>),
+    Mul(Box<Expr>, Box<Expr>),
+}
+
+fn eval(e: &Expr) -> f64 {
+    match e {
+        Expr::Num(n) => *n,
+        Expr::Add(a, b) => eval(a) + eval(b),
+        Expr::Mul(a, b) => eval(a) * eval(b),
+    }
+}
+
+fn main() {
+    // 2 + 3 * 4
+    let e = Expr::Add(
+        Box::new(Expr::Num(2.0)),
+        Box::new(Expr::Mul(Box::new(Expr::Num(3.0)), Box::new(Expr::Num(4.0)))),
+    );
+    println!("{}", eval(&e));
+}
+```
+
+It prints `14`. The tree's shape encodes the order: `Mul` sits **under** `Add`, so it is computed first. Real compilers, calculators and even the Rust compiler itself store code as trees like this.
+
+</En>
+<Bn>
+
+Tree-ও একইভাবে কাজ করে, প্রতিটা node-এ **দুটো** box নিয়ে। এখানে ছোট্ট একটা calculator, যা `2 + 3 * 4`-কে একটা tree হিসেবে রাখে আর হিসাব করে:
+
+```rust
+enum Expr {
+    Num(f64),
+    Add(Box<Expr>, Box<Expr>),
+    Mul(Box<Expr>, Box<Expr>),
+}
+
+fn eval(e: &Expr) -> f64 {
+    match e {
+        Expr::Num(n) => *n,
+        Expr::Add(a, b) => eval(a) + eval(b),
+        Expr::Mul(a, b) => eval(a) * eval(b),
+    }
+}
+
+fn main() {
+    // 2 + 3 * 4
+    let e = Expr::Add(
+        Box::new(Expr::Num(2.0)),
+        Box::new(Expr::Mul(Box::new(Expr::Num(3.0)), Box::new(Expr::Num(4.0)))),
+    );
+    println!("{}", eval(&e));
+}
+```
+
+এটা print করে `14`। Tree-এর আকারই ক্রম ঠিক করে: `Mul` বসে আছে `Add`-এর **নিচে**, তাই সেটা আগে হিসাব হয়। আসল compiler, calculator, এমনকি Rust compiler নিজেও code এভাবে tree হিসেবে রাখে।
+
+</Bn>
+
+<H2 id="large" en="2. Large values and 3. trait objects" bn="২. বড় value আর ৩. trait object" />
+
+<En>
+
+**Large values.** Moving a value copies its bytes (then forgets the original, lesson 9). A `[u8; 1000]` is 1000 bytes; a `Box<[u8; 1000]>` is 8. If you pass a big value around a lot, or store it in an enum next to small variants, boxing it means only the pointer moves:
+
+```rust
+fn main() {
+    println!("{} {}", size_of::<[u8; 1000]>(), size_of::<Box<[u8; 1000]>>());
+}
+```
+
+This prints `1000 8`. (`Vec` and `String` already work this way, which is why they are cheap to move.)
+
+**Trait objects.** As in lesson 29, `Box<dyn Trait>` owns a value whose exact type, and therefore size, is only known at run time. The box gives it a fixed-size handle.
+
+</En>
+<Bn>
+
+**বড় value।** একটা value move করলে তার byte-গুলো copy হয় (তারপর আসলটা ভুলে যাওয়া হয়, lesson 9)। একটা `[u8; 1000]` হলো 1000 byte; একটা `Box<[u8; 1000]>` হলো 8। কোনো বড় value বারবার এদিক-ওদিক পাঠালে, বা ছোট variant-এর পাশে enum-এ রাখলে, box করা মানে শুধু pointer-টা move হয়:
+
+```rust
+fn main() {
+    println!("{} {}", size_of::<[u8; 1000]>(), size_of::<Box<[u8; 1000]>>());
+}
+```
+
+এটা print করে `1000 8`। (`Vec` আর `String` আগে থেকেই এভাবে কাজ করে, এজন্যই এদের move করা সস্তা।)
+
+**Trait object।** Lesson 29-এর মতো, `Box<dyn Trait>` এমন একটা value-র মালিক, যার আসল type, আর তাই আকার, জানা যায় শুধু run time-এ। Box তাকে একটা নির্দিষ্ট আকারের হাতল দেয়।
+
+</Bn>
+
+<H2 id="smart" en="What makes a pointer smart" bn="একটা pointer-কে কী smart বানায়" />
+
+<En>
+
+A plain reference `&T` only **borrows**. A smart pointer **owns** what it points to and adds behaviour. `Box<T>` gets its powers from two traits:
+
+- **`Deref`** lets `*b` reach the value inside, and lets you call the inner value's methods directly on the box (`b.len()` on a `Box<String>`).
+- **`Drop`** runs clean-up code when the box goes out of scope: here, freeing the heap memory.
+
+Every smart pointer in Part 9 is built on these two traits. You will implement them yourself in lesson 35.
+
+</En>
+<Bn>
+
+সাধারণ একটা reference `&T` শুধু **ধার করে**। একটা smart pointer যা দেখায় তার **মালিক** হয় আর বাড়তি আচরণ যোগ করে। `Box<T>` তার ক্ষমতা পায় দুটো trait থেকে:
+
+- **`Deref`** দিয়ে `*b` ভেতরের value-তে পৌঁছায়, আর ভেতরের value-র method সরাসরি box-এর ওপর ডাকা যায় (একটা `Box<String>`-এ `b.len()`)।
+- **`Drop`** box scope-এর বাইরে গেলে পরিষ্কারের code চালায়: এখানে heap memory মুক্ত করা।
+
+Part 9-এর প্রতিটা smart pointer এই দুটো trait-এর ওপর দাঁড়িয়ে। Lesson 35-এ এগুলো নিজে implement করবেন।
+
+</Bn>
+
+<Figure caption={{ en: 'Borrowing pointer versus owning pointer.', bn: 'ধার করা pointer বনাম মালিক pointer।' }}>
+  <Compare sides={[
+    {
+      title: '&T',
+      tag: { en: 'reference', bn: 'reference' },
+      tone: 'neutral',
+      points: [
+        { en: 'Borrows a value someone else owns', bn: 'অন্যের মালিকানার value ধার করে' },
+        { en: 'Must not outlive the owner (lifetimes)', bn: 'মালিকের চেয়ে বেশি বাঁচতে পারে না (lifetime)' },
+        { en: 'Frees nothing', bn: 'কিছুই মুক্ত করে না' },
+      ],
+    },
+    {
+      title: 'Box<T>',
+      tag: { en: 'smart pointer', bn: 'smart pointer' },
+      tone: 'good',
+      points: [
+        { en: 'Owns its value on the heap', bn: 'Heap-এ নিজের value-র মালিক' },
+        { en: 'No lifetime to worry about; can be returned and stored', bn: 'Lifetime-এর ঝামেলা নেই; ফেরত দেওয়া আর রাখা যায়' },
+        { en: 'Frees the value when dropped', bn: 'Drop হলে value মুক্ত করে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Boxing everything "to be safe".** A box costs a heap allocation. Use one only for recursion, very large values, or trait objects.
+- **`Box<Vec<T>>` or `Box<String>`.** These already keep their data on the heap; the extra box adds a second jump for nothing.
+- **Forgetting `*` in arithmetic.** `b + 1` on a `Box<i32>` fails; write `*b + 1`. Method calls (`b.len()`) do not need it.
+- **A recursive function without a base case.** It calls itself until the stack overflows and the program crashes. Always handle `End` / `Num` first in your head.
+
+</En>
+<Bn>
+
+- **"নিরাপদ থাকতে" সবকিছু box করা।** একটা box-এর খরচ একটা heap allocation। শুধু recursion, খুব বড় value বা trait object-এর জন্য ব্যবহার করুন।
+- **`Box<Vec<T>>` বা `Box<String>`।** এরা আগে থেকেই data heap-এ রাখে; বাড়তি box অকারণে দ্বিতীয় একটা লাফ যোগ করে।
+- **হিসাবে `*` ভুলে যাওয়া।** একটা `Box<i32>`-এ `b + 1` ব্যর্থ হয়; লিখুন `*b + 1`। Method call-এ (`b.len()`) এটা লাগে না।
+- **Base case ছাড়া recursive function।** Stack উপচে পড়া পর্যন্ত নিজেকে ডাকতে থাকে, আর program ভেঙে পড়ে। মাথায় সবসময় আগে `End` / `Num` সামলান।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Without running it, predict the two numbers this prints. Then explain why the second is the same no matter how big the array inside is.
+
+```rust
+fn main() {
+    println!("{} {}", size_of::<[u8; 1000]>(), size_of::<Box<[u8; 1000]>>());
+}
+```
+
+</En>
+<Bn>
+
+না চালিয়ে অনুমান করুন এটা কোন দুটো সংখ্যা print করে। তারপর ব্যাখ্যা করুন, ভেতরের array যত বড়ই হোক, দ্বিতীয়টা কেন একই থাকে।
+
+```rust
+fn main() {
+    println!("{} {}", size_of::<[u8; 1000]>(), size_of::<Box<[u8; 1000]>>());
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+`1000 8`. The array is 1000 bytes of `u8`. The box is only a pointer, which is 8 bytes on a 64-bit computer. The 1000 bytes still exist, but on the heap, and they are not counted in the size of the `Box` itself.
+
+</En>
+<Bn>
+
+`1000 8`। Array-টা হলো `u8`-এর 1000 byte। Box শুধু একটা pointer, যা 64-bit computer-এ 8 byte। 1000 byte এখনো আছে, তবে heap-এ, আর সেগুলো `Box`-এর নিজের আকারে গোনা হয় না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Using the `List` from the animation, write `fn len(list: &List) -> usize` that counts the nodes. For the marks list it should print `3`. What is the base case?
+
+</En>
+<Bn>
+
+Animation-এর `List` দিয়ে `fn len(list: &List) -> usize` লিখুন, যা node গোনে। নম্বরের list-এর জন্য print হওয়া উচিত `3`। Base case কী?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+enum List {
+    Node(u32, Box<List>),
+    End,
+}
+
+use List::{End, Node};
+
+fn len(list: &List) -> usize {
+    match list {
+        Node(_, rest) => 1 + len(rest),
+        End => 0,
+    }
+}
+
+fn main() {
+    let marks = Node(85, Box::new(Node(72, Box::new(Node(40, Box::new(End))))));
+    println!("{}", len(&marks));
+}
+```
+
+The base case is `End => 0`: an empty list has no nodes. Each `Node` adds 1 to the length of the rest. The pattern `_` ignores the value, since only the count matters.
+
+</En>
+<Bn>
+
+```rust
+enum List {
+    Node(u32, Box<List>),
+    End,
+}
+
+use List::{End, Node};
+
+fn len(list: &List) -> usize {
+    match list {
+        Node(_, rest) => 1 + len(rest),
+        End => 0,
+    }
+}
+
+fn main() {
+    let marks = Node(85, Box::new(Node(72, Box::new(Node(40, Box::new(End))))));
+    println!("{}", len(&marks));
+}
+```
+
+Base case হলো `End => 0`: খালি list-এ কোনো node নেই। প্রতিটা `Node` বাকিটার দৈর্ঘ্যে 1 যোগ করে। Pattern `_` value-টা উপেক্ষা করে, কারণ শুধু গোনাটাই দরকার।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Extend the calculator: add a `Sub` variant, and a function `show(e: &Expr) -> String` that writes the expression with brackets. Build `(10 - 4) * 3` and print `((10 - 4) * 3) = 18`. Also print `2 + 3 * 4` as `(2 + (3 * 4)) = 14`. Tip: a small helper `fn num(n: f64) -> Box<Expr>` saves a lot of typing.
+
+</En>
+<Bn>
+
+Calculator বাড়ান: একটা `Sub` variant যোগ করুন, আর একটা function `show(e: &Expr) -> String`, যা বন্ধনীসহ expression লেখে। `(10 - 4) * 3` বানিয়ে print করুন `((10 - 4) * 3) = 18`। `2 + 3 * 4`-ও print করুন `(2 + (3 * 4)) = 14` হিসেবে। টিপ: ছোট্ট একটা helper `fn num(n: f64) -> Box<Expr>` অনেক টাইপ করা বাঁচায়।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+enum Expr {
+    Num(f64),
+    Add(Box<Expr>, Box<Expr>),
+    Sub(Box<Expr>, Box<Expr>),
+    Mul(Box<Expr>, Box<Expr>),
+}
+
+use Expr::{Add, Mul, Num, Sub};
+
+fn eval(e: &Expr) -> f64 {
+    match e {
+        Num(n) => *n,
+        Add(a, b) => eval(a) + eval(b),
+        Sub(a, b) => eval(a) - eval(b),
+        Mul(a, b) => eval(a) * eval(b),
+    }
+}
+
+fn show(e: &Expr) -> String {
+    match e {
+        Num(n) => n.to_string(),
+        Add(a, b) => format!("({} + {})", show(a), show(b)),
+        Sub(a, b) => format!("({} - {})", show(a), show(b)),
+        Mul(a, b) => format!("({} * {})", show(a), show(b)),
+    }
+}
+
+fn num(n: f64) -> Box<Expr> {
+    Box::new(Num(n))
+}
+
+fn main() {
+    let e = Mul(Box::new(Sub(num(10.0), num(4.0))), num(3.0));
+    println!("{} = {}", show(&e), eval(&e));
+    let e2 = Add(num(2.0), Box::new(Mul(num(3.0), num(4.0))));
+    println!("{} = {}", show(&e2), eval(&e2));
+}
+```
+
+`show` and `eval` have exactly the same shape: one `match` arm per variant, recursing into the boxes. That shape (a recursive enum plus a recursive `match`) is one of the most useful patterns in Rust. Notice that `10.0.to_string()` is `"10"`: whole-number floats print without `.0`.
+
+</En>
+<Bn>
+
+```rust
+enum Expr {
+    Num(f64),
+    Add(Box<Expr>, Box<Expr>),
+    Sub(Box<Expr>, Box<Expr>),
+    Mul(Box<Expr>, Box<Expr>),
+}
+
+use Expr::{Add, Mul, Num, Sub};
+
+fn eval(e: &Expr) -> f64 {
+    match e {
+        Num(n) => *n,
+        Add(a, b) => eval(a) + eval(b),
+        Sub(a, b) => eval(a) - eval(b),
+        Mul(a, b) => eval(a) * eval(b),
+    }
+}
+
+fn show(e: &Expr) -> String {
+    match e {
+        Num(n) => n.to_string(),
+        Add(a, b) => format!("({} + {})", show(a), show(b)),
+        Sub(a, b) => format!("({} - {})", show(a), show(b)),
+        Mul(a, b) => format!("({} * {})", show(a), show(b)),
+    }
+}
+
+fn num(n: f64) -> Box<Expr> {
+    Box::new(Num(n))
+}
+
+fn main() {
+    let e = Mul(Box::new(Sub(num(10.0), num(4.0))), num(3.0));
+    println!("{} = {}", show(&e), eval(&e));
+    let e2 = Add(num(2.0), Box::new(Mul(num(3.0), num(4.0))));
+    println!("{} = {}", show(&e2), eval(&e2));
+}
+```
+
+`show` আর `eval`-এর গঠন হুবহু এক: প্রতিটা variant-এ একটা `match` arm, box-এর ভেতরে recursion। এই গঠন (recursive enum আর recursive `match`) Rust-এর সবচেয়ে কাজের ধরনগুলোর একটা। খেয়াল করুন, `10.0.to_string()` হলো `"10"`: পূর্ণসংখ্যার মতো float `.0` ছাড়া print হয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this type fail to compile?', bn: 'এই type compile হয় না কেন?' }}
+  code={quizListFail}
+  options={[
+    { en: 'A List contains a List directly, so its size would be infinite', bn: 'একটা List সরাসরি একটা List ধারণ করে, তাই এর আকার হতো অসীম' },
+    { en: 'Enums cannot hold numbers', bn: 'Enum সংখ্যা রাখতে পারে না' },
+    { en: 'End needs a value', bn: 'End-এর একটা value লাগে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0072. Box<List> stores a fixed-size pointer instead, which makes the size finite.', bn: 'Error E0072। Box<List> তার বদলে নির্দিষ্ট আকারের একটা pointer রাখে, তাতে আকার সসীম হয়।' }}
+/>
+
+<Quiz
+  q={{ en: 'let b = Box::new(5); which line compiles?', bn: 'let b = Box::new(5); কোন লাইন compile হয়?' }}
+  options={[
+    { en: 'let n = *b + 1;', bn: 'let n = *b + 1;' },
+    { en: 'let n = b + 1;', bn: 'let n = b + 1;' },
+    { en: 'let n = &b + 1;', bn: 'let n = &b + 1;' },
+  ]}
+  answer={0}
+  why={{ en: '* follows the pointer to the i32 inside. Rust does not add a Box<i32> (or a reference to one) and a number.', bn: '* pointer ধরে ভেতরের i32-তে যায়। Rust একটা Box<i32> (বা তার reference) আর একটা সংখ্যা যোগ করে না।' }}
+/>
+
+<Quiz
+  q={{ en: 'When is a Box a good choice?', bn: 'কখন একটা Box ভালো পছন্দ?' }}
+  options={[
+    { en: 'For recursive types, very large values that move often, and trait objects', bn: 'Recursive type, ঘন ঘন move হওয়া খুব বড় value, আর trait object-এর জন্য' },
+    { en: 'For every integer, to save stack space', bn: 'প্রতিটা integer-এর জন্য, stack-এর জায়গা বাঁচাতে' },
+    { en: 'Around every Vec and String', bn: 'প্রতিটা Vec আর String-এর চারপাশে' },
+  ]}
+  answer={0}
+  why={{ en: 'A box costs a heap allocation, so use it when it solves a real problem. Vec and String already live on the heap.', bn: 'একটা box-এর খরচ একটা heap allocation, তাই যখন সত্যিকারের সমস্যা মেটায়, তখনই ব্যবহার করুন। Vec আর String আগে থেকেই heap-এ থাকে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `Box::new(v)` moves `v` to the heap; the box owns it and frees it when dropped.
+- `*b` reads the value; method calls work directly on the box.
+- Recursive types need indirection: `Node(u32, Box<List>)` fixes E0072.
+- A recursive enum + a recursive `match` with a base case is how you walk lists and trees.
+- Use a box for recursion, large values, and `Box<dyn Trait>`. `Deref` and `Drop` make it a smart pointer.
+
+</En>
+<Bn>
+
+- `Box::new(v)` `v`-কে heap-এ সরায়; box তার মালিক আর drop হলে মুক্ত করে।
+- `*b` value পড়ে; method call সরাসরি box-এর ওপর কাজ করে।
+- Recursive type-এর indirection লাগে: `Node(u32, Box<List>)` E0072 ঠিক করে।
+- Recursive enum + base case-সহ recursive `match` দিয়েই list আর tree ঘুরে দেখা হয়।
+- Recursion, বড় value আর `Box<dyn Trait>`-এর জন্য box নিন। `Deref` আর `Drop` একে smart pointer বানায়।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** `Rc` and `Arc`. A box has exactly one owner. What if several parts of your program need to own the same value, like several students sharing one class teacher?
+
+</En>
+<Bn>
+
+**পরের lesson:** `Rc` আর `Arc`। একটা box-এর মালিক ঠিক একজন। Program-এর কয়েকটা অংশের যদি একই value-র মালিক হওয়া লাগে, যেমন কয়েকজন ছাত্রের একজনই class teacher?
+
+</Bn>
