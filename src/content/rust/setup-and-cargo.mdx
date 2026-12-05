@@ -1,0 +1,706 @@
+---
+title: 'Install Rust and meet Cargo'
+titleBn: 'Rust install আর Cargo-র সাথে পরিচয়'
+summary: 'Set up Rust on your own computer, create your first project with Cargo, understand every file and every line in it, and learn to read a compiler error from top to bottom.'
+summaryBn: 'নিজের কম্পিউটারে Rust সেট আপ করা, Cargo দিয়ে প্রথম project বানানো, তার প্রতিটা file আর প্রতিটা লাইন বোঝা, আর compiler error উপর থেকে নিচ পর্যন্ত পড়তে শেখা।'
+description: 'Install Rust with rustup, create a project with Cargo, understand Cargo.toml and main.rs line by line, use cargo run, check and build, and read Rust compiler errors. In English and Bangla.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const helloCode = `fn main() {
+    println!("Hello, world!");
+    let name = "Rust";
+    println!("Hello, {name}!");
+    println!("1 + 2 = {}", 1 + 2);
+}`;
+
+export const errorAnatomy = `error[E0308]: mismatched types
+ --> src/main.rs:2:20
+  |
+2 |     let age: u32 = "twenty";
+  |              ---   ^^^^^^^^ expected \`u32\`, found \`&str\`
+  |              |
+  |              expected due to this
+
+For more information about this error, try \`rustc --explain E0308\`.`;
+
+export const quizLang = `fn main() {
+    let lang = "Rust";
+    println!("I like {lang} and {}", "Go");
+}`;
+
+<En>
+
+**What you will learn**
+
+- The three tools that come with Rust: **rustup**, **rustc** and **Cargo**, and which one you actually use
+- How to install Rust on Windows, macOS or Linux, and check that it worked
+- How to create a project, what every file in it is for, and what each line of "Hello, world!" means
+- The four Cargo commands you will type every day
+- How to read a compiler error, part by part
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Rust-এর সাথে আসা তিনটে tool: **rustup**, **rustc** আর **Cargo**, আর আসলে কোনটা আপনি ব্যবহার করবেন
+- Windows, macOS বা Linux-এ Rust কীভাবে install করবেন, আর ঠিকঠাক হলো কি না কীভাবে বুঝবেন
+- Project কীভাবে বানাবেন, তার প্রতিটা file কীসের জন্য, আর "Hello, world!"-এর প্রতিটা লাইনের মানে
+- Cargo-র সেই চারটে command, যা রোজ টাইপ করবেন
+- Compiler error অংশ ধরে ধরে কীভাবে পড়বেন
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In the last lesson you saw that Rust checks your code **before** it runs, using a compiler. Today you install that compiler on your own machine and watch it work. Everything you saw happen in the animations will now happen in your own terminal.
+
+</En>
+<Bn>
+
+আগের lesson-এ দেখেছেন, Rust একটা compiler দিয়ে code চালানোর **আগেই** যাচাই করে। আজ সেই compiler নিজের কম্পিউটারে বসাবেন, আর নিজের চোখে কাজ করতে দেখবেন। Animation-এ যা যা দেখেছেন, এবার সেগুলো ঘটবে আপনার নিজের terminal-এ।
+
+</Bn>
+</Note>
+
+<H2 id="tools" en="Three tools, one job each" bn="তিনটে tool, প্রত্যেকের একটা কাজ" />
+
+<En>
+
+When you install Rust you get three programs. It helps to know who does what, so error messages and online answers make sense.
+
+| Tool | What it does | How often you type it |
+|---|---|---|
+| **rustup** | Installs Rust, updates it, and can keep several versions side by side | Rarely: once to install, now and then `rustup update` |
+| **rustc** | The compiler itself: turns `.rs` files into a program | Almost never directly |
+| **cargo** | The project manager: creates projects, calls rustc for you, downloads libraries, runs tests | All the time |
+
+</En>
+<Bn>
+
+Rust install করলে তিনটে program পাবেন। কে কী করে জানা থাকলে error message আর online উত্তরগুলো বুঝতে সুবিধা হয়।
+
+| Tool | কাজ কী | কত ঘন ঘন টাইপ করবেন |
+|---|---|---|
+| **rustup** | Rust install করে, update করে, দরকারে কয়েকটা version পাশাপাশি রাখে | কালেভদ্রে: install-এর সময় একবার, মাঝে মাঝে `rustup update` |
+| **rustc** | আসল compiler: `.rs` file থেকে program বানায় | সরাসরি প্রায় কখনোই না |
+| **cargo** | Project manager: project বানায়, আপনার হয়ে rustc ডাকে, library নামায়, test চালায় | সারাক্ষণ |
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of a restaurant kitchen. **rustup** is the supplier who delivers the equipment and swaps in a newer oven when one comes out. **rustc** is the oven: it does the actual cooking, but it needs someone to put the right things in. **Cargo** is the head chef: you tell Cargo what you want ("build it", "run it", "test it") and Cargo organises everything, including the oven. In practice, you talk to the head chef.
+
+</En>
+<Bn>
+
+একটা রেস্তোরাঁর রান্নাঘরের কথা ভাবুন। **rustup** হলো সরবরাহকারী: যন্ত্রপাতি দিয়ে যায়, নতুন মডেল এলে oven বদলে দেয়। **rustc** হলো oven: আসল রান্নাটা সে-ই করে, কিন্তু কেউ একজনকে ঠিক জিনিসটা ভেতরে দিতে হয়। **Cargo** হলো head chef: আপনি শুধু বলবেন কী চান ("বানাও", "চালাও", "test করো"), বাকি সব, oven সহ, Cargo-ই সামলাবে। বাস্তবে আপনি কথা বলবেন head chef-এর সাথেই।
+
+</Bn>
+</Note>
+
+<H2 id="install" en="Install Rust" bn="Rust install করা" />
+
+<En>
+
+The official installer is **rustup**, from [rustup.rs](https://rustup.rs). Pick your system:
+
+**Windows**
+
+1. Download and run `rustup-init.exe` from [rustup.rs](https://rustup.rs).
+2. Rust on Windows needs Microsoft's C++ build tools to produce the final program file. If they are missing, the installer offers to install them (choose the default option). This download is large; let it finish.
+3. Accept the default installation (press Enter).
+4. **Close and reopen** your terminal (PowerShell or Windows Terminal) so it can find the new commands.
+
+**macOS and Linux**
+
+Open a terminal and paste this one line, then accept the default option:
+
+</En>
+<Bn>
+
+অফিশিয়াল installer হলো **rustup**, পাবেন [rustup.rs](https://rustup.rs)-এ। আপনার system বেছে নিন:
+
+**Windows**
+
+1. [rustup.rs](https://rustup.rs) থেকে `rustup-init.exe` নামিয়ে চালান।
+2. Windows-এ শেষ program file বানাতে Rust-এর Microsoft-এর C++ build tools লাগে। না থাকলে installer নিজেই সেটা install করার প্রস্তাব দেবে (default option বেছে নিন)। Download-টা বেশ বড়; শেষ হতে দিন।
+3. Default installation মেনে নিন (Enter চাপুন)।
+4. Terminal (PowerShell বা Windows Terminal) **বন্ধ করে আবার খুলুন**, যাতে নতুন command-গুলো খুঁজে পায়।
+
+**macOS আর Linux**
+
+Terminal খুলে এই এক লাইন paste করুন, তারপর default option মেনে নিন:
+
+</Bn>
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+<En>
+
+On macOS, if you later see an error about a missing `linker` or `cc`, run `xcode-select --install` once. On Linux, install your distribution's C build tools (on Ubuntu or Debian: `sudo apt install build-essential`). Then close and reopen the terminal.
+
+**Check that it worked.** In a new terminal, run:
+
+</En>
+<Bn>
+
+macOS-এ পরে যদি `linker` বা `cc` না পাওয়ার error দেখেন, একবার `xcode-select --install` চালিয়ে নিন। Linux-এ নিজের distribution-এর C build tools install করুন (Ubuntu বা Debian-এ: `sudo apt install build-essential`)। তারপর terminal বন্ধ করে আবার খুলুন।
+
+**ঠিকঠাক হলো কি না দেখুন।** নতুন terminal-এ চালান:
+
+</Bn>
+
+```bash
+rustc --version
+cargo --version
+```
+
+<En>
+
+You should see two lines with version numbers, something like `rustc 1.97.0 (...)` and `cargo 1.97.0 (...)`. Your numbers may be higher; Rust releases a new version every six weeks, and `rustup update` brings you up to date. Old code keeps working on new versions.
+
+</En>
+<Bn>
+
+Version নম্বরসহ দুটো লাইন দেখার কথা, অনেকটা `rustc 1.97.0 (...)` আর `cargo 1.97.0 (...)`-এর মতো। আপনার নম্বর আরও বড় হতে পারে; Rust প্রতি ছয় সপ্তাহে নতুন version ছাড়ে, আর `rustup update` দিলেই আপনি হালনাগাদ। পুরোনো code নতুন version-এও চলতে থাকে।
+
+</Bn>
+
+<Note kind="tip" title={{ en: 'Pick an editor', bn: 'একটা editor বেছে নিন' }}>
+<En>
+
+Use **VS Code** with the **rust-analyzer** extension (free), or **RustRover** from JetBrains. rust-analyzer shows errors as you type, shows the type of every variable when you hover over it, and completes code for you. For a beginner it is like having the compiler whisper in your ear.
+
+</En>
+<Bn>
+
+**VS Code**-এর সাথে **rust-analyzer** extension (বিনামূল্যে) ব্যবহার করুন, অথবা JetBrains-এর **RustRover**। rust-analyzer টাইপ করতে করতেই error দেখায়, কোনো variable-এর ওপর mouse রাখলে তার type দেখায়, আর code complete করে দেয়। নতুনদের জন্য ব্যাপারটা যেন compiler কানে কানে বলে দিচ্ছে।
+
+</Bn>
+</Note>
+
+<H2 id="new-project" en="Your first project" bn="আপনার প্রথম project" />
+
+<En>
+
+Go to a folder where you keep your work and ask Cargo to create a project called `hello`:
+
+</En>
+<Bn>
+
+যে folder-এ কাজ রাখেন সেখানে গিয়ে Cargo-কে `hello` নামে একটা project বানাতে বলুন:
+
+</Bn>
+
+```bash
+cargo new hello
+cd hello
+```
+
+<En>
+
+Cargo creates this:
+
+</En>
+<Bn>
+
+Cargo এটা বানিয়ে দেয়:
+
+</Bn>
+
+```text
+hello/
+├── Cargo.toml      ← the project's ID card
+├── .gitignore      ← tells Git to ignore the target/ folder
+└── src/
+    └── main.rs     ← your code starts here
+```
+
+<En>
+
+It also turns the folder into a Git repository, so you can track changes from day one. Open `Cargo.toml`:
+
+</En>
+<Bn>
+
+সাথে folder-টাকে একটা Git repository-ও বানিয়ে দেয়, যাতে প্রথম দিন থেকেই বদলগুলোর হিসাব রাখা যায়। এবার `Cargo.toml` খুলুন:
+
+</Bn>
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+```
+
+<En>
+
+- `[package]` describes your project. `name` is the name of the program Cargo will build. `version` is your project's own version number.
+- `edition = "2024"` says which **edition** of the Rust language your code is written in. Editions are like spelling reforms: every few years Rust tidies up a few rules, and each project says which set it follows, so old projects never break. You do not need to change it.
+- `[dependencies]` is where you will list libraries (Rust calls them **crates**) that your project uses. It is empty for now. You will add your first crate in lesson 7.
+
+The format is called **TOML**: simple `key = "value"` lines grouped under `[section]` headings.
+
+</En>
+<Bn>
+
+- `[package]` আপনার project-এর পরিচয়। `name` হলো Cargo যে program বানাবে তার নাম। `version` আপনার project-এর নিজের version নম্বর।
+- `edition = "2024"` বলে দেয় আপনার code Rust ভাষার কোন **edition**-এ লেখা। Edition অনেকটা বানান-সংস্কারের মতো: কয়েক বছর পরপর Rust কিছু নিয়ম গুছিয়ে নেয়, আর প্রতিটা project জানিয়ে রাখে সে কোন নিয়ম মানে, তাই পুরোনো project কখনো ভাঙে না। এটা বদলানোর দরকার নেই।
+- `[dependencies]`-এ লিখবেন আপনার project কোন কোন library ব্যবহার করে (Rust-এ এদের বলে **crate**)। আপাতত ফাঁকা। প্রথম crate যোগ করবেন lesson 7-এ।
+
+এই format-এর নাম **TOML**: `[section]` শিরোনামের নিচে সহজ `key = "value"` লাইন।
+
+</Bn>
+
+<H2 id="hello" en="Hello, world!, line by line" bn="Hello, world!, লাইন ধরে ধরে" />
+
+<En>
+
+Now open `src/main.rs`. Cargo already wrote a program in it. Below is a slightly longer version, so we can see a little more. Step through it and watch the output appear.
+
+</En>
+<Bn>
+
+এবার `src/main.rs` খুলুন। Cargo আগেই সেখানে একটা program লিখে রেখেছে। নিচে তার একটু বড় সংস্করণ, যাতে আরেকটু বেশি দেখা যায়। ধাপে ধাপে চালিয়ে output আসা দেখুন।
+
+</Bn>
+
+<Figure caption={{ en: 'What each line of a first Rust program does.', bn: 'প্রথম Rust program-এর প্রতিটা লাইন কী করে।' }} hint={{ en: 'Press Next to move one step.', bn: 'এক ধাপ এগোতে Next চাপুন।' }}>
+<CodeTrace
+  file="src/main.rs"
+  code={helloCode}
+  steps={[
+    {
+      line: 1,
+      title: { en: 'fn main() { … }', bn: 'fn main() { … }' },
+      note: { en: 'fn means "here comes a function". main is special: it is where every Rust program starts. The curly braces { } hold the function\'s body: the steps it will run, top to bottom.', bn: 'fn মানে "এখানে একটা function শুরু"। main বিশেষ: প্রতিটা Rust program এখান থেকেই শুরু হয়। কোঁকড়া বন্ধনী { }-এর ভেতরে থাকে function-এর শরীর: যে ধাপগুলো সে উপর থেকে নিচে চালাবে।' },
+      stack: [{ fn: 'main', vars: [] }],
+    },
+    {
+      line: 2,
+      title: { en: 'println! prints a line', bn: 'println! একটা লাইন print করে' },
+      note: { en: 'println! writes text and then moves to a new line. The ! means it is a macro, not a normal function: a piece of code that writes more code for you at compile time. For now, just remember: println always has a !. The ; ends the statement.', bn: 'println! লেখা দেখায়, তারপর নতুন লাইনে চলে যায়। ! চিহ্ন মানে এটা সাধারণ function নয়, macro: এমন code, যা compile-এর সময় আপনার হয়ে আরও code লিখে দেয়। আপাতত শুধু মনে রাখুন: println-এর পরে সবসময় ! থাকে। ; দিয়ে statement শেষ হয়।' },
+      print: 'Hello, world!\n',
+    },
+    {
+      line: 3,
+      title: { en: 'let gives a value a name', bn: 'let একটা value-কে নাম দেয়' },
+      note: { en: 'let creates a variable called name holding the text "Rust". Text in double quotes is a string. You will learn everything about let in the next lesson.', bn: 'let দিয়ে name নামের একটা variable তৈরি হলো, তাতে আছে "Rust" লেখাটা। Double quote-এর ভেতরের লেখাকে বলে string। let-এর খুঁটিনাটি পরের lesson-এ।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: '&str', value: '"Rust"', state: 'new' }] }],
+    },
+    {
+      line: 4,
+      title: { en: '{name} fills in a value', bn: '{name} একটা value বসিয়ে দেয়' },
+      note: { en: 'Inside the quotes, {name} is a placeholder. println! replaces it with the value of the variable name. The text in quotes is a template; the braces are the blanks.', bn: 'Quote-এর ভেতরে {name} হলো একটা ফাঁকা ঘর। println! সেখানে name variable-এর value বসিয়ে দেয়। Quote-এর লেখাটা যেন একটা ফর্ম, আর বন্ধনীগুলো তার ফাঁকা ঘর।' },
+      print: 'Hello, Rust!\n',
+    },
+    {
+      line: 5,
+      title: { en: '{} takes the next value', bn: '{} পরের value-টা নেয়' },
+      note: { en: 'Empty braces {} are filled by the values after the comma, in order. Here Rust first calculates 1 + 2, then puts 3 in the blank.', bn: 'ফাঁকা বন্ধনী {} ভরে কমার পরের value দিয়ে, ক্রম অনুযায়ী। এখানে Rust আগে 1 + 2 হিসাব করে, তারপর ফাঁকা ঘরে 3 বসায়।' },
+      print: '1 + 2 = 3\n',
+    },
+    {
+      line: 6,
+      tone: 'ok',
+      title: { en: 'The end of main', bn: 'main-এর শেষ' },
+      note: { en: 'When main reaches its closing brace, the program ends. Its variables are cleaned up automatically. This "clean up at the closing brace" idea will become very important later.', bn: 'main তার শেষ বন্ধনীতে পৌঁছালে program শেষ। তার variable-গুলো নিজে থেকেই পরিষ্কার হয়ে যায়। "শেষ বন্ধনীতে পরিষ্কার" এই ভাবনাটা পরে খুব জরুরি হয়ে উঠবে।' },
+      stack: [],
+    },
+  ]}
+/>
+</Figure>
+
+<Note kind="mistake" title={{ en: 'Forgetting the ! or the quotes', bn: '! বা quote ভুলে যাওয়া' }}>
+<En>
+
+`println("Hi");` (no `!`) fails, because there is no *function* called println; there is a *macro* called `println!`. And `println!(Hi);` (no quotes) fails, because Rust then reads `Hi` as the name of something, not as text. When you see an error on a `println!` line, check these two first.
+
+</En>
+<Bn>
+
+`println("Hi");` (`!` ছাড়া) চলবে না, কারণ println নামে কোনো *function* নেই; আছে `println!` নামের একটা *macro*। আর `println!(Hi);` (quote ছাড়া) চলবে না, কারণ তখন Rust `Hi`-কে কোনো কিছুর নাম ভাবে, লেখা নয়। `println!` লাইনে error দেখলে আগে এই দুটো দেখে নিন।
+
+</Bn>
+</Note>
+
+<H2 id="commands" en="The four Cargo commands you will use every day" bn="রোজকার চারটে Cargo command" />
+
+<En>
+
+Inside the project folder, run:
+
+</En>
+<Bn>
+
+Project folder-এর ভেতরে চালান:
+
+</Bn>
+
+```text
+$ cargo run
+   Compiling hello v0.1.0 (/home/you/hello)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running `target/debug/hello`
+Hello, world!
+```
+
+<En>
+
+The first three lines are Cargo talking to you; the last line is your program. Here is what happened behind that one command:
+
+</En>
+<Bn>
+
+প্রথম তিন লাইন Cargo-র কথা; শেষ লাইনটা আপনার program-এর। ওই এক command-এর পেছনে যা যা ঘটল:
+
+</Bn>
+
+<Figure caption={{ en: 'What cargo run does for you.', bn: 'cargo run আপনার হয়ে কী কী করে।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Read Cargo.toml', bn: 'Cargo.toml পড়ে' }, sub: { en: 'name, edition', bn: 'নাম, edition' }, note: { en: 'Cargo finds Cargo.toml in the current folder (or a parent folder) and learns the project name, edition and dependencies.', bn: 'Cargo এই folder-এ (বা উপরের কোনো folder-এ) Cargo.toml খুঁজে নিয়ে project-এর নাম, edition আর dependency জেনে নেয়।' } },
+    { title: { en: 'Compile', bn: 'Compile' }, sub: 'rustc', note: { en: 'Cargo calls rustc on src/main.rs with the right settings. If nothing changed since last time, it skips this step, which is why the second run is faster.', bn: 'Cargo ঠিক setting দিয়ে src/main.rs-এর ওপর rustc চালায়। আগেরবারের পর কিছু না বদলালে এই ধাপ বাদ দেয়, তাই দ্বিতীয়বার চালানো আরও দ্রুত।' } },
+    { title: { en: 'Save the program', bn: 'Program রেখে দেয়' }, sub: 'target/debug/hello', note: { en: 'The finished program file is written to target/debug/. On Windows it is called hello.exe. You can run that file directly, even without Cargo.', bn: 'তৈরি program file রাখা হয় target/debug/-এ। Windows-এ নাম হয় hello.exe। চাইলে Cargo ছাড়াই সেই file সরাসরি চালাতে পারেন।' } },
+    { title: { en: 'Run it', bn: 'চালায়' }, sub: 'Hello, world!', tone: 'ok', note: { en: 'Finally Cargo starts the program, and you see its output.', bn: 'সবশেষে Cargo program-টা চালায়, আর আপনি তার output দেখেন।' } },
+  ]} />
+</Figure>
+
+<En>
+
+| Command | What it does | Use it when |
+|---|---|---|
+| `cargo run` | Compile (if needed), then run | Trying out your program |
+| `cargo check` | Only check for errors; do not produce a program | While writing: it is much faster than a full build |
+| `cargo build` | Compile into `target/debug/` | You want the program file but not to run it |
+| `cargo build --release` | Compile with full optimization into `target/release/` | Measuring speed, or giving the program to others |
+
+</En>
+<Bn>
+
+| Command | কী করে | কখন ব্যবহার করবেন |
+|---|---|---|
+| `cargo run` | দরকার হলে compile, তারপর চালানো | Program চালিয়ে দেখতে |
+| `cargo check` | শুধু error খোঁজে; program বানায় না | লেখার সময়: পুরো build-এর চেয়ে অনেক দ্রুত |
+| `cargo build` | Compile করে `target/debug/`-এ রাখে | Program file চাই, কিন্তু এখনই চালাতে চাই না |
+| `cargo build --release` | পুরো optimization দিয়ে compile করে `target/release/`-এ রাখে | গতি মাপতে, বা অন্যকে program দিতে |
+
+</Bn>
+
+<Figure caption={{ en: 'Debug and release builds are the same code compiled for two different goals.', bn: 'Debug আর release build একই code, দুটো আলাদা উদ্দেশ্যে compile করা।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Debug (cargo build)', bn: 'Debug (cargo build)' },
+      tag: 'target/debug/',
+      tone: 'neutral',
+      points: [
+        { en: 'Compiles quickly, so you can try changes fast', bn: 'দ্রুত compile হয়, তাই বদল তাড়াতাড়ি চালিয়ে দেখা যায়' },
+        { en: 'Runs slower; keeps extra information for finding bugs', bn: 'ধীরে চলে; bug খোঁজার জন্য বাড়তি তথ্য রাখে' },
+        { en: 'Stops with an error if a number overflows (lesson 4)', bn: 'সংখ্যা overflow করলে error দিয়ে থেমে যায় (lesson 4)' },
+      ],
+    },
+    {
+      title: { en: 'Release (cargo build --release)', bn: 'Release (cargo build --release)' },
+      tag: 'target/release/',
+      tone: 'good',
+      points: [
+        { en: 'Compiles slower, because the optimizer works hard', bn: 'Compile হতে সময় বেশি, কারণ optimizer খাটে' },
+        { en: 'Runs much faster: often several times, sometimes 10 times or more', bn: 'অনেক দ্রুত চলে: প্রায়ই কয়েক গুণ, কখনো ১০ গুণেরও বেশি' },
+        { en: 'The version you share or measure', bn: 'অন্যকে দেওয়া বা গতি মাপার version' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="mistake" title={{ en: '"could not find Cargo.toml"', bn: '"could not find Cargo.toml"' }}>
+<En>
+
+If you run a Cargo command outside a project, you get `error: could not find Cargo.toml in ... or any parent directory`. Cargo needs to stand inside a project to know what to build. Fix: `cd` into the project folder (the one that contains `Cargo.toml`) and try again.
+
+</En>
+<Bn>
+
+Project-এর বাইরে Cargo command চালালে আসবে `error: could not find Cargo.toml in ... or any parent directory`। কী বানাতে হবে জানতে Cargo-কে project-এর ভেতরে দাঁড়াতে হয়। সমাধান: `cd` দিয়ে project folder-এ (যেটায় `Cargo.toml` আছে) ঢুকে আবার চেষ্টা করুন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Editing files inside target/', bn: 'target/-এর ভেতরের file বদলানো' }}>
+<En>
+
+The `target/` folder is Cargo's workshop: it is rebuilt from your source code every time. Never edit or keep anything there, and do not commit it to Git (Cargo's `.gitignore` already excludes it). If it ever gets large or strange, `cargo clean` deletes it safely.
+
+</En>
+<Bn>
+
+`target/` folder হলো Cargo-র কারখানা: প্রতিবার আপনার source code থেকে নতুন করে বানানো হয়। ওখানে কিছু বদলাবেন না, কিছু রাখবেনও না, Git-এ commit-ও করবেন না (Cargo-র `.gitignore` আগেই এটা বাদ দিয়ে রেখেছে)। কখনো খুব বড় বা অদ্ভুত হয়ে গেলে `cargo clean` নিরাপদে মুছে দেয়।
+
+</Bn>
+</Note>
+
+<H2 id="errors" en="How to read a compiler error" bn="Compiler error কীভাবে পড়বেন" />
+
+<En>
+
+You will read hundreds of Rust errors while learning. That is normal, and it is how the language teaches you. Every error has the same shape, so once you can read one, you can read them all. Here is a real one. The program tries to put text into a variable that is meant to hold a number:
+
+</En>
+<Bn>
+
+শেখার সময় শত শত Rust error পড়বেন। এটা একদম স্বাভাবিক, আর ভাষাটা আপনাকে এভাবেই শেখায়। প্রতিটা error-এর গড়ন একই, তাই একটা পড়তে শিখলে সবগুলোই পড়তে পারবেন। নিচে একটা আসল error। Program-টা এমন এক variable-এ লেখা রাখতে চাইছে, যেটা আসলে সংখ্যার জন্য:
+
+</Bn>
+
+```rust
+fn main() {
+    let age: u32 = "twenty";
+    println!("I am {age} years old");
+}
+```
+
+<Figure caption={{ en: 'The anatomy of a Rust compiler error. Every error follows this shape.', bn: 'Rust compiler error-এর গড়ন। প্রতিটা error এই ছাঁচেই।' }} hint={{ en: 'Press Next to light up each part.', bn: 'প্রতিটা অংশ দেখতে Next চাপুন।' }}>
+<CodeTrace
+  lang="text"
+  code={errorAnatomy}
+  steps={[
+    { line: 1, title: { en: '1. What went wrong', bn: '১. কী ভুল হলো' }, note: { en: 'The first line is the headline: error, a code in brackets (E0308), and a short summary. "mismatched types" means: a value of one type was used where a different type was needed.', bn: 'প্রথম লাইনটা শিরোনাম: error, বন্ধনীতে একটা code (E0308), আর ছোট্ট সারাংশ। "mismatched types" মানে: যেখানে এক type-এর value দরকার, সেখানে অন্য type-এর value দেওয়া হয়েছে।' } },
+    { line: 2, title: { en: '2. Where', bn: '২. কোথায়' }, note: { en: 'The arrow line gives the file, the line and the column: src/main.rs, line 2, character 20. Most editors let you click this to jump straight there.', bn: 'তীর চিহ্নের লাইনে file, লাইন আর column: src/main.rs, লাইন ২, ২০ নম্বর অক্ষর। বেশিরভাগ editor-এ এতে click করলে সরাসরি ওখানে চলে যাওয়া যায়।' } },
+    { line: 4, title: { en: '3. Your code', bn: '৩. আপনার code' }, note: { en: 'The compiler prints the line from your file, with its line number on the left, so you can see the problem in context.', bn: 'Compiler আপনার file থেকে লাইনটা তুলে দেখায়, বাঁদিকে লাইন নম্বরসহ, যাতে সমস্যাটা প্রসঙ্গসহ দেখা যায়।' } },
+    { line: 5, tone: 'danger', title: { en: '4. ^^^ marks the problem', bn: '৪. ^^^ দেখায় সমস্যা' }, note: { en: 'The ^^^^ carets sit exactly under the culprit, "twenty", with the explanation: expected u32 (a whole number), found &str (text).', bn: '^^^^ চিহ্নগুলো ঠিক দোষী অংশটার নিচে, "twenty"-র নিচে, আর পাশে ব্যাখ্যা: আশা ছিল u32 (পূর্ণ সংখ্যা), পাওয়া গেল &str (লেখা)।' } },
+    { line: [5, 6, 7], tone: 'warn', title: { en: '5. --- marks the reason', bn: '৫. --- দেখায় কারণ' }, note: { en: 'The dashes --- point at a related spot that explains why: the u32 you wrote yourself. So the compiler is saying: "you promised a number here, but gave me text". Fix one or the other: let age: u32 = 20;', bn: 'ড্যাশ --- দেখায় সম্পর্কিত আরেকটা জায়গা, যা কারণ বোঝায়: আপনার নিজের লেখা u32। অর্থাৎ compiler বলছে: "এখানে সংখ্যা দেবেন বলেছিলেন, দিলেন লেখা"। যেকোনো একটা ঠিক করুন: let age: u32 = 20;' } },
+    { line: 9, tone: 'ok', title: { en: '6. Learn more', bn: '৬. আরও জানুন' }, note: { en: 'Run rustc --explain E0308 in your terminal to get a full explanation of this error with examples. Every error code has one.', bn: 'Terminal-এ rustc --explain E0308 চালালে এই error-এর পুরো ব্যাখ্যা উদাহরণসহ পাবেন। প্রতিটা error code-এরই এমন ব্যাখ্যা আছে।' } },
+  ]}
+/>
+</Figure>
+
+<Note kind="remember" title={{ en: 'A routine for any error', bn: 'যেকোনো error-এর জন্য একটা অভ্যাস' }}>
+<En>
+
+1. **Fix the first error first.** One mistake can cause several errors below it; fixing the first often makes the others vanish.
+2. Read the **headline**, then find the **`^^^`**. That is the spot.
+3. Look for **`help:`** lines. Rust often tells you the exact fix.
+4. Still stuck? Run `rustc --explain` with the error code.
+
+Some messages start with `warning:` instead of `error:`. Warnings do not stop your program from building, but they usually point at something worth tidying, such as a variable you never use.
+
+</En>
+<Bn>
+
+1. **আগে প্রথম error-টা ঠিক করুন।** একটা ভুল থেকে নিচে আরও কয়েকটা error আসতে পারে; প্রথমটা ঠিক করলে অনেক সময় বাকিগুলো উধাও হয়ে যায়।
+2. **শিরোনাম** পড়ুন, তারপর **`^^^`** খুঁজুন। জায়গাটা ওটাই।
+3. **`help:`** লাইন খুঁজুন। Rust প্রায়ই ঠিক সমাধানটাই বলে দেয়।
+4. তবুও আটকে আছেন? Error code দিয়ে `rustc --explain` চালান।
+
+কিছু message `error:`-এর বদলে `warning:` দিয়ে শুরু হয়। Warning থাকলেও program build হয়, তবে সাধারণত এমন কিছু দেখায় যা গুছিয়ে নেওয়া ভালো, যেমন কখনো ব্যবহার না করা কোনো variable।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Install Rust, then run `rustc --version` and `cargo --version`. Write down the version numbers. Then create a project with `cargo new hello` and run it with `cargo run`.
+
+</En>
+<Bn>
+
+Rust install করে `rustc --version` আর `cargo --version` চালান। Version নম্বরগুলো লিখে রাখুন। তারপর `cargo new hello` দিয়ে project বানিয়ে `cargo run` দিয়ে চালান।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+If the terminal says `command not found` or `not recognized`, close it and open a new one: the installer changed your PATH (the list of folders where the terminal looks for programs), and old terminals do not notice. On Windows, a `link.exe not found` error means the C++ build tools are missing; run the installer again and accept its offer to install them.
+
+</En>
+<Bn>
+
+Terminal যদি `command not found` বা `not recognized` বলে, সেটা বন্ধ করে নতুন একটা খুলুন: installer আপনার PATH (যেসব folder-এ terminal program খোঁজে তার তালিকা) বদলেছে, পুরোনো terminal সেটা টের পায় না। Windows-এ `link.exe not found` error মানে C++ build tools নেই; installer আবার চালিয়ে সেগুলো install করার প্রস্তাবে রাজি হন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Change `src/main.rs` so the program prints a short card about you, using a variable and placeholders. For example:
+
+</En>
+<Bn>
+
+`src/main.rs` বদলে এমন করুন যাতে program আপনার সম্পর্কে ছোট্ট একটা কার্ড print করে, variable আর ফাঁকা ঘর (placeholder) ব্যবহার করে। যেমন:
+
+</Bn>
+
+```text
+Name: Rina
+City: Dhaka
+Learning: Rust
+Lessons done: 2 of 50
+```
+
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let name = "Rina";
+    let city = "Dhaka";
+    println!("Name: {name}");
+    println!("City: {city}");
+    println!("Learning: Rust");
+    println!("Lessons done: {} of {}", 2, 50);
+}
+```
+
+<En>
+
+Notice the two ways to fill blanks: `{name}` uses a variable by name; `{}` takes the values after the comma, in order.
+
+</En>
+<Bn>
+
+ফাঁকা ঘর ভরার দুটো উপায় খেয়াল করুন: `{name}` variable-এর নাম ধরে value নেয়; `{}` কমার পরের value-গুলো ক্রম অনুযায়ী নেয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="practice">
+<En>
+
+Break your program on purpose, three different ways, and read each error using the routine above: (a) remove the `!` from one `println!`, (b) remove the closing `"` from a string, (c) write `{nam}` instead of `{name}`. For each, find the `^^^` and any `help:` line.
+
+</En>
+<Bn>
+
+ইচ্ছে করে তিনভাবে program ভাঙুন, আর উপরের অভ্যাস মেনে প্রতিটা error পড়ুন: (ক) একটা `println!` থেকে `!` সরিয়ে দিন, (খ) একটা string-এর শেষ `"` মুছে দিন, (গ) `{name}`-এর জায়গায় `{nam}` লিখুন। প্রতিটায় `^^^` আর `help:` লাইন খুঁজে বের করুন।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) `expected function, found macro println` with `help: use ! to invoke the macro`. (b) `unterminated double quote string`: the string never ends, so the compiler reaches the end of the file. (c) ``cannot find value `nam` in this scope`` with `help: a local variable with a similar name exists`, followed by your line rewritten with `{name}`. In all three, the compiler points at the exact spot.
+
+</En>
+<Bn>
+
+(ক) `expected function, found macro println`, সাথে `help: use ! to invoke the macro`। (খ) `unterminated double quote string`: string কখনো শেষই হয়নি, তাই compiler file-এর শেষ পর্যন্ত চলে যায়। (গ) ``cannot find value `nam` in this scope``, সাথে `help: a local variable with a similar name exists`, আর নিচে `{name}` দিয়ে ঠিক করা আপনার লাইনটা। তিনটেতেই compiler ঠিক জায়গাটা দেখিয়ে দেয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={4} level="challenge">
+<En>
+
+Run `cargo build` and then `cargo build --release`. Compare the size of `target/debug/hello` and `target/release/hello` (on Windows, the `.exe` files). Which one is larger, and why might that be?
+
+</En>
+<Bn>
+
+`cargo build` তারপর `cargo build --release` চালান। `target/debug/hello` আর `target/release/hello`-এর (Windows-এ `.exe` file দুটোর) size তুলনা করুন। কোনটা বড়, আর কেন হতে পারে?
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+The debug file is usually several times larger (on Linux, about 4 MB versus about 0.4 MB for this program). The debug build keeps extra information that debuggers use to map the machine code back to your source lines; the release build leaves most of it out and optimizes the code.
+
+</En>
+<Bn>
+
+সাধারণত debug file কয়েক গুণ বড় হয় (Linux-এ এই program-এর জন্য প্রায় ৪ MB, আর release প্রায় ০.৪ MB)। Debug build বাড়তি তথ্য রাখে, যা দিয়ে debugger machine code থেকে আপনার source-এর লাইন খুঁজে পায়; release build সেগুলোর বেশিরভাগ বাদ দেয় আর code optimize করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Which tool do you use to create a project, build it and run it?', bn: 'Project বানানো, build করা আর চালানোর জন্য কোন tool ব্যবহার করেন?' }}
+  options={['rustup', 'rustc', 'cargo']}
+  answer={2}
+  why={{ en: 'Cargo is the project manager. It calls rustc for you. rustup only installs and updates Rust.', bn: 'Cargo হলো project manager। সে আপনার হয়ে rustc ডাকে। rustup শুধু Rust install আর update করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizLang}
+  options={['I like {lang} and {}', 'I like Rust and Go', 'I like lang and Go']}
+  answer={1}
+  why={{ en: '{lang} is replaced by the variable lang ("Rust"), and {} by the first value after the comma ("Go").', bn: '{lang}-এর জায়গায় বসে lang variable-এর value ("Rust"), আর {}-এর জায়গায় কমার পরের প্রথম value ("Go")।' }}
+/>
+
+<Quiz
+  q={{ en: 'You are still writing code and only want to know if it has errors, as fast as possible. Which command?', bn: 'আপনি এখনো code লিখছেন, শুধু জানতে চান error আছে কি না, যত দ্রুত সম্ভব। কোন command?' }}
+  options={['cargo check', 'cargo build --release', 'cargo run']}
+  answer={0}
+  why={{ en: 'cargo check runs all the checks but skips producing the program, so it is the fastest way to find errors.', bn: 'cargo check সব যাচাই করে কিন্তু program বানায় না, তাই error খোঁজার সবচেয়ে দ্রুত উপায় এটাই।' }}
+/>
+
+<Quiz
+  q={{ en: 'An error message shows ^^^^ under part of a line. What does that mark?', bn: 'Error message-এ একটা লাইনের কিছু অংশের নিচে ^^^^ আছে। এটা কী বোঝায়?' }}
+  options={[{ en: 'The exact spot the compiler is complaining about', bn: 'ঠিক যে জায়গা নিয়ে compiler আপত্তি করছে' }, { en: 'A part of the code that is fine', bn: 'Code-এর যে অংশ ঠিক আছে' }, { en: 'A warning you can ignore', bn: 'এমন warning যা উপেক্ষা করা যায়' }]}
+  answer={0}
+  why={{ en: 'The carets mark the culprit. Dashes (---) mark related spots that explain the reason.', bn: 'ক্যারেট চিহ্ন (^) দোষী অংশটা দেখায়। ড্যাশ (---) দেখায় সম্পর্কিত জায়গা, যা কারণ ব্যাখ্যা করে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- **rustup** installs Rust, **rustc** compiles, **Cargo** runs your project. You mostly talk to Cargo.
+- `cargo new name` makes a project: `Cargo.toml` (the ID card) and `src/main.rs` (where the program starts, in `fn main`).
+- `println!` has a `!` because it is a **macro**. `{name}` and `{}` are blanks it fills in.
+- Daily commands: `cargo run`, `cargo check`, `cargo build`, and `cargo build --release` for the fast version.
+- Errors have a fixed shape: headline, location, your code, `^^^` for the problem, `---` for the reason, `help:` for the fix. Fix the first one first.
+
+</En>
+<Bn>
+
+- **rustup** Rust install করে, **rustc** compile করে, **Cargo** আপনার project চালায়। কথা বেশি হবে Cargo-র সাথেই।
+- `cargo new name` একটা project বানায়: `Cargo.toml` (পরিচয়পত্র) আর `src/main.rs` (যেখানে `fn main`-এ program শুরু)।
+- `println!`-এ `!` আছে কারণ এটা একটা **macro**। `{name}` আর `{}` হলো ফাঁকা ঘর, যা সে ভরে দেয়।
+- রোজকার command: `cargo run`, `cargo check`, `cargo build`, আর দ্রুত version-এর জন্য `cargo build --release`।
+- Error-এর গড়ন নির্দিষ্ট: শিরোনাম, জায়গা, আপনার code, সমস্যার জন্য `^^^`, কারণের জন্য `---`, সমাধানের জন্য `help:`। আগে প্রথমটা ঠিক করুন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** what `let` really does. You will discover why Rust variables cannot be changed unless you say so, and why that is a feature, not a restriction.
+
+</En>
+<Bn>
+
+**এরপর:** `let` আসলে কী করে। দেখবেন কেন Rust-এর variable আপনি না বলা পর্যন্ত বদলানো যায় না, আর কেন এটা সীমাবদ্ধতা নয়, বরং সুবিধা।
+
+</Bn>

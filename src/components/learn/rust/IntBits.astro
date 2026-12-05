@@ -1,0 +1,182 @@
+---
+// Integer explorer: pick a type, change the value, and watch the bits.
+// Push past the edge to see overflow and the four ways Rust can handle it.
+import Tx from '../Tx.astro';
+const types = ['u8', 'i8', 'u16', 'i16', 'i32', 'u32'];
+---
+<div class="ib" data-ib>
+  <div class="ib-types" role="radiogroup" aria-label="Integer type">
+    {types.map((t, i) => <button type="button" role="radio" class="fig-btn" data-type={t} aria-checked={i === 0 ? 'true' : 'false'}>{t}</button>)}
+  </div>
+
+  <div class="ib-info">
+    <p><Tx t={{ en: 'Size', bn: 'আকার' }} short />: <b data-size></b></p>
+    <p><Tx t={{ en: 'Smallest', bn: 'সবচেয়ে ছোট' }} short />: <b data-min></b></p>
+    <p><Tx t={{ en: 'Largest', bn: 'সবচেয়ে বড়' }} short />: <b data-max></b></p>
+  </div>
+
+  <div class="ib-bits" data-bits aria-hidden="true"></div>
+  <p class="ib-legend" data-legend></p>
+
+  <div class="ib-row">
+    <button type="button" class="fig-btn" data-op="min"><Tx t={{ en: 'Min', bn: 'Min' }} short /></button>
+    <button type="button" class="fig-btn" data-op="dec">− 1</button>
+    <label class="ib-val">
+      <span class="sr-only">Value</span>
+      <input type="number" inputmode="numeric" data-input value="200" />
+    </label>
+    <button type="button" class="fig-btn" data-op="inc">+ 1</button>
+    <button type="button" class="fig-btn" data-op="max"><Tx t={{ en: 'Max', bn: 'Max' }} short /></button>
+  </div>
+
+  <div class="ib-over" data-over hidden aria-live="polite">
+    <p class="ib-over-head" data-over-head></p>
+    <ul>
+      <li><code>x + 1</code> <span class="ib-tag"><Tx t={{ en: 'debug build', bn: 'debug build' }} short /></span> → <b class="ib-bad">panic!</b> <span class="ib-dim"><Tx t={{ en: '"attempt to add with overflow": the program stops', bn: '"attempt to add with overflow": program থেমে যায়' }} /></span></li>
+      <li><code>x + 1</code> <span class="ib-tag"><Tx t={{ en: 'release build', bn: 'release build' }} short /></span> → <b data-wrap></b> <span class="ib-dim"><Tx t={{ en: 'wraps around silently, like a car odometer', bn: 'চুপচাপ ঘুরে শুরুতে চলে যায়, গাড়ির মিটারের মতো' }} /></span></li>
+      <li><code data-code="checked"></code> → <b data-checked></b></li>
+      <li><code data-code="wrapping"></code> → <b data-wrap2></b></li>
+      <li><code data-code="saturating"></code> → <b data-sat></b></li>
+    </ul>
+  </div>
+</div>
+
+<script>
+  import { setTx } from '../i18n';
+
+  document.querySelectorAll<HTMLElement>('[data-ib]').forEach((root) => {
+    const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+    const input = $<HTMLInputElement>('[data-input]');
+    let type = 'u8';
+    let v = 200n;
+
+    const spec = (t: string) => {
+      const bits = Number(t.slice(1));
+      const signed = t[0] === 'i';
+      const min = signed ? -(1n << BigInt(bits - 1)) : 0n;
+      const max = signed ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
+      return { bits, signed, min, max };
+    };
+    const wrap = (x: bigint, t: string) => {
+      const { bits, signed } = spec(t);
+      return signed ? BigInt.asIntN(bits, x) : BigInt.asUintN(bits, x);
+    };
+    const fmt = (x: bigint) => x.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '_');
+
+    const draw = (overflow?: 'up' | 'down') => {
+      const s = spec(type);
+      $('[data-size]').textContent = `${s.bits} bits = ${s.bits / 8} byte${s.bits > 8 ? 's' : ''}`;
+      $('[data-min]').textContent = fmt(s.min);
+      $('[data-max]').textContent = fmt(s.max);
+      input.value = v.toString();
+      const raw = BigInt.asUintN(s.bits, v).toString(2).padStart(s.bits, '0');
+      const box = $('[data-bits]');
+      box.dataset.bits = String(s.bits);
+      box.replaceChildren(
+        ...[...raw].map((b, i) => {
+          const c = document.createElement('span');
+          c.className = 'ib-bit' + (b === '1' ? ' is-1' : '') + (s.signed && i === 0 ? ' is-sign' : '');
+          c.textContent = b;
+          return c;
+        }),
+      );
+      setTx(
+        $('[data-legend]'),
+        s.signed
+          ? { en: `The first bit is the sign (1 = negative). ${s.bits} switches, each on or off.`, bn: `প্রথম bit-টা চিহ্ন বোঝায় (1 মানে negative)। মোট ${s.bits}টা switch, প্রতিটা হয় on নয় off।` }
+          : { en: `${s.bits} switches, each on (1) or off (0). No sign bit, so no negative numbers.`, bn: `${s.bits}টা switch, প্রতিটা on (1) বা off (0)। Sign bit নেই, তাই negative সংখ্যাও নেই।` },
+      );
+      const over = $('[data-over]');
+      if (!overflow) { over.hidden = true; return; }
+      over.hidden = false;
+      const op = overflow === 'up' ? 'add' : 'sub';
+      const sym = overflow === 'up' ? '+' : '−';
+      const edge = overflow === 'up' ? s.max : s.min;
+      const wrapped = wrap(overflow === 'up' ? edge + 1n : edge - 1n, type);
+      setTx($('[data-over-head]'), {
+        en: `x = ${fmt(edge)} is the ${overflow === 'up' ? 'largest' : 'smallest'} ${type}. x ${sym} 1 does not fit. What happens?`,
+        bn: `x = ${fmt(edge)} হলো ${type}-এর ${overflow === 'up' ? 'সবচেয়ে বড়' : 'সবচেয়ে ছোট'} মান। x ${sym} 1 আর ধরে না। তাহলে কী হবে?`,
+      });
+      root.querySelectorAll('li:nth-child(-n+2) code').forEach((c) => (c.textContent = `x ${sym === '+' ? '+' : '-'} 1`));
+      $('[data-code="checked"]').textContent = `x.checked_${op}(1)`;
+      $('[data-code="wrapping"]').textContent = `x.wrapping_${op}(1)`;
+      $('[data-code="saturating"]').textContent = `x.saturating_${op}(1)`;
+      $('[data-wrap]').textContent = fmt(wrapped);
+      $('[data-wrap2]').textContent = fmt(wrapped);
+      $('[data-checked]').textContent = 'None';
+      $('[data-sat]').textContent = fmt(edge);
+    };
+
+    root.querySelectorAll<HTMLButtonElement>('[data-type]').forEach((b) =>
+      b.addEventListener('click', () => {
+        type = b.dataset.type!;
+        root.querySelectorAll('[data-type]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+        const s = spec(type);
+        if (v > s.max) v = s.max;
+        if (v < s.min) v = s.min;
+        draw();
+      }),
+    );
+    root.querySelectorAll<HTMLButtonElement>('[data-op]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const s = spec(type);
+        const op = b.dataset.op;
+        if (op === 'min') { v = s.min; return draw(); }
+        if (op === 'max') { v = s.max; return draw(); }
+        if (op === 'inc') { if (v === s.max) return draw('up'); v += 1n; }
+        if (op === 'dec') { if (v === s.min) return draw('down'); v -= 1n; }
+        draw();
+      }),
+    );
+    input.addEventListener('change', () => {
+      const s = spec(type);
+      let x: bigint;
+      try { x = BigInt(input.value.trim() || '0'); } catch { x = 0n; }
+      if (x > s.max) { v = s.max; return draw('up'); }
+      if (x < s.min) { v = s.min; return draw('down'); }
+      v = x;
+      draw();
+    });
+    draw();
+  });
+</script>
+
+<style>
+  .ib { display: grid; gap: 1rem; }
+  .ib-types { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .ib-types .fig-btn { font-family: var(--font-mono); }
+  .ib-types [aria-checked='true'] { border-color: var(--color-signal); color: var(--color-signal); background: rgb(70 211 230 / 0.1); }
+  .ib-info { display: flex; flex-wrap: wrap; gap: 0.3rem 1.4rem; font-size: 0.92rem; }
+  .ib-info b { font-family: var(--font-mono); font-weight: 500; color: var(--color-ink); }
+  .ib-bits { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+  .ib-bits[data-bits='16'] { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+  .ib-bits[data-bits='32'] { grid-template-columns: repeat(16, minmax(0, 1fr)); }
+  @media (max-width: 520px) { .ib-bits[data-bits='16'], .ib-bits[data-bits='32'] { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
+  .ib :global(.ib-bit) {
+    display: grid; place-items: center; aspect-ratio: 1; max-height: 2.6rem; border-radius: 6px;
+    font-family: var(--font-mono); font-size: 0.85rem; color: #4f6383;
+    background: var(--color-deep); border: 1px solid var(--color-rule-strong);
+    transition: background-color 0.25s, color 0.25s, transform 0.25s;
+  }
+  .ib-bits[data-bits='32'] :global(.ib-bit) { font-size: 0.7rem; }
+  .ib :global(.ib-bit.is-1) { color: #06202a; background: var(--color-signal); border-color: var(--color-signal); }
+  .ib :global(.ib-bit.is-sign) { outline: 2px solid #f0c674; outline-offset: 1px; }
+  .ib-legend { font-size: 0.85rem; color: var(--color-faint); }
+  .ib-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+  .ib-val { flex: 1 1 4.5rem; max-width: 10rem; }
+  .ib-row { flex-wrap: nowrap; }
+  .ib-row .fig-btn { flex: none; padding-inline: 0.6rem; }
+  .ib-val input {
+    width: 100%; min-height: 2.25rem; padding: 0.3rem 0.7rem; border-radius: 999px;
+    border: 1px solid var(--color-rule-strong); background: var(--color-deep); color: var(--color-ink);
+    font-family: var(--font-mono); font-size: 0.95rem; text-align: center;
+  }
+  .ib-over { padding: 0.85rem 1rem; border-radius: 12px; border: 1px solid rgb(240 198 116 / 0.4); background: rgb(240 198 116 / 0.06); font-size: 0.92rem; }
+  .ib-over-head { font-weight: 600; color: var(--color-ink); margin-bottom: 0.5rem; }
+  .ib-over ul { display: grid; gap: 0.4rem; }
+  .ib-over code { font-family: var(--font-mono); font-size: 0.85em; color: var(--color-signal); }
+  .ib-over b { font-family: var(--font-mono); color: #f7c178; font-weight: 600; }
+  .ib-over .ib-bad { color: #f4978e; }
+  .ib-tag { font-size: 0.75rem; padding: 0 0.4rem; border-radius: 999px; background: rgb(255 255 255 / 0.07); color: var(--color-muted); }
+  .ib-dim { display: block; font-size: 0.85rem; color: var(--color-faint); }
+</style>

@@ -1,0 +1,165 @@
+---
+// The Rust course home: what the course is, how a lesson works, and the roadmap.
+// The roadmap comes from src/data/rust.ts.
+import Base from '../../../layouts/Base.astro';
+import GuideHeader from '../../../components/GuideHeader.astro';
+import Footer from '../../../components/Footer.astro';
+import Icon from '../../../components/Icon.astro';
+import Tx from '../../../components/learn/Tx.astro';
+import { bnDigits } from '../../../components/learn/i18n';
+import { parts, lessons, readyLessons } from '../../../data/rust';
+import { site } from '../../../data/site';
+
+const first = readyLessons[0];
+const anatomy = [
+  { en: 'What and why', bn: 'কী আর কেন', den: 'A plain explanation of the idea and the problem it solves.', dbn: 'ভাবনাটা সহজ ভাষায়, আর এটা কোন সমস্যার সমাধান করে।' },
+  { en: 'Analogy and mental model', bn: 'উপমা আর মনের ছবি', den: 'An everyday picture you can hold in your head while you code.', dbn: 'রোজকার জীবনের একটা ছবি, যা code লেখার সময় মাথায় রাখা যায়।' },
+  { en: 'Step-by-step animation', bn: 'ধাপে ধাপে animation', den: 'Real Rust code runs one line at a time while memory changes beside it.', dbn: 'আসল Rust code এক লাইন করে চলে, পাশে memory-র বদল দেখা যায়।' },
+  { en: 'Common mistakes', bn: 'সাধারণ ভুল', den: 'The errors beginners actually hit, and why they happen.', dbn: 'নতুনরা আসলে যে ভুলগুলো করে, আর কেন করে।' },
+  { en: 'Exercises and quiz', bn: 'অনুশীলন আর quiz', den: 'Practice with hints and solutions, then check yourself.', dbn: 'Hint আর সমাধানসহ অনুশীলন, তারপর নিজেকে যাচাই।' },
+  { en: 'Takeaways', bn: 'মূল কথা', den: 'A few lines to remember, linked to what comes next.', dbn: 'মনে রাখার মতো কয়েকটা লাইন, আর সামনে কী আসছে তার সাথে যোগ।' },
+];
+---
+<Base preloadAvatar={false} title={`Rust, from the ground up — ${site.name}`} description="An interactive Rust course in English and Bangla, from absolute beginner to advanced: ownership, borrowing, lifetimes, traits, concurrency and async, with animated memory diagrams, exercises and quizzes." langDefault="en">
+  <GuideHeader langSwitch />
+  <main id="main" class="wrap pb-24">
+    <header class="max-w-[48rem] pt-14 pb-12 sm:pt-20">
+      <p class="text-sm font-medium text-signal"><Tx t={{ en: `Interactive course · ${lessons.length} lessons in ${parts.length} parts`, bn: `Interactive course · ${bnDigits(parts.length)}টা পর্বে ${bnDigits(lessons.length)}টা lesson` }} short /></p>
+      <h1 class="mt-3 text-[clamp(2.4rem,5.4vw,3.9rem)] font-medium leading-[1.05] text-ink"><Tx t={{ en: 'Rust, from the ground up', bn: 'Rust, একদম গোড়া থেকে' }} /></h1>
+      <p class="mt-5 text-xl leading-relaxed text-muted">
+        <Tx t={{
+          en: 'Learn Rust the way a patient teacher would explain it: one idea at a time, with everyday analogies, animations that show what happens in memory, and practice after every lesson. No experience with Rust or systems programming needed.',
+          bn: 'Rust শিখুন ঠিক যেভাবে একজন ধৈর্যশীল শিক্ষক বোঝাতেন: একবারে একটা ভাবনা, রোজকার উপমা, memory-তে কী ঘটছে তা দেখানো animation, আর প্রতিটা lesson-এর পর অনুশীলন। Rust বা systems programming আগে না জানলেও চলবে।',
+        }} />
+      </p>
+      <p class="mt-3 text-sm text-faint"><Tx t={{ en: 'Use the switch at the top to read in English, বাংলা, or both together.', bn: 'উপরের switch দিয়ে English, বাংলা বা দুটোই একসাথে পড়তে পারেন।' }} /></p>
+      <div class="mt-8 flex flex-wrap items-center gap-3">
+        {first && (
+          <a href={first.href} class="btn btn-primary" data-start>
+            <span data-start-label><Tx t={{ en: 'Start with lesson 1', bn: 'Lesson ১ দিয়ে শুরু করুন' }} short /></span>
+            <Icon name="arrow-right" size={16} />
+          </a>
+        )}
+        <a href="#roadmap" class="btn"><Tx t={{ en: 'See the roadmap', bn: 'Roadmap দেখুন' }} short /></a>
+      </div>
+      <div class="mt-6 max-w-[26rem]" data-progress-box hidden>
+        <div class="flex justify-between text-sm text-faint"><span><Tx t={{ en: 'Your progress', bn: 'আপনার progress' }} short /></span><span data-progress-text></span></div>
+        <div class="mt-1.5 h-1.5 overflow-hidden rounded-full bg-raise"><div class="h-full rounded-full bg-ok transition-[width] duration-700" data-progress-bar style="width:0"></div></div>
+      </div>
+    </header>
+
+    <section class="border-t border-rule py-12" aria-labelledby="how">
+      <h2 id="how" class="text-[clamp(1.6rem,2.6vw,2rem)] font-medium text-ink"><Tx t={{ en: 'How every lesson works', bn: 'প্রতিটা lesson কীভাবে সাজানো' }} /></h2>
+      <ol class="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {anatomy.map((a, i) => (
+          <li class="rounded-2xl border border-rule p-5">
+            <span class="grid size-7 place-items-center rounded-full bg-signal text-sm font-bold text-night"><Tx t={{ en: String(i + 1), bn: bnDigits(i + 1) }} short /></span>
+            <p class="mt-3 font-medium text-ink"><Tx t={{ en: a.en, bn: a.bn }} short /></p>
+            <p class="mt-1 text-[0.95rem] text-muted"><Tx t={{ en: a.den, bn: a.dbn }} /></p>
+          </li>
+        ))}
+      </ol>
+      <p class="mt-6 max-w-[48rem] text-muted">
+        <Tx t={{
+          en: 'The Bangla lessons are written separately, not translated, so they read the way a teacher would explain it in Bangla. Technical words such as ownership, borrowing and trait stay in English, because that is what you will see in error messages, documentation and job interviews.',
+          bn: 'বাংলা lesson-গুলো আলাদা করে লেখা, অনুবাদ নয়, যাতে পড়ে মনে হয় একজন শিক্ষক বাংলায় বোঝাচ্ছেন। Ownership, borrowing, trait-এর মতো technical শব্দ English-এই রাখা হয়েছে, কারণ error message, documentation আর job interview-তে আপনি এগুলোই দেখবেন।',
+        }} />
+      </p>
+    </section>
+
+    <section id="roadmap" class="border-t border-rule pt-12" aria-labelledby="roadmap-title">
+      <h2 id="roadmap-title" class="text-[clamp(1.6rem,2.6vw,2rem)] font-medium text-ink"><Tx t={{ en: 'The roadmap', bn: 'Roadmap' }} /></h2>
+      <p class="mt-3 max-w-[48rem] text-muted">
+        <Tx t={{
+          en: `From "what is Rust?" to async web services and unsafe code. Each part builds on the one before it, so it works best in order. ${readyLessons.length} of ${lessons.length} lessons are ready; new ones are added part by part.`,
+          bn: `"Rust কী?" থেকে শুরু করে async web service আর unsafe code পর্যন্ত। প্রতিটা পর্ব আগেরটার ওপর দাঁড়িয়ে, তাই ক্রম মেনে পড়লে সবচেয়ে ভালো। ${bnDigits(lessons.length)}টার মধ্যে ${bnDigits(readyLessons.length)}টা lesson তৈরি; বাকিগুলো পর্ব ধরে ধরে যোগ হচ্ছে।`,
+        }} />
+      </p>
+
+      <ol class="road mt-10">
+        {parts.map((p, pi) => {
+          const ls = lessons.filter((l) => l.part === pi + 1);
+          return (
+            <li class="road-part">
+              <div class="road-dot" aria-hidden="true"><Tx t={{ en: String(pi + 1), bn: bnDigits(pi + 1) }} short /></div>
+              <div class="min-w-0">
+                <p class="text-sm font-medium text-faint"><Tx t={{ en: `Part ${pi + 1}`, bn: `পর্ব ${bnDigits(pi + 1)}` }} short /></p>
+                <h3 class="font-serif text-[1.55rem] font-medium leading-snug text-ink"><Tx t={p.title} /></h3>
+                <p class="mt-1 max-w-[44rem] text-muted"><Tx t={p.goal} /></p>
+                <ul class="mt-4 grid gap-2.5 md:grid-cols-2">
+                  {ls.map((l) => (
+                    <li>
+                      {l.ready ? (
+                        <a href={l.href} class="lesson-card is-ready" data-slug={l.slug}>
+                          <span class="lc-n"><Tx t={{ en: String(l.n), bn: bnDigits(l.n) }} short /></span>
+                          <span class="min-w-0">
+                            <span class="lc-title"><Tx t={l.title} /></span>
+                            <span class="lc-blurb"><Tx t={l.blurb} /></span>
+                          </span>
+                          <span class="lc-check" aria-hidden="true"><Icon name="check" size={14} /></span>
+                        </a>
+                      ) : (
+                        <div class="lesson-card">
+                          <span class="lc-n"><Tx t={{ en: String(l.n), bn: bnDigits(l.n) }} short /></span>
+                          <span class="min-w-0">
+                            <span class="lc-title"><Tx t={l.title} /> <span class="lc-soon"><Tx t={{ en: 'coming soon', bn: 'শীঘ্রই আসছে' }} short /></span></span>
+                            <span class="lc-blurb"><Tx t={l.blurb} /></span>
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  </main>
+  <Footer />
+</Base>
+
+<script>
+  import { load } from '../../../components/learn/rust/progress';
+  import { setTx, bnDigits } from '../../../components/learn/i18n';
+
+  const s = load();
+  const cards = [...document.querySelectorAll<HTMLAnchorElement>('.lesson-card.is-ready')];
+  const total = document.querySelectorAll('.lesson-card').length;
+  cards.forEach((c) => c.classList.toggle('is-done', s.done.includes(c.dataset.slug!)));
+  const done = cards.filter((c) => c.classList.contains('is-done')).length;
+  if (done || s.last) {
+    document.querySelector<HTMLElement>('[data-progress-box]')!.hidden = false;
+    setTx(document.querySelector('[data-progress-text]')!, { en: `${done} / ${total} done`, bn: `${bnDigits(done)} / ${bnDigits(total)} শেষ` }, true);
+    document.querySelector<HTMLElement>('[data-progress-bar]')!.style.width = `${(done / total) * 100}%`;
+  }
+  // "Continue": the first ready lesson not yet done, after the last one opened.
+  const start = document.querySelector<HTMLAnchorElement>('[data-start]');
+  const lastIdx = cards.findIndex((c) => c.dataset.slug === s.last);
+  const nextCard = cards.slice(Math.max(0, lastIdx)).find((c) => !c.classList.contains('is-done')) ?? cards.find((c) => !c.classList.contains('is-done'));
+  if (start && (done || s.last) && nextCard) {
+    start.href = nextCard.href;
+    const n = nextCard.querySelector('.lc-n .l-en')?.textContent ?? '';
+    setTx(start.querySelector('[data-start-label]')!, { en: `Continue: lesson ${n}`, bn: `চালিয়ে যান: lesson ${bnDigits(n)}` }, true);
+  }
+</script>
+
+<style>
+  .road { position: relative; display: grid; gap: 3rem; }
+  .road::before { content: ''; position: absolute; top: 0.5rem; bottom: 0.5rem; left: 1.05rem; width: 2px; background: linear-gradient(var(--color-signal), var(--color-rule) 40%); }
+  .road-part { position: relative; display: grid; grid-template-columns: 2.1rem minmax(0, 1fr); gap: 1rem; }
+  @media (min-width: 640px) { .road-part { gap: 1.5rem; } }
+  .road-dot { position: relative; display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 999px; border: 2px solid var(--color-signal); background: var(--color-night); font-size: 0.85rem; font-weight: 700; color: var(--color-signal); }
+  .lesson-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.8rem; height: 100%; padding: 0.85rem 1rem; border-radius: 14px; border: 1px solid var(--color-rule); }
+  .lesson-card:not(.is-ready) { opacity: 0.62; border-style: dashed; }
+  .lesson-card.is-ready { background: rgb(70 211 230 / 0.04); border-color: rgb(70 211 230 / 0.3); transition: border-color 0.2s, background-color 0.2s, transform 0.25s var(--ease-out-soft); }
+  .lesson-card.is-ready:hover { border-color: var(--color-signal); background: rgb(70 211 230 / 0.08); transform: translateY(-2px); }
+  .lc-n { display: grid; place-items: center; width: 1.8rem; height: 1.8rem; border-radius: 8px; font-size: 0.8rem; font-weight: 700; color: var(--color-muted); background: rgb(255 255 255 / 0.05); }
+  .is-ready .lc-n { color: #06202a; background: var(--color-signal); }
+  .lc-title { display: block; font-weight: 600; color: var(--color-ink); line-height: 1.35; }
+  .lc-blurb { display: block; margin-top: 0.2rem; font-size: 0.9rem; line-height: 1.5; color: var(--color-muted); }
+  .lc-soon { display: inline-block; margin-left: 0.3rem; padding: 0 0.45rem; border-radius: 999px; font-size: 0.7rem; font-weight: 500; vertical-align: 0.1em; color: var(--color-faint); background: rgb(255 255 255 / 0.06); }
+  .lc-check { display: grid; place-items: center; align-self: start; width: 1.4rem; height: 1.4rem; border-radius: 999px; border: 1px solid var(--color-rule-strong); color: transparent; }
+  .lesson-card.is-done .lc-check { background: var(--color-ok); border-color: var(--color-ok); color: #06202a; }
+</style>

@@ -1,0 +1,729 @@
+---
+title: 'Variables, mutability and shadowing'
+titleBn: 'Variable, mutability আর shadowing'
+summary: 'In Rust a value cannot change unless you say so. Learn what let really does, what mut unlocks, how shadowing lets you reuse a name, when to use const, and why "locked by default" makes programs easier to trust.'
+summaryBn: 'Rust-এ আপনি না বললে কোনো value বদলায় না। জানুন let আসলে কী করে, mut কী খুলে দেয়, shadowing দিয়ে কীভাবে একই নাম আবার ব্যবহার করা যায়, const কখন লাগে, আর "ডিফল্টভাবে locked" থাকা কেন program-কে বেশি ভরসাযোগ্য করে।'
+description: 'Rust variables for beginners in English and Bangla: let, immutability by default, mut, shadowing and scopes, const, naming rules, with step-by-step memory animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const mutCode = `fn main() {
+    let score = 10;
+    let mut lives = 3;
+    lives = lives - 1;
+    println!("{score} points, {lives} lives");
+}`;
+
+export const lockedCode = `fn main() {
+    let score = 10;
+    println!("score = {score}");
+    score = 20; // {not allowed|অনুমতি নেই}
+    println!("score = {score}");
+}`;
+
+export const shadowCode = `fn main() {
+    let x = 5;
+    let x = x + 1;
+    {
+        let x = x * 2;
+        println!("inside the block: {x}");
+    }
+    println!("outside: {x}");
+}`;
+
+export const quizShadow = `fn main() {
+    let x = 1;
+    let x = x + 1;
+    let mut y = x;
+    y += 10;
+    let x = x * 3;
+    println!("{x} {y}");
+}`;
+
+export const quizConst = `const MAX_PLAYERS = 4;`;
+
+<En>
+
+**What you will learn**
+
+- What `let` does: giving a value a name
+- Why Rust variables are **immutable** (cannot change) by default, and why that is a good thing
+- How `mut` makes a variable changeable, and what it does *not* allow
+- **Shadowing**: making a new variable with an old name, and how **scopes** (blocks of `{ }`) decide which one you see
+- **Constants** with `const`, and Rust's naming rules
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- `let` কী করে: একটা value-কে নাম দেওয়া
+- Rust-এর variable কেন ডিফল্টভাবে **immutable** (বদলানো যায় না), আর সেটা কেন ভালো
+- `mut` দিয়ে কীভাবে variable বদলানোর মতো করা যায়, আর এটা কী কী *করতে দেয় না*
+- **Shadowing**: পুরোনো নাম দিয়ে নতুন variable বানানো, আর **scope** (`{ }`-এর block) কীভাবে ঠিক করে কোনটা দেখা যাবে
+- `const` দিয়ে **constant**, আর Rust-এর নামকরণের নিয়ম
+
+</Bn>
+
+<H2 id="let" en="let: giving a value a name" bn="let: একটা value-কে নাম দেওয়া" />
+
+<En>
+
+A **variable** is a name for a value, so you can use the value again later. In Rust you create one with `let`:
+
+</En>
+<Bn>
+
+**Variable** হলো একটা value-র নাম, যাতে পরে আবার value-টা ব্যবহার করা যায়। Rust-এ variable বানানো হয় `let` দিয়ে:
+
+</Bn>
+
+```rust
+let score = 10;
+```
+
+<En>
+
+Read it as: "let `score` be 10". Three things just happened:
+
+1. Rust made room in memory for a value (on the **stack**, a fast area for small values; you will meet it properly in lesson 8).
+2. It put `10` there.
+3. It gave that spot the name `score`, so you can write `score` instead of remembering where it is.
+
+Notice you did not have to say *what kind* of value it is. Rust worked out that `10` is a whole number on its own. This is called **type inference**, and you will learn about types in the next lesson.
+
+</En>
+<Bn>
+
+পড়ুন এভাবে: "`score` হোক 10"। এই একটা লাইনে তিনটে ঘটনা ঘটল:
+
+1. Rust memory-তে একটা value-র জন্য জায়গা করল (**stack**-এ, ছোট value-র জন্য একটা দ্রুত জায়গা; ঠিকঠাক পরিচয় হবে lesson 8-এ)।
+2. সেখানে `10` রাখল।
+3. সেই জায়গার নাম দিল `score`, যাতে জায়গাটা কোথায় মনে না রেখে শুধু `score` লিখলেই চলে।
+
+খেয়াল করুন, value-টা *কী ধরনের* তা বলে দিতে হয়নি। `10` যে পূর্ণ সংখ্যা, Rust নিজেই বুঝে নিয়েছে। একে বলে **type inference**; type নিয়ে বিস্তারিত পরের lesson-এ।
+
+</Bn>
+
+<H2 id="immutable" en="Locked by default" bn="ডিফল্টভাবে locked" />
+
+<En>
+
+Here is the first big surprise for people coming from Python or JavaScript. Try to change `score` and the compiler refuses:
+
+</En>
+<Bn>
+
+Python বা JavaScript থেকে আসা মানুষদের জন্য প্রথম বড় চমকটা এখানেই। `score` বদলাতে গেলে compiler রাজি হয় না:
+
+</Bn>
+
+<Figure caption={{ en: 'A variable made with plain let cannot be given a new value.', bn: 'শুধু let দিয়ে বানানো variable-এ নতুন value দেওয়া যায় না।' }} hint={{ en: 'The lock icon in the stack means "immutable".', bn: 'Stack-এ তালার চিহ্ন মানে "immutable"।' }}>
+<CodeTrace
+  code={lockedCode}
+  steps={[
+    { line: 2, note: { en: 'let score = 10 creates an immutable variable. The lock means: this name will hold 10 for as long as it exists.', bn: 'let score = 10 একটা immutable variable বানায়। তালার মানে: যতক্ষণ এই নাম আছে, ততক্ষণ এটা 10-ই থাকবে।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10', state: 'new' }] }] },
+    { line: 3, note: { en: 'Reading the value is always fine.', bn: 'Value পড়ায় কোনো বাধা নেই।' }, print: 'score = 10\n' },
+    { line: 4, tone: 'danger', title: { en: 'error[E0384]', bn: 'error[E0384]' }, note: { en: 'Assigning a new value to an immutable variable is a compile error. Nothing runs at all: the compiler stops the whole program before it is built.', bn: 'Immutable variable-এ নতুন value দেওয়া compile error। কিছুই চলে না: পুরো program বানানোর আগেই compiler থামিয়ে দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10', state: 'error' }] }], error: 'error[E0384]: cannot assign twice to immutable variable `score`\n --> src/main.rs:4:5\n  |\n2 |     let score = 10;\n  |         ----- first assignment to `score`\n4 |     score = 20;\n  |     ^^^^^^^^^^ cannot assign twice to immutable variable\nhelp: consider making this binding mutable\n  |\n2 |     let mut score = 10;\n  |         +++' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Read the error with the routine from the last lesson: the headline says what is wrong, `^^^` marks the line that tries to change it, `---` marks where the variable was created, and `help:` gives the exact fix: add `mut`.
+
+**But why would a language make this the default?** It sounds like an obstacle. It is actually one of Rust's best ideas.
+
+</En>
+<Bn>
+
+আগের lesson-এর অভ্যাস মেনে error-টা পড়ুন: শিরোনাম বলছে কী ভুল, `^^^` দেখাচ্ছে কোন লাইন value বদলাতে চাইছে, `---` দেখাচ্ছে variable-টা কোথায় তৈরি হয়েছিল, আর `help:` একদম ঠিক সমাধান দিচ্ছে: `mut` যোগ করুন।
+
+**কিন্তু কোনো ভাষা এটাকে ডিফল্ট করবে কেন?** শুনতে বাধার মতো লাগে। আসলে এটা Rust-এর সেরা ভাবনাগুলোর একটা।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of the difference between something written **in pen** and something written **on a whiteboard**.
+
+When you read a printed receipt, you trust it completely: the total says 450 taka, and it will still say 450 taka tomorrow. A whiteboard is useful too, but you can never be sure the number you read this morning is still there; someone may have rubbed it out.
+
+In Rust, `let` writes in pen. `let mut` gives you a whiteboard. Most values in a program are receipts: computed once and then only read. Rust makes the safe, trustworthy choice the default, and makes you say out loud when you need a whiteboard.
+
+</En>
+<Bn>
+
+**কলমে** লেখা আর **whiteboard-এ** লেখার পার্থক্যটা ভাবুন।
+
+দোকানের ছাপা রসিদ পড়লে আপনি পুরো ভরসা করেন: মোট লেখা ৪৫০ টাকা, কালও ৪৫০ টাকাই লেখা থাকবে। Whiteboard-ও কাজের, কিন্তু সকালে যে সংখ্যা পড়েছিলেন, সেটা এখনো আছে কি না কখনো নিশ্চিত হওয়া যায় না; কেউ হয়তো মুছে দিয়েছে।
+
+Rust-এ `let` লেখে কলমে। `let mut` আপনাকে whiteboard দেয়। একটা program-এর বেশিরভাগ value আসলে রসিদের মতো: একবার হিসাব হয়, তারপর শুধু পড়া হয়। তাই Rust নিরাপদ, ভরসাযোগ্য পথটাকেই ডিফল্ট করেছে, আর whiteboard লাগলে আপনাকে মুখ ফুটে বলতে হয়।
+
+</Bn>
+</Note>
+
+<Note kind="why">
+<En>
+
+Immutability by default pays off in three ways:
+
+1. **Easier reading.** When you see `let total = ...`, you know `total` never changes below that line. You do not have to scan 200 lines to check whether something modified it.
+2. **Fewer bugs.** A whole class of bugs ("I didn't expect that value to change!") cannot happen. If you change a value you did not mean to change, the compiler tells you.
+3. **Safe sharing.** Later, when many threads run at once, data that cannot change can be shared freely, because nobody can be halfway through changing it. This is a seed of the "fearless concurrency" from lesson 1.
+
+</En>
+<Bn>
+
+ডিফল্টভাবে immutable থাকার লাভ তিনটে:
+
+1. **পড়া সহজ।** `let total = ...` দেখলেই জানেন, এই লাইনের নিচে `total` আর কখনো বদলাবে না। কেউ বদলেছে কি না দেখতে ২০০ লাইন ঘাঁটতে হয় না।
+2. **Bug কম।** "এই value বদলে যাবে ভাবিনি!" ধরনের পুরো এক গোষ্ঠীর bug ঘটতেই পারে না। ভুল করে কোনো value বদলে ফেললে compiler জানিয়ে দেয়।
+3. **নিরাপদে ভাগাভাগি।** পরে যখন অনেকগুলো thread একসাথে চলবে, যে data বদলায় না তা নির্ভয়ে ভাগ করা যায়, কারণ কেউ সেটা আধা-বদলানো অবস্থায় রেখে দিতে পারে না। Lesson 1-এর "fearless concurrency"-র বীজ এখানেই।
+
+</Bn>
+</Note>
+
+<H2 id="mut" en="mut: asking for a whiteboard" bn="mut: whiteboard চেয়ে নেওয়া" />
+
+<En>
+
+When a value really does need to change, such as a counter, a running total or a game's remaining lives, add `mut` (short for *mutable*, "changeable"):
+
+</En>
+<Bn>
+
+যখন সত্যিই value বদলানো দরকার, যেমন একটা counter, চলতি যোগফল বা game-এ বাকি জীবন, তখন `mut` যোগ করুন (*mutable*-এর সংক্ষেপ, মানে "বদলানো যায়"):
+
+</Bn>
+
+<Figure caption={{ en: 'mut marks a variable as changeable. The change is visible right where the variable is created.', bn: 'mut একটা variable-কে বদলানোর যোগ্য বলে চিহ্নিত করে। Variable যেখানে তৈরি, সেখানেই বদলের ইঙ্গিত দেখা যায়।' }}>
+<CodeTrace
+  code={mutCode}
+  steps={[
+    { line: 2, note: { en: 'score is immutable (the lock). It will be 10 for its whole life.', bn: 'score immutable (তালা)। সারাজীবন এটা 10-ই থাকবে।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10', state: 'new' }] }] },
+    { line: 3, note: { en: 'lives is declared with mut, so it is allowed to change. Anyone reading this line is warned: "watch out, this one changes".', bn: 'lives-কে mut দিয়ে ঘোষণা করা হয়েছে, তাই এটা বদলাতে পারে। এই লাইন যে পড়বে, সে আগেই সতর্ক: "সাবধান, এটা বদলায়"।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10' }, { name: 'lives', type: 'i32', value: '3', mut: true, state: 'new' }] }] },
+    { line: 4, title: { en: 'Right side first, then store', bn: 'আগে ডানদিক, তারপর রাখা' }, note: { en: 'Rust first works out the right side: lives - 1 is 3 - 1 = 2. Then it stores 2 in lives, replacing the 3. The same spot in memory now holds a new value.', bn: 'Rust আগে ডানদিকটা হিসাব করে: lives - 1 মানে 3 - 1 = 2। তারপর 2-টা lives-এ রাখে, 3-এর জায়গায়। Memory-র একই জায়গায় এখন নতুন value।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10' }, { name: 'lives', type: 'i32', value: '2', mut: true, state: 'changed' }] }] },
+    { line: 5, tone: 'ok', note: { en: 'println! reads both values.', bn: 'println! দুটো value-ই পড়ে।' }, print: '10 points, 2 lives\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Two details about `mut` that trip people up:
+
+- **`mut` lets the value change, not the type.** A variable that holds text can get new text, but it cannot start holding a number. Every variable has exactly one type for its whole life.
+- **Unneeded `mut` gets a warning.** If you write `let mut count = 0;` and never change `count`, the compiler warns `variable does not need to be mutable`. It wants `mut` to mean something when a reader sees it.
+
+You will often see the short forms `+=`, `-=` and `*=`. `total += 120;` means `total = total + 120;`.
+
+</En>
+<Bn>
+
+`mut` নিয়ে দুটো খুঁটিনাটি, যেখানে অনেকে হোঁচট খান:
+
+- **`mut` value বদলাতে দেয়, type নয়।** যে variable-এ লেখা আছে তাতে নতুন লেখা রাখা যায়, কিন্তু হঠাৎ সংখ্যা রাখা যায় না। প্রতিটা variable-এর সারাজীবনে type একটাই।
+- **অদরকারি `mut` দিলে warning।** `let mut count = 0;` লিখে কখনো `count` না বদলালে compiler warning দেয়: `variable does not need to be mutable`। সে চায় পাঠক `mut` দেখলে সেটার যেন সত্যিই মানে থাকে।
+
+প্রায়ই `+=`, `-=`, `*=`-এর মতো ছোট রূপ দেখবেন। `total += 120;` মানে `total = total + 120;`।
+
+</Bn>
+
+<H2 id="shadowing" en="Shadowing: a new variable with an old name" bn="Shadowing: পুরোনো নামে নতুন variable" />
+
+<En>
+
+Rust allows something that looks like a mistake at first: writing `let` again with a name that already exists.
+
+```rust
+let x = 5;
+let x = x + 1;
+```
+
+This does **not** change the first `x`. It creates a **brand new variable** that happens to have the same name, and the new one **shadows** (hides) the old one. From that line on, `x` means the new variable.
+
+Shadowing gets really interesting with **scopes**. A scope is a region of code between `{` and `}`. Variables created inside a scope exist only until its closing `}`. Step through this carefully; it is the clearest way to understand both ideas.
+
+</En>
+<Bn>
+
+Rust এমন একটা জিনিস করতে দেয়, যেটা প্রথমে ভুল মনে হয়: আগে থেকে থাকা নাম দিয়ে আবার `let` লেখা।
+
+```rust
+let x = 5;
+let x = x + 1;
+```
+
+এটা প্রথম `x`-কে **বদলায় না**। এটা **একদম নতুন একটা variable** বানায়, ঘটনাচক্রে যার নামও `x`, আর নতুনটা পুরোনোটাকে **shadow** করে (আড়াল করে)। ওই লাইন থেকে `x` মানে নতুন variable-টা।
+
+Shadowing আসল মজা দেখায় **scope**-এর সাথে। Scope হলো `{` আর `}`-এর মাঝের অংশটুকু। Scope-এর ভেতরে তৈরি variable শুধু তার শেষ `}` পর্যন্ত বাঁচে। নিচের figure-টা মন দিয়ে ধাপে ধাপে দেখুন; দুটো ভাবনা বোঝার সবচেয়ে পরিষ্কার উপায় এটাই।
+
+</Bn>
+
+<Figure caption={{ en: 'Shadowing and scopes: each let makes a new variable; a closing brace removes the variables made inside it.', bn: 'Shadowing আর scope: প্রতিটা let নতুন variable বানায়; শেষ বন্ধনী তার ভেতরে বানানো variable-গুলো সরিয়ে দেয়।' }} hint={{ en: 'Watch the stack: hidden variables are still there, just greyed out.', bn: 'Stack খেয়াল করুন: আড়ালে থাকা variable-গুলো মুছে যায়নি, শুধু ধূসর।' }}>
+<CodeTrace
+  code={shadowCode}
+  steps={[
+    { line: 2, note: { en: 'A variable x is created with the value 5.', bn: 'x নামের একটা variable তৈরি হলো, value 5।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'new' }] }] },
+    { line: 3, title: { en: 'A second x', bn: 'দ্বিতীয় একটা x' }, note: { en: 'The right side runs first, using the old x: 5 + 1 = 6. Then let creates a second variable, also called x, holding 6. The first x is now hidden: it still exists, but the name x points to the new one.', bn: 'আগে ডানদিক চলে, পুরোনো x দিয়ে: 5 + 1 = 6। তারপর let দ্বিতীয় একটা variable বানায়, তার নামও x, value 6। প্রথম x এখন আড়ালে: আছে ঠিকই, কিন্তু x নামটা এখন নতুনটাকে বোঝায়।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'shadowed' }, { name: 'x', type: 'i32', value: '6', state: 'new' }] }] },
+    { line: 4, title: { en: 'A new scope opens', bn: 'নতুন scope শুরু' }, note: { en: 'The { opens an inner block. Anything created inside it will be removed at its closing }.', bn: '{ দিয়ে একটা ভেতরের block শুরু হলো। এর ভেতরে যা তৈরি হবে, সব মুছে যাবে তার শেষ }-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'shadowed' }, { name: 'x', type: 'i32', value: '6' }] }, { fn: '{ inner block }', vars: [] }] },
+    { line: 5, note: { en: 'Inside the block, let x = x * 2 uses the current x (6) and creates a third x = 12, which lives only inside this block. The outer x = 6 is hidden for now.', bn: 'Block-এর ভেতরে let x = x * 2 এখনকার x (6) দিয়ে হিসাব করে তৃতীয় একটা x = 12 বানায়, যে শুধু এই block-এর ভেতরেই বাঁচে। বাইরের x = 6 আপাতত আড়ালে।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'shadowed' }, { name: 'x', type: 'i32', value: '6', state: 'shadowed' }] }, { fn: '{ inner block }', vars: [{ name: 'x', type: 'i32', value: '12', state: 'new' }] }] },
+    { line: 6, note: { en: 'Inside the block, x means the newest one: 12.', bn: 'Block-এর ভেতরে x মানে সবচেয়ে নতুনটা: 12।' }, print: 'inside the block: 12\n' },
+    { line: 7, tone: 'ok', title: { en: 'The scope ends', bn: 'Scope শেষ' }, note: { en: 'At the closing }, the block\'s variables are dropped. The x = 12 is gone, and the outer x = 6 is visible again. Nothing was ever changed; a variable simply went away.', bn: 'শেষ }-এ block-এর variable-গুলো drop হয়ে যায়। x = 12 আর নেই, বাইরের x = 6 আবার দেখা যাচ্ছে। কোনো কিছুই বদলানো হয়নি; শুধু একটা variable চলে গেছে।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'shadowed' }, { name: 'x', type: 'i32', value: '6' }] }] },
+    { line: 8, note: { en: 'So outside the block, x is 6.', bn: 'তাই block-এর বাইরে x হলো 6।' }, print: 'outside: 6\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="analogy">
+<En>
+
+Shadowing is like **sticky notes**. `let x = 5` sticks a note saying "x" on a box holding 5. `let x = x + 1` sticks a new "x" note on a *new* box holding 6, right on top. You still see only one "x" note, the top one. Opening a block `{` is like starting a new layer of notes; when the block closes `}`, that whole layer is peeled off, and the note below shows again.
+
+</En>
+<Bn>
+
+Shadowing হলো অনেকটা **sticky note**-এর মতো। `let x = 5` মানে 5 রাখা একটা বাক্সে "x" লেখা চিরকুট সাঁটা। `let x = x + 1` মানে 6 রাখা একটা *নতুন* বাক্সে নতুন "x" চিরকুট, ঠিক আগেরটার ওপরে। আপনি তখনো একটাই "x" চিরকুট দেখেন, সবার ওপরেরটা। Block `{` খোলা মানে চিরকুটের নতুন একটা স্তর শুরু; block বন্ধ `}` হলে সেই পুরো স্তরটা খুলে ফেলা হয়, আর নিচের চিরকুটটা আবার দেখা যায়।
+
+</Bn>
+</Note>
+
+<H2 id="shadow-vs-mut" en="Shadowing or mut? They are different tools" bn="Shadowing নাকি mut? দুটো আলাদা হাতিয়ার" />
+
+<En>
+
+Both let you "update" a name, but they work very differently. Shadowing makes a new variable, so the new one may even have a **different type**. A very common use: turning text into a number, without inventing a second name like `input_num`.
+
+</En>
+<Bn>
+
+দুটো দিয়েই একটা নাম "হালনাগাদ" করা যায়, কিন্তু কাজের ধরন একদম আলাদা। Shadowing নতুন variable বানায়, তাই নতুনটার **type আলাদাও** হতে পারে। খুব চেনা একটা ব্যবহার: লেখাকে সংখ্যায় বদলানো, `input_num`-এর মতো দ্বিতীয় কোনো নাম না বানিয়েই।
+
+</Bn>
+
+```rust
+let input = "42";              // text (&str)
+let input: i32 = input.parse().unwrap(); // a number now, same name
+println!("{}", input + 1);     // 43
+```
+
+<En>
+
+(`.parse().unwrap()` turns text into a number; you will learn exactly how it works, and what `unwrap` risks, in Part 5.) With `mut`, the same idea fails, because a mutable variable keeps its type:
+
+</En>
+<Bn>
+
+(`.parse().unwrap()` লেখাকে সংখ্যায় বদলায়; এটা ঠিক কীভাবে কাজ করে, আর `unwrap`-এ কী ঝুঁকি, তা শিখবেন Part 5-এ।) একই কাজ `mut` দিয়ে করতে গেলে ব্যর্থ হয়, কারণ mutable variable-এর type বদলায় না:
+
+</Bn>
+
+```rust
+let mut spaces = "   ";
+spaces = spaces.len(); // error[E0308]: mismatched types: expected `&str`, found `usize`
+```
+
+<Figure caption={{ en: 'mut changes the value in the same box. Shadowing puts a new box on top.', bn: 'mut একই বাক্সে value বদলায়। Shadowing ওপরে নতুন বাক্স বসায়।' }}>
+  <Compare sides={[
+    {
+      title: 'let mut',
+      tone: 'neutral',
+      flow: [{ en: 'One box', bn: 'একটাই বাক্স' }, { en: 'New value inside', bn: 'ভেতরে নতুন value' }, { en: 'Same type forever', bn: 'Type সারাজীবন এক' }],
+      points: [
+        { en: 'Use for values that keep changing: counters, totals, positions', bn: 'যে value বারবার বদলায়: counter, যোগফল, অবস্থান' },
+        { en: 'Works in loops (you cannot "re-let" across loop rounds)', bn: 'Loop-এর মধ্যে কাজ করে (loop-এর এক পাক থেকে আরেক পাকে "আবার let" করা যায় না)' },
+      ],
+    },
+    {
+      title: { en: 'Shadowing (let again)', bn: 'Shadowing (আবার let)' },
+      tone: 'good',
+      flow: [{ en: 'New box, same name', bn: 'নতুন বাক্স, একই নাম' }, { en: 'Old one hidden', bn: 'পুরোনোটা আড়ালে' }, { en: 'Type may change', bn: 'Type বদলাতে পারে' }],
+      points: [
+        { en: 'Use for step-by-step transformations: text → number, raw → cleaned', bn: 'ধাপে ধাপে রূপান্তরে: লেখা → সংখ্যা, কাঁচা → পরিষ্কার' },
+        { en: 'Each version stays immutable, so it is still easy to trust', bn: 'প্রতিটা সংস্করণ immutable থাকে, তাই ভরসা করা সহজ' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+Not sure which to pick? Answer the questions:
+
+</En>
+<Bn>
+
+কোনটা নেবেন বুঝতে পারছেন না? প্রশ্নগুলোর উত্তর দিন:
+
+</Bn>
+
+<Figure caption={{ en: 'let, let mut, or shadowing?', bn: 'let, let mut, নাকি shadowing?' }}>
+  <DecisionTree start="change" nodes={{
+    change: { q: { en: 'After you first set it, does the value ever need to change?', bn: 'প্রথমবার রাখার পর value-টা কি কখনো বদলাতে হবে?' }, yes: 'loop', no: 'plain' },
+    loop: { q: { en: 'Does it change again and again (in a loop, or many times)?', bn: 'এটা কি বারবার বদলায় (loop-এ, বা অনেকবার)?' }, yes: 'mut', no: 'type' },
+    type: { q: { en: 'Is each change a new stage of the same data, like text → number → rounded number?', bn: 'প্রতিটা বদল কি একই data-র নতুন এক ধাপ, যেমন লেখা → সংখ্যা → গোল করা সংখ্যা?' }, yes: 'shadow', no: 'mut' },
+    plain: { answer: { en: 'Use plain let', bn: 'শুধু let ব্যবহার করুন' }, detail: { en: 'The default. Most variables in good Rust code never change.', bn: 'এটাই ডিফল্ট। ভালো Rust code-এ বেশিরভাগ variable কখনো বদলায় না।' }, tone: 'ok' },
+    mut: { answer: { en: 'Use let mut', bn: 'let mut ব্যবহার করুন' }, detail: { en: 'A counter, a total, a position, a list you keep adding to.', bn: 'Counter, যোগফল, অবস্থান, বা এমন list যাতে বারবার যোগ করছেন।' }, tone: 'warn' },
+    shadow: { answer: { en: 'Use shadowing: let the same name again', bn: 'Shadowing: একই নামে আবার let' }, detail: { en: 'Each stage stays immutable, and the type may change between stages.', bn: 'প্রতিটা ধাপ immutable থাকে, আর ধাপে ধাপে type বদলাতেও পারে।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="const" en="Constants: values fixed forever" bn="Constant: চিরকালের জন্য স্থির value" />
+
+<En>
+
+Some values are fixed facts about your program: the number of seconds in an hour, the maximum number of players, a tax rate. For these, use `const`:
+
+</En>
+<Bn>
+
+কিছু value আপনার program-এর স্থায়ী সত্য: এক ঘণ্টায় কত সেকেন্ড, সর্বোচ্চ কতজন খেলোয়াড়, করের হার। এগুলোর জন্য `const` ব্যবহার করুন:
+
+</Bn>
+
+```rust
+const SECONDS_PER_HOUR: u32 = 60 * 60;
+
+fn main() {
+    println!("{SECONDS_PER_HOUR}"); // 3600
+}
+```
+
+<En>
+
+How a `const` differs from `let`:
+
+| | `let` | `const` |
+|---|---|---|
+| Can be `mut`? | Yes, if you write `let mut` | Never |
+| Type written out? | Optional (Rust infers it) | **Required**: `const MAX: u32 = 4;` |
+| Where? | Inside functions | Anywhere, even outside all functions |
+| Value known when? | Can be computed while the program runs | Must be computable by the compiler |
+| Naming style | `snake_case` | `SCREAMING_SNAKE_CASE` |
+
+The compiler copies a constant's value into every place it is used, so it costs nothing to use one. Give magic numbers a name with `const`: `MAX_PLAYERS` explains itself; a bare `4` in the middle of your code does not.
+
+</En>
+<Bn>
+
+`const` আর `let`-এর পার্থক্য:
+
+| | `let` | `const` |
+|---|---|---|
+| `mut` হতে পারে? | হ্যাঁ, `let mut` লিখলে | কখনোই না |
+| Type লিখতে হয়? | ঐচ্ছিক (Rust নিজে বোঝে) | **বাধ্যতামূলক**: `const MAX: u32 = 4;` |
+| কোথায় লেখা যায়? | Function-এর ভেতরে | যেকোনো জায়গায়, সব function-এর বাইরেও |
+| Value কখন জানা যায়? | Program চলার সময় হিসাব হতে পারে | Compiler-কেই হিসাব করে ফেলতে পারতে হবে |
+| নামের ধরন | `snake_case` | `SCREAMING_SNAKE_CASE` |
+
+Compiler constant-এর value-টা যেখানে যেখানে ব্যবহার হয় সব জায়গায় বসিয়ে দেয়, তাই ব্যবহারে কোনো খরচ নেই। কোডের মাঝখানে হঠাৎ কোনো সংখ্যা ("magic number") থাকলে `const` দিয়ে নাম দিন: `MAX_PLAYERS` নিজেই নিজের মানে বলে দেয়; শুধু `4` বলে না।
+
+</Bn>
+
+<H2 id="names" en="Naming rules" bn="নামকরণের নিয়ম" />
+
+<En>
+
+- Variable and function names use **snake_case**: lowercase words joined by underscores, like `total_price` or `lives_left`. If you write `myScore`, the compiler compiles it but warns ``variable `myScore` should have a snake case name``.
+- Constants use **SCREAMING_SNAKE_CASE**: `MAX_PLAYERS`.
+- Names start with a letter or `_`, then letters, digits or `_`. They cannot be keywords like `let`, `fn` or `match`.
+- A name starting with `_`, like `_unused`, tells the compiler "I know I'm not using this", and silences the unused-variable warning.
+
+</En>
+<Bn>
+
+- Variable আর function-এর নাম **snake_case**-এ: ছোট হাতের শব্দ, underscore দিয়ে জোড়া, যেমন `total_price` বা `lives_left`। `myScore` লিখলে compile হবে ঠিকই, কিন্তু compiler warning দেবে: ``variable `myScore` should have a snake case name``।
+- Constant-এর নাম **SCREAMING_SNAKE_CASE**-এ: `MAX_PLAYERS`।
+- নাম শুরু হবে অক্ষর বা `_` দিয়ে, তারপর অক্ষর, অঙ্ক বা `_`। `let`, `fn`, `match`-এর মতো keyword নাম হতে পারে না।
+- `_` দিয়ে শুরু হওয়া নাম, যেমন `_unused`, compiler-কে বলে "জানি এটা ব্যবহার করছি না", তাতে unused variable-এর warning চুপ হয়ে যায়।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake" title={{ en: 'Adding mut everywhere "just in case"', bn: '"কাজে লাগতে পারে" ভেবে সব জায়গায় mut' }}>
+<En>
+
+It is tempting to write `let mut` for every variable so the compiler stops complaining. Don't. You lose the main benefit (knowing what never changes), and the compiler will warn about every unneeded `mut` anyway. Start with plain `let`; add `mut` only when the compiler tells you a change is needed and you agree.
+
+</En>
+<Bn>
+
+Compiler-এর আপত্তি থামাতে সব variable-এ `let mut` লিখে দেওয়ার লোভ হয়। করবেন না। তাতে মূল লাভটাই হারান (কোনটা কখনো বদলায় না তা জানা), আর অদরকারি প্রতিটা `mut`-এর জন্য compiler warning তো দেবেই। শুরু করুন সাধারণ `let` দিয়ে; `mut` যোগ করুন তখনই, যখন compiler বলছে বদল দরকার আর আপনিও একমত।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Thinking shadowing changes the old variable', bn: 'ভাবা যে shadowing পুরোনো variable বদলায়' }}>
+<En>
+
+After `let x = 5; { let x = 10; }`, the outer `x` is still 5. Shadowing inside a block never reaches outside it. If you meant to change the outer variable, it must be `let mut x` and you write `x = 10;` (no `let`) inside the block.
+
+</En>
+<Bn>
+
+`let x = 5; { let x = 10; }`-এর পর বাইরের `x` তখনো 5। Block-এর ভেতরের shadowing কখনো বাইরে পৌঁছায় না। বাইরের variable বদলাতে চাইলে সেটাকে `let mut x` হতে হবে, আর block-এর ভেতরে লিখতে হবে `x = 10;` (`let` ছাড়া)।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Using a variable before giving it a value', bn: 'Value দেওয়ার আগেই variable ব্যবহার' }}>
+<En>
+
+You can write `let total: i32;` with no value, but reading it before assigning gives ``error[E0381]: used binding `total` isn't initialized``. Rust never lets you read garbage from memory. In other languages this could silently give you whatever leftover number was sitting there.
+
+</En>
+<Bn>
+
+`let total: i32;` লিখে value ছাড়া রাখা যায়, কিন্তু value দেওয়ার আগে পড়তে গেলে আসবে ``error[E0381]: used binding `total` isn't initialized``। Rust কখনো memory থেকে আবর্জনা পড়তে দেয় না। অন্য কিছু ভাষায় এমন হলে চুপচাপ সেখানে পড়ে থাকা যেকোনো পুরোনো সংখ্যা পেয়ে যেতেন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+This program does not compile. Fix it in the smallest way, without removing any line.
+
+</En>
+<Bn>
+
+এই program compile হয় না। কোনো লাইন না মুছে, সবচেয়ে ছোট বদল দিয়ে ঠিক করুন।
+
+</Bn>
+
+```rust
+fn main() {
+    let temperature = 30;
+    println!("Morning: {temperature}°C");
+    temperature = 35;
+    println!("Afternoon: {temperature}°C");
+}
+```
+
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let mut temperature = 30;
+    println!("Morning: {temperature}°C");
+    temperature = 35;
+    println!("Afternoon: {temperature}°C");
+}
+```
+
+<En>
+
+The temperature genuinely changes during the day, so `mut` is the right tool. (Shadowing with `let temperature = 35;` would also compile; but since it is the same measurement being updated, `mut` describes the intent better.)
+
+</En>
+<Bn>
+
+দিনের বেলায় তাপমাত্রা সত্যিই বদলায়, তাই এখানে `mut`-ই ঠিক হাতিয়ার। (`let temperature = 35;` লিখে shadowing করলেও compile হতো; কিন্তু যেহেতু একই মাপ হালনাগাদ হচ্ছে, `mut` উদ্দেশ্যটা ভালো বোঝায়।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+You bought three things: 120, 80 and 45 taka. Write a program that starts a running `total` at 0, adds each price with `+=`, and prints `Total: 245 taka`. Then add a constant `DISCOUNT: i32 = 20` and print the total after the discount, without changing `total`.
+
+</En>
+<Bn>
+
+তিনটে জিনিস কিনেছেন: ১২০, ৮০ আর ৪৫ টাকার। এমন একটা program লিখুন, যেটা চলতি `total` 0 থেকে শুরু করে, `+=` দিয়ে প্রতিটা দাম যোগ করে, আর print করে `Total: 245 taka`। তারপর একটা constant `DISCOUNT: i32 = 20` যোগ করে ছাড়ের পরের মোট print করুন, `total` না বদলে।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+const DISCOUNT: i32 = 20;
+
+fn main() {
+    let mut total = 0;
+    total += 120;
+    total += 80;
+    total += 45;
+    println!("Total: {total} taka");
+
+    let to_pay = total - DISCOUNT;
+    println!("After discount: {to_pay} taka"); // 225
+}
+```
+
+<En>
+
+`total` needs `mut` because it grows step by step. `to_pay` is computed once, so plain `let` is right.
+
+</En>
+<Bn>
+
+`total`-এ `mut` লাগে কারণ এটা ধাপে ধাপে বাড়ে। `to_pay` একবারই হিসাব হয়, তাই সাধারণ `let`-ই ঠিক।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Predict the output **before** running it. Draw the sticky notes on paper if it helps. Then run it to check.
+
+</En>
+<Bn>
+
+চালানোর **আগে** output আন্দাজ করুন। দরকার হলে কাগজে sticky note এঁকে নিন। তারপর চালিয়ে মিলিয়ে দেখুন।
+
+</Bn>
+
+```rust
+fn main() {
+    let level = 1;
+    let level = level + 1;
+    {
+        let level = level * 10;
+        println!("A: {level}");
+    }
+    let mut steps = level;
+    steps += 5;
+    println!("B: {level} {steps}");
+}
+```
+
+<Reveal kind="answer">
+<En>
+
+```text
+A: 20
+B: 2 7
+```
+
+`level` becomes 2 by shadowing. Inside the block, a new `level` is 2 × 10 = 20; it disappears at `}`. Outside, `level` is 2 again. `steps` starts as a copy of 2, then `+= 5` makes it 7; `level` is unaffected.
+
+</En>
+<Bn>
+
+```text
+A: 20
+B: 2 7
+```
+
+Shadowing-এর ফলে `level` হয় 2। Block-এর ভেতরে নতুন `level` = 2 × 10 = 20; `}`-এ সেটা চলে যায়। বাইরে `level` আবার 2। `steps` শুরু হয় 2-এর একটা copy নিয়ে, তারপর `+= 5`-এ হয় 7; `level`-এর কিছু হয় না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizShadow}
+  options={['3 12', '6 12', '6 13', { en: 'It does not compile', bn: 'Compile হবে না' }]}
+  answer={1}
+  why={{ en: 'x becomes 2, y starts at 2 and becomes 12, then a new x = 2 * 3 = 6. y was a separate variable, so it stays 12.', bn: 'x হয় 2, y শুরু হয় 2 দিয়ে, হয় 12, তারপর নতুন x = 2 * 3 = 6। y আলাদা variable, তাই 12-ই থাকে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which line is a compile error?', bn: 'কোন লাইনে compile error?' }}
+  options={[
+    'let a = 1; let a = "one";',
+    'let mut b = 1; b = 2;',
+    'let mut c = 1; c = "one";',
+    'let d = 1; { let d = 2; }',
+  ]}
+  answer={2}
+  why={{ en: 'mut lets a value change, not its type: c is a number and cannot start holding text. Shadowing (the first line) makes a new variable, so a new type is fine.', bn: 'mut value বদলাতে দেয়, type নয়: c সংখ্যা, হঠাৎ লেখা রাখতে পারে না। Shadowing (প্রথম লাইন) নতুন variable বানায়, তাই নতুন type চলে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this not compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizConst}
+  options={[
+    { en: 'Constants must be written inside main', bn: 'Constant-কে main-এর ভেতরে লিখতে হয়' },
+    { en: 'A const must have its type written out, like const MAX_PLAYERS: u32 = 4;', bn: 'const-এর type লিখে দিতে হয়, যেমন const MAX_PLAYERS: u32 = 4;' },
+    { en: 'Constant names must be lowercase', bn: 'Constant-এর নাম ছোট হাতের হতে হয়' },
+  ]}
+  answer={1}
+  why={{ en: 'Rust infers types for let, but never for const. The compiler even suggests: "provide a type for the constant".', bn: 'let-এর type Rust নিজে বোঝে, কিন্তু const-এর কখনো না। Compiler নিজেই বলে দেয়: "provide a type for the constant"।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why are Rust variables immutable by default?', bn: 'Rust-এর variable ডিফল্টভাবে immutable কেন?' }}
+  options={[
+    { en: 'Because changing memory is slow', bn: 'কারণ memory বদলানো ধীর' },
+    { en: 'So readers and the compiler can trust that a value never changes unless mut says so', bn: 'যাতে পাঠক আর compiler ভরসা করতে পারে যে mut না বললে value বদলায় না' },
+    { en: 'Because Rust has no way to change a value', bn: 'কারণ Rust-এ value বদলানোর কোনো উপায় নেই' },
+  ]}
+  answer={1}
+  why={{ en: 'It is about trust and clarity: fewer surprises, fewer bugs, and data that is safe to share between threads later.', bn: 'ব্যাপারটা ভরসা আর স্পষ্টতার: চমক কম, bug কম, আর পরে thread-দের মধ্যে নিরাপদে ভাগ করার মতো data।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `let` gives a value a name. By default it is **immutable**: written in pen.
+- `let mut` makes it changeable: a whiteboard. The **value** may change; the **type** never does.
+- **Shadowing** (`let` again with the same name) creates a new variable that hides the old one; it may have a new type.
+- A **scope** `{ }` ends at its closing brace, and variables made inside it are dropped there.
+- `const` is for fixed facts: always immutable, type required, `SCREAMING_SNAKE_CASE`.
+- Rust never lets you read a variable before it has a value.
+
+</En>
+<Bn>
+
+- `let` একটা value-কে নাম দেয়। ডিফল্টভাবে সেটা **immutable**: কলমে লেখা।
+- `let mut` সেটাকে বদলানোর যোগ্য করে: whiteboard। **Value** বদলাতে পারে; **type** কখনো না।
+- **Shadowing** (একই নামে আবার `let`) নতুন variable বানায়, পুরোনোটা আড়ালে যায়; নতুনটার type আলাদা হতে পারে।
+- **Scope** `{ }` শেষ হয় তার শেষ বন্ধনীতে, আর তার ভেতরে বানানো variable সেখানেই drop হয়।
+- `const` স্থায়ী সত্যের জন্য: সবসময় immutable, type বাধ্যতামূলক, নাম `SCREAMING_SNAKE_CASE`।
+- Value পাওয়ার আগে Rust কোনো variable পড়তে দেয় না।
+
+</Bn>
+</Note>
+
+<Note kind="connect">
+<En>
+
+Remember the scope ending in the shadowing animation, where the inner `x` was dropped at `}`? That small rule, "values are cleaned up when their scope ends", is the foundation of ownership in Part 3. You have already seen it working.
+
+</En>
+<Bn>
+
+Shadowing animation-এ scope শেষ হওয়ার মুহূর্তটা মনে আছে, যখন ভেতরের `x` `}`-এ drop হয়ে গেল? ওই ছোট্ট নিয়মটা, "scope শেষ হলে value পরিষ্কার হয়ে যায়", Part 3-এর ownership-এর ভিত্তি। কাজ করতে আপনি এর মধ্যেই দেখে ফেলেছেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** the values themselves. What kinds of numbers Rust has and why there are so many, what happens when a number gets too big, and how to group values in tuples and arrays.
+
+</En>
+<Bn>
+
+**এরপর:** value-গুলো নিজেরাই। Rust-এ কত রকম সংখ্যা আছে আর এত রকম কেন, সংখ্যা খুব বড় হয়ে গেলে কী হয়, আর tuple ও array দিয়ে কীভাবে value একসাথে রাখা যায়।
+
+</Bn>

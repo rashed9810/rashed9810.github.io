@@ -5,8 +5,9 @@
 // you want figures from src/components/learn/. It gets its own page at
 // /learn/<file-name>/ and a card on the home page automatically.
 //
-// Guides that are separate apps (like the Go course in public/go/) are
-// listed by hand in `appGuides` below.
+// Guides that are separate apps (like the Go course in public/go/) and
+// multi-page courses (like the Rust course in src/content/rust/) are listed by
+// hand in `appGuides` below.
 
 import type { MarkdownInstance } from 'astro';
 
@@ -42,6 +43,16 @@ export const appGuides: Guide[] = [
     lang: 'bn',
     order: 1,
     tags: ['Go', 'DSA', 'English', 'বাংলা'],
+  },
+  {
+    title: 'Rust, from the ground up',
+    summary:
+      'An interactive Rust course in English and Bangla, from "what is Rust?" to async and unsafe code: analogies, animated memory diagrams, exercises and quizzes in every lesson.',
+    href: '/learn/rust/',
+    kind: 'Interactive course',
+    lang: 'en',
+    order: 3,
+    tags: ['Rust', 'Ownership', 'English', 'বাংলা'],
   },
 ];
 

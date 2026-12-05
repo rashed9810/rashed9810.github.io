@@ -1,0 +1,608 @@
+---
+title: 'Why Rust? The big idea'
+titleBn: 'Rust কেন? মূল ভাবনাটা'
+summary: 'Before any syntax: the problem Rust was built to solve, the two old answers to it, and the new answer Rust gives. By the end you will know what the compiler is checking for you, and why that matters.'
+summaryBn: 'কোনো syntax-এর আগে: Rust কোন সমস্যা সমাধানের জন্য বানানো, সেই সমস্যার পুরোনো দুই উত্তর, আর Rust-এর নতুন উত্তর। শেষে বুঝবেন compiler আপনার হয়ে কী কী যাচাই করে, আর সেটা কেন জরুরি।'
+description: 'Why Rust exists, explained for beginners in English and Bangla: memory, the speed versus safety trade-off, how the compiler checks your code before it runs, and what makes Rust worth learning.'
+minutes: 25
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const tasteCode = `fn main() {
+    let name = String::from("Rina"); // {on the heap|থাকে heap-এ}
+    let greeting = name;             // {ownership moves|ownership সরে গেল}
+    println!("{name}");              // {name again?|আবার name?}
+}`;
+
+<En>
+
+**What you will learn**
+
+- What "memory" means for a program, in plain words
+- The three classic memory mistakes that crash programs and open security holes
+- The two traditional ways languages deal with them, and what each costs
+- Rust's third way: checking your code *before* it runs
+- What the Rust compiler does, step by step, and why its strictness is a gift
+
+You do not need to know any Rust yet. If you have written a little code in any language, that helps, but it is not required.
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- একটা program-এর কাছে "memory" মানে কী, সহজ ভাষায়
+- Memory নিয়ে তিনটে পুরোনো ভুল, যেগুলো program crash করায় আর security-তে ফুটো তৈরি করে
+- এই ভুল সামলাতে প্রোগ্রামিং ভাষাগুলো এতদিন কোন দুই পথে হেঁটেছে, আর প্রতিটার দাম কী
+- Rust-এর তৃতীয় পথ: code চালানোর *আগেই* যাচাই করে ফেলা
+- Rust compiler ধাপে ধাপে কী করে, আর তার কড়াকড়ি কেন আসলে আশীর্বাদ
+
+এখনো Rust-এর কিছু না জানলেও সমস্যা নেই। অন্য কোনো ভাষায় একটু-আধটু code লিখে থাকলে সুবিধা হবে, তবে সেটাও বাধ্যতামূলক নয়।
+
+</Bn>
+
+<H2 id="elevator" en="It started with a broken elevator" bn="শুরুটা একটা নষ্ট lift দিয়ে" />
+
+<Note kind="story">
+<En>
+
+In 2006, a programmer named **Graydon Hoare** came home to his apartment building in Vancouver and found the elevator broken. Again. He had to climb 21 floors of stairs. He knew why it kept failing: the software inside it had crashed, and the most common reason software like that crashes is a **memory mistake**.
+
+He was annoyed enough to start a side project: a new programming language that would make those mistakes impossible to write. He called it Rust. Mozilla, the company behind Firefox, later backed the project, and Rust 1.0 was released in 2015.
+
+</En>
+<Bn>
+
+২০০৬ সাল। **Graydon Hoare** নামের এক programmer বাড়ি ফিরে দেখলেন তাঁর building-এর lift আবার নষ্ট। ২১ তলা সিঁড়ি ভেঙে উঠতে হলো। উনি জানতেন lift কেন বারবার বন্ধ হয়: ভেতরের software crash করে, আর এ ধরনের software crash করার সবচেয়ে সাধারণ কারণ হলো **memory-র ভুল**।
+
+এতটাই বিরক্ত হয়েছিলেন যে নিজের উদ্যোগে একটা project শুরু করে দিলেন: এমন একটা programming language, যেটায় ওই ভুলগুলো লেখাই সম্ভব হবে না। নাম দিলেন Rust। পরে Firefox-এর প্রতিষ্ঠান Mozilla এই project-এর পাশে দাঁড়ায়, আর ২০১৫ সালে Rust 1.0 বের হয়।
+
+</Bn>
+</Note>
+
+<En>
+
+That story holds the whole idea of this lesson. To understand why Rust looks and feels the way it does, you first need to understand the problem it attacks: **memory mistakes**. So let us start there, with no code at all.
+
+</En>
+<Bn>
+
+এই গল্পের মধ্যেই পুরো lesson-এর মূল কথা লুকিয়ে আছে। Rust দেখতে আর লিখতে কেন এমন, সেটা বুঝতে হলে আগে বুঝতে হবে Rust কোন সমস্যার পেছনে লেগেছে: **memory-র ভুল**। তাই শুরু করি সেখান থেকেই, কোনো code ছাড়া।
+
+</Bn>
+
+<H2 id="memory" en="What memory is, in one minute" bn="Memory কী, এক মিনিটে" />
+
+<En>
+
+When a program runs, it needs somewhere to keep its data: the name you typed, the list of messages, the picture being edited. That place is the computer's **memory** (RAM).
+
+</En>
+<Bn>
+
+একটা program চলার সময় তার data কোথাও রাখতে হয়: আপনি যে নামটা লিখলেন, message-এর list, যে ছবিটা edit হচ্ছে। সেই জায়গাটাই কম্পিউটারের **memory** (RAM)।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Picture memory as a huge wall of **numbered lockers**, like at a train station. Each locker has an address (its number) and can hold a small piece of data.
+
+- When your program needs space, it **asks for some lockers**.
+- It puts data in them and later reads it back using the locker numbers.
+- When it is finished, it must **hand the lockers back**, so someone else can use them.
+
+Every memory bug is some way of getting this simple routine wrong.
+
+</En>
+<Bn>
+
+Memory-কে ভাবুন রেলস্টেশনের বিশাল এক দেয়ালভর্তি **নম্বর দেওয়া locker** হিসেবে। প্রতিটা locker-এর একটা ঠিকানা (নম্বর) আছে, আর তাতে ছোট্ট এক টুকরো data রাখা যায়।
+
+- Program-এর জায়গা লাগলে সে **কয়েকটা locker চেয়ে নেয়**।
+- তাতে data রাখে, পরে locker নম্বর দেখে আবার পড়ে।
+- কাজ শেষ হলে locker-গুলো **ফেরত দিতে হয়**, যাতে অন্য কেউ ব্যবহার করতে পারে।
+
+যত memory bug আছে, সবই এই সহজ নিয়মের কোথাও না কোথাও গড়বড় করা।
+
+</Bn>
+</Note>
+
+<En>
+
+Here are the three classic ways it goes wrong. Keep them in mind; Rust is designed around stopping exactly these.
+
+1. **Forgetting to hand lockers back (a memory leak).** The program keeps asking for lockers and never returns them. It grows and grows until the computer slows down or the program is killed. Think of a browser tab that ends up using 4 GB.
+2. **Using a locker after handing it back (use-after-free).** You return locker 42, someone else puts their data in it, and you, still holding the old number, read or write it anyway. You get someone else's data, or you corrupt it. Attackers love this bug: it is a common way into a system.
+3. **Two people writing to the same locker at the same moment (a data race).** Two parts of a program running at the same time both change the same data. The result depends on who was a microsecond faster. It works on your laptop and fails at 3 a.m. on the server.
+
+</En>
+<Bn>
+
+গড়বড়টা সাধারণত তিনভাবে হয়। এই তিনটে মাথায় রাখুন; Rust-এর পুরো নকশাটাই এগুলো আটকানোর জন্য।
+
+1. **Locker ফেরত দিতে ভুলে যাওয়া (memory leak)।** Program শুধু locker নিতেই থাকে, ফেরত দেয় না। ফলে সে ফুলতে ফুলতে এত বড় হয় যে কম্পিউটার ধীর হয়ে যায়, বা program-টাকেই বন্ধ করে দিতে হয়। যে browser tab শেষমেশ ৪ GB memory খেয়ে ফেলে, তার কথা ভাবুন।
+2. **ফেরত দেওয়া locker আবার ব্যবহার করা (use-after-free)।** আপনি ৪২ নম্বর locker ফেরত দিলেন, অন্য কেউ সেখানে নিজের জিনিস রাখল, আর আপনি পুরোনো নম্বরটা হাতে রেখে সেটা আবার খুললেন। হয় অন্যের data পড়ে ফেলবেন, নয়তো নষ্ট করে দেবেন। Hacker-দের খুব প্রিয় bug এটা: system-এ ঢোকার চেনা রাস্তা।
+3. **একই সময়ে দুজন একই locker-এ লেখা (data race)।** Program-এর দুটো অংশ একসাথে চলছে, আর দুটোই একই data বদলাচ্ছে। ফলাফল নির্ভর করে কে এক microsecond আগে পৌঁছাল তার ওপর। আপনার laptop-এ ঠিক চলে, আর রাত তিনটায় server-এ গিয়ে ভেঙে পড়ে।
+
+</Bn>
+
+<En>
+
+These are not rare, academic problems. Microsoft has reported that about **70%** of the security bugs it fixes each year are memory-safety bugs, and the Chrome team found the same 70% for serious bugs in Chrome. When Google started writing new Android code in memory-safe languages (Rust among them), the share of memory-safety bugs in Android dropped from about 76% in 2019 to about 24% in 2024.
+
+</En>
+<Bn>
+
+এগুলো বইয়ের পাতার দুর্লভ সমস্যা নয়। Microsoft জানিয়েছে, প্রতি বছর তারা যত security bug ঠিক করে তার প্রায় **৭০%** memory-safety-র bug। Chrome team-ও গুরুতর bug-এর ক্ষেত্রে একই ৭০% পেয়েছে। আর Google যখন Android-এর নতুন code memory-safe ভাষায় (Rust সহ) লেখা শুরু করল, Android-এ memory-safety bug-এর ভাগ ২০১৯-এর প্রায় ৭৬% থেকে নেমে ২০২৪-এ প্রায় ২৪%-এ এসে দাঁড়াল।
+
+</Bn>
+
+<H2 id="two-roads" en="The two old roads, and what each costs" bn="পুরোনো দুই রাস্তা, আর প্রতিটার দাম" />
+
+<En>
+
+Before Rust, programming languages mostly picked one of two answers to the locker problem.
+
+**Road 1: you manage memory by hand.** C and C++ give you direct control: you ask for memory and you free it yourself. This is extremely **fast**, because nothing extra runs behind your back. But every mistake from the list above is possible, and the language will not stop you. You are trusted completely, and humans make mistakes.
+
+**Road 2: a garbage collector manages it for you.** Java, Python, JavaScript, Go and C# run a helper called a **garbage collector (GC)** alongside your program. Every so often it pauses to find lockers nobody uses any more and frees them. This is **safe** from leaks and use-after-free, and much easier. The cost: the helper uses extra memory and CPU, and its pauses can make a game stutter or a server respond late. It also does nothing about data races.
+
+</En>
+<Bn>
+
+Rust আসার আগে প্রোগ্রামিং ভাষাগুলো মূলত দুটো উত্তরের একটা বেছে নিত।
+
+**রাস্তা ১: memory নিজের হাতে সামলাও।** C আর C++ আপনাকে পুরো নিয়ন্ত্রণ দেয়: memory আপনি চাইবেন, ফেরতও আপনিই দেবেন। এটা ভীষণ **দ্রুত**, কারণ পেছনে বাড়তি কিছু চলে না। কিন্তু উপরের তিনটে ভুলের প্রতিটাই করা সম্ভব, আর ভাষা আপনাকে থামাবে না। আপনাকে পুরোপুরি বিশ্বাস করা হয়, অথচ মানুষ মাত্রই ভুল করে।
+
+**রাস্তা ২: garbage collector সামলাবে।** Java, Python, JavaScript, Go, C# আপনার program-এর পাশাপাশি **garbage collector (GC)** নামের এক সাহায্যকারী চালায়। সে মাঝে মাঝে থেমে খুঁজে দেখে কোন locker আর কেউ ব্যবহার করছে না, তারপর সেগুলো খালি করে দেয়। এতে leak আর use-after-free থেকে **নিরাপদ** থাকা যায়, কাজও অনেক সহজ হয়। দাম হলো: এই সাহায্যকারী বাড়তি memory আর CPU খায়, আর তার থামাথামির কারণে game আটকে আটকে চলতে পারে বা server দেরিতে উত্তর দিতে পারে। Data race নিয়েও সে কিছুই করে না।
+
+</Bn>
+
+<Figure caption={{ en: 'Three answers to the same problem: who makes sure memory is used correctly, and when?', bn: 'একই সমস্যার তিন উত্তর: memory ঠিকভাবে ব্যবহার হচ্ছে কি না, কে দেখে, আর কখন?' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Manual (C, C++)', bn: 'নিজের হাতে (C, C++)' },
+      tone: 'bad',
+      flow: [{ en: 'You write code', bn: 'Code লিখলেন' }, { en: 'It compiles', bn: 'Compile হলো' }, { en: 'Ships to users', bn: 'User-এর কাছে গেল' }, { en: 'Crash, or a security hole', bn: 'Crash, বা security-তে ফুটো' }],
+      points: [
+        { en: 'Very fast, full control', bn: 'খুব দ্রুত, পুরো নিয়ন্ত্রণ' },
+        { en: 'Memory bugs are found late, often by users or attackers', bn: 'Memory bug ধরা পড়ে দেরিতে, প্রায়ই user বা hacker-এর হাতে' },
+      ],
+    },
+    {
+      title: { en: 'Garbage collector (Java, Python, Go)', bn: 'Garbage collector (Java, Python, Go)' },
+      tone: 'neutral',
+      flow: [{ en: 'You write code', bn: 'Code লিখলেন' }, { en: 'It runs', bn: 'চলছে' }, { en: 'GC pauses to clean up', bn: 'GC থেমে পরিষ্কার করে' }, { en: 'Runs again', bn: 'আবার চলে' }],
+      points: [
+        { en: 'Safe from leaks and use-after-free, easy to write', bn: 'Leak আর use-after-free থেকে নিরাপদ, লেখা সহজ' },
+        { en: 'Extra memory and pauses; data races still possible', bn: 'বাড়তি memory আর থামাথামি; data race তবুও সম্ভব' },
+      ],
+    },
+    {
+      title: { en: 'Ownership (Rust)', bn: 'Ownership (Rust)' },
+      tone: 'good',
+      flow: [{ en: 'You write code', bn: 'Code লিখলেন' }, { en: 'Compiler checks every use', bn: 'Compiler প্রতিটা ব্যবহার যাচাই করে' }, { en: 'Fix it now, on your laptop', bn: 'এখনই, নিজের laptop-এ ঠিক করুন' }, { en: 'Runs fast, no GC', bn: 'দ্রুত চলে, GC ছাড়া' }],
+      points: [
+        { en: 'Speed of C, safety of a GC language, and no data races', bn: 'C-এর গতি, GC ভাষার নিরাপত্তা, আর data race নেই' },
+        { en: 'The cost moves to you, once: learning the rules', bn: 'দামটা দিতে হয় আপনাকে, একবারই: নিয়মগুলো শেখা' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="third-road" en="Rust's third road: check it before it runs" bn="Rust-এর তৃতীয় রাস্তা: চালানোর আগেই যাচাই" />
+
+<En>
+
+Rust asked a bold question: what if the compiler could prove, *before the program ever runs*, that every locker is handed back exactly once, never used after it is returned, and never written by two threads at once?
+
+If it can prove that, you get the best of both roads:
+
+- **No garbage collector**, so Rust programs are as fast and lean as C and C++.
+- **No memory bugs of those three kinds** in normal Rust code, because programs that contain them simply do not compile.
+
+To make that proof possible, Rust adds a small set of rules about who **owns** each piece of data and who may **borrow** it. You will learn these rules properly in Part 3 (Ownership). For now, just know that they exist and that the compiler checks them for you.
+
+</En>
+<Bn>
+
+Rust একটা সাহসী প্রশ্ন তুলল: Compiler যদি program চালানোর *আগেই* প্রমাণ করে দিতে পারে যে প্রতিটা locker ঠিক একবার ফেরত দেওয়া হচ্ছে, ফেরত দেওয়ার পর আর কেউ ব্যবহার করছে না, আর দুটো thread একসাথে একই জায়গায় লিখছে না, তাহলে কেমন হয়?
+
+এটা প্রমাণ করা গেলে দুই রাস্তার ভালো দিকগুলো একসাথে মেলে:
+
+- **কোনো garbage collector নেই**, তাই Rust program C আর C++-এর মতোই দ্রুত আর হালকা।
+- স্বাভাবিক Rust code-এ ওই **তিন ধরনের memory bug থাকে না**, কারণ যে program-এ এগুলো আছে সেটা compile-ই হয় না।
+
+এই প্রমাণ সম্ভব করতে Rust কয়েকটা নিয়ম যোগ করেছে: প্রতিটা data-র **owner** কে, আর কে সেটা **borrow** করতে পারে। নিয়মগুলো ঠিকঠাক শিখবেন Part 3-এ (Ownership)। আপাতত শুধু জেনে রাখুন যে নিয়মগুলো আছে, আর compiler নিজেই সেগুলো যাচাই করে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of building a house.
+
+- **Road 1** is building without an inspector. Fast, but you discover the weak beam when the roof falls in.
+- **Road 2** is hiring a caretaker who lives in the house forever, walking around and fixing things. Safe, but you pay their salary every month and they sometimes block the hallway.
+- **Rust** is a strict building inspector who checks the *blueprint* before a single brick is laid. Annoying while you draw. But once approved, the house stands on its own, with nobody living in the walls.
+
+</En>
+<Bn>
+
+একটা বাড়ি বানানোর কথা ভাবুন।
+
+- **রাস্তা ১** হলো inspector ছাড়াই বাড়ি বানানো। কাজ দ্রুত হয়, কিন্তু দুর্বল বিমের খবর পান ছাদ ধসে পড়ার পর।
+- **রাস্তা ২** হলো একজন তত্ত্বাবধায়ক রাখা, যিনি সারাজীবন বাড়িতেই থাকবেন, ঘুরে ঘুরে মেরামত করবেন। নিরাপদ, কিন্তু প্রতি মাসে তাঁর বেতন গুনতে হয়, আর মাঝে মাঝে উনি বারান্দা আটকে দাঁড়িয়ে থাকেন।
+- **Rust** হলো এক কড়া building inspector, যিনি একটা ইটও গাঁথার আগে *নকশাটা* খুঁটিয়ে দেখেন। নকশা আঁকার সময় বিরক্ত লাগে ঠিকই। কিন্তু একবার পাস হয়ে গেলে বাড়িটা নিজের পায়েই দাঁড়িয়ে থাকে, দেয়ালের ভেতর কাউকে বসিয়ে রাখতে হয় না।
+
+</Bn>
+</Note>
+
+<H2 id="taste" en="A first taste: the compiler catches a bug" bn="প্রথম স্বাদ: compiler একটা bug ধরে ফেলল" />
+
+<En>
+
+You do not need to understand every word of the code below yet. Just watch what happens. The program puts a name into memory, hands that memory over to a second variable, and then tries to use the first variable again, which is the "use the locker after handing it back" mistake. Press **Next** to step through it.
+
+</En>
+<Bn>
+
+নিচের code-এর প্রতিটা শব্দ এখনই বোঝার দরকার নেই। শুধু দেখুন কী ঘটে। Program-টা একটা নাম memory-তে রাখে, সেই memory দ্বিতীয় একটা variable-এর হাতে তুলে দেয়, তারপর প্রথম variable-টা আবার ব্যবহার করতে চায়। এটাই সেই "ফেরত দেওয়া locker আবার খোলা" ভুল। **Next** চেপে ধাপে ধাপে দেখুন।
+
+</Bn>
+
+<Figure caption={{ en: 'Rust refuses to compile a program that would use data it no longer owns.', bn: 'যে data আর নিজের নয়, সেটা ব্যবহার করতে চাইলে Rust program-টা compile-ই করে না।' }} hint={{ en: 'Use Next and Previous, or the arrow keys after clicking the figure.', bn: 'Next আর Previous চাপুন, বা figure-এ click করে arrow key ব্যবহার করুন।' }}>
+<CodeTrace
+  file="src/main.rs"
+  code={tasteCode}
+  steps={[
+    {
+      line: 1,
+      note: { en: 'The program starts in main. Nothing is in memory yet.', bn: 'Program শুরু হয় main থেকে। Memory-তে এখনো কিছু নেই।' },
+      stack: [{ fn: 'main', vars: [] }],
+      heap: [],
+    },
+    {
+      line: 2,
+      title: { en: 'Ask for lockers', bn: 'Locker চেয়ে নেওয়া' },
+      note: { en: 'String::from asks for space on the heap and writes "Rina" into it. The variable name keeps the address of that space. name is now the owner.', bn: 'String::from heap-এ জায়গা চেয়ে নিয়ে সেখানে "Rina" লেখে। name variable-টা সেই জায়গার ঠিকানা ধরে রাখে। এখন name-ই owner।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
+      heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
+    },
+    {
+      line: 3,
+      title: { en: 'Ownership moves', bn: 'Ownership সরে গেল' },
+      note: { en: 'greeting = name does not copy the text. It hands the same heap space over to greeting. Rust now treats name as empty: it no longer owns anything.', bn: 'greeting = name লেখাটা copy করে না। একই heap-এর জায়গা greeting-এর হাতে তুলে দেয়। Rust এখন name-কে খালি ধরে নেয়: সে আর কিছুর owner নয়।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'moved' }, { name: 'greeting', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
+    },
+    {
+      line: 4,
+      tone: 'danger',
+      title: { en: 'The compiler says no', bn: 'Compiler রাজি নয়' },
+      note: { en: 'Using name here would read memory that now belongs to greeting. In C this would compile and maybe crash later. Rust refuses to build the program and tells you exactly where and why.', bn: 'এখানে name ব্যবহার করা মানে এমন memory পড়া যা এখন greeting-এর। C-তে এটা দিব্যি compile হতো, পরে হয়তো crash করত। Rust program-টা বানাতেই রাজি হয় না, আর ঠিক কোথায়, কেন সমস্যা সেটা বলে দেয়।' },
+      error: 'error[E0382]: borrow of moved value: `name`\n --> src/main.rs:4:16\n  |\n3 |     let greeting = name;\n  |                    ---- value moved here\n4 |     println!("{name}");\n  |                ^^^^ value borrowed here after move',
+    },
+    {
+      line: 3,
+      tone: 'ok',
+      title: { en: 'The fix it suggests', bn: 'যে সমাধান সে দেখায়' },
+      note: { en: 'The compiler even suggests a fix: name.clone() makes a real second copy, so both variables own their own text. You will learn when to use that, and better options, in Part 3.', bn: 'Compiler সমাধানও বলে দেয়: name.clone() সত্যিকারের দ্বিতীয় একটা copy বানায়, তাতে দুজনেরই নিজের নিজের লেখা থাকে। কখন এটা ব্যবহার করবেন, আর এর চেয়ে ভালো উপায় কী, সেটা শিখবেন Part 3-এ।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1' }, { name: 'greeting', type: 'String', value: '→', to: 'h2', state: 'new' }] }],
+      heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'] }, { id: 'h2', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
+    },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Notice the most important thing: **the bug was caught on your own computer, in seconds, before anyone ran the program.** In many languages the same mistake would reach users. That is the trade Rust offers you: some extra thinking while you write, in exchange for whole families of bugs disappearing.
+
+</En>
+<Bn>
+
+সবচেয়ে জরুরি জিনিসটা খেয়াল করুন: **bug-টা ধরা পড়ল আপনার নিজের কম্পিউটারে, কয়েক সেকেন্ডে, program কেউ চালানোর আগেই।** অনেক ভাষায় এই একই ভুল user-এর কাছে পৌঁছে যেত। Rust আপনাকে এই লেনদেনটাই দেয়: লেখার সময় একটু বাড়তি ভাবনা, বিনিময়ে পুরো এক এক গোষ্ঠীর bug উধাও।
+
+</Bn>
+
+<H2 id="compiler" en="What the compiler does, step by step" bn="Compiler ধাপে ধাপে কী করে" />
+
+<En>
+
+A **compiler** is a program that turns the text you write into instructions the processor can run. Python reads your code while it runs it. Rust does all of its checking and translating *ahead of time*, and hands you a finished program file. Here is the journey your code takes. Press **Play**, or click any step.
+
+</En>
+<Bn>
+
+**Compiler** হলো এমন একটা program, যে আপনার লেখা text-কে processor-এর বোঝার মতো নির্দেশে বদলে দেয়। Python চলতে চলতে আপনার code পড়ে। Rust সব যাচাই আর অনুবাদ *আগেভাগেই* সেরে ফেলে, তারপর আপনার হাতে একটা তৈরি program file তুলে দেয়। নিচে দেখুন আপনার code কোন পথ ধরে যায়। **Play** চাপুন, বা যেকোনো ধাপে click করুন।
+
+</Bn>
+
+<Figure caption={{ en: 'From main.rs to a program you can run. All the checks happen before step 5.', bn: 'main.rs থেকে চালানোর মতো program। সব যাচাই হয়ে যায় ৫ নম্বর ধাপের আগেই।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Read the text', bn: 'লেখা পড়া' }, sub: 'parsing', note: { en: 'The compiler reads main.rs and checks the grammar: matching brackets, semicolons, keywords in the right places. A typo stops here.', bn: 'Compiler main.rs পড়ে আর ব্যাকরণ দেখে: বন্ধনী মিলছে কি না, semicolon আছে কি না, keyword ঠিক জায়গায় কি না। টাইপের ভুল এখানেই আটকে যায়।' } },
+    { title: { en: 'Check the types', bn: 'Type যাচাই' }, sub: 'type checking', note: { en: 'Every value has a type (a number, text, a list…). The compiler makes sure you never, say, add a number to a piece of text by accident.', bn: 'প্রতিটা value-র একটা type আছে (সংখ্যা, লেখা, list…)। Compiler নিশ্চিত করে যে আপনি ভুল করে, ধরুন, সংখ্যার সাথে লেখা যোগ করে বসছেন না।' } },
+    { title: { en: 'Check ownership and borrowing', bn: 'Ownership আর borrowing যাচাই' }, sub: 'borrow checker', tone: 'ok', note: { en: "This is Rust's special step. The borrow checker follows every value: who owns it, who borrows it, for how long. Use-after-free and data races are caught here. This is what you saw in the figure above.", bn: 'এটাই Rust-এর বিশেষ ধাপ। Borrow checker প্রতিটা value-কে অনুসরণ করে: owner কে, কে ধার নিয়েছে, কতক্ষণের জন্য। Use-after-free আর data race এখানেই ধরা পড়ে। উপরের figure-এ যা দেখলেন, সেটা এই ধাপের কাজ।' } },
+    { title: { en: 'Optimize', bn: 'Optimize করা' }, sub: 'LLVM', note: { en: 'Your checked code is handed to LLVM, the same optimizer used for C and C++. It removes waste and makes the code fast. All the safety checks are already done, so they cost nothing at run time.', bn: 'যাচাই করা code যায় LLVM-এর কাছে, C আর C++-এর জন্যও এই একই optimizer ব্যবহার হয়। সে অপচয় বাদ দিয়ে code-কে দ্রুত করে। নিরাপত্তার যাচাই আগেই শেষ, তাই চলার সময় সেগুলোর কোনো খরচ নেই।' } },
+    { title: { en: 'Write machine code', bn: 'Machine code লেখা' }, sub: { en: 'a program file', bn: 'একটা program file' }, note: { en: 'The result is a single program file made of instructions for your processor. No Rust installation is needed to run it, and no garbage collector runs beside it.', bn: 'ফলাফল হলো আপনার processor-এর নির্দেশে ভরা একটা program file। চালাতে Rust install করা লাগে না, আর পাশে কোনো garbage collector-ও চলে না।' } },
+    { title: { en: 'Run', bn: 'চালানো' }, sub: { en: 'fast and safe', bn: 'দ্রুত আর নিরাপদ' }, tone: 'ok', note: { en: 'The program runs at full speed. The checks you passed in steps 2 and 3 are guarantees, not hopes.', bn: 'Program পুরো গতিতে চলে। ২ আর ৩ নম্বর ধাপে যে যাচাই পার হলেন, সেগুলো এখন নিশ্চয়তা, আশা নয়।' } },
+  ]} />
+</Figure>
+
+<Note kind="model">
+<En>
+
+Hold this picture: **Rust moves the work from run time to compile time.** Other languages check things (or clean things up) while the program runs, which costs speed. Rust checks them while it compiles, which costs you a little patience. Whenever Rust feels strict, ask yourself: "what would go wrong at run time if this were allowed?" There is almost always a good answer.
+
+</En>
+<Bn>
+
+এই ছবিটা মাথায় রাখুন: **Rust কাজটা run time থেকে সরিয়ে compile time-এ নিয়ে আসে।** অন্য ভাষাগুলো program চলার সময় যাচাই (বা পরিষ্কার) করে, তাতে গতি কমে। Rust সেটা করে compile করার সময়, তাতে খরচ হয় আপনার একটু ধৈর্য। Rust যখনই কড়া মনে হবে, নিজেকে জিজ্ঞেস করুন: "এটা allow করলে চলার সময় কী গড়বড় হতে পারত?" প্রায় সবসময়ই একটা ভালো উত্তর পাবেন।
+
+</Bn>
+</Note>
+
+<H2 id="philosophy" en="Rust's philosophy in five ideas" bn="পাঁচ ভাবনায় Rust-এর দর্শন" />
+
+<En>
+
+1. **Safety by default.** The easy way to write something should also be the safe way. Dangerous operations exist, but you must mark them with the word `unsafe`, so they are easy to find and review.
+2. **Zero-cost abstractions.** Nice, high-level code (like looping over a list with `.map()`) should compile to the same fast machine code you would get by writing it the hard way. You do not pay for convenience.
+3. **Fearless concurrency.** Running work on many processor cores at once is famously tricky. Because of ownership, Rust can reject data races at compile time, so you can use threads without fear.
+4. **Explicit over hidden.** If something costs memory or might fail, Rust makes you see it in the code. Errors are values you must handle, not surprises that jump out later.
+5. **A compiler that teaches.** Rust's error messages are written to help: they point at the exact spot, explain the problem and often suggest the fix. You will read a lot of them, so this course will teach you how.
+
+</En>
+<Bn>
+
+1. **স্বাভাবিকভাবেই নিরাপদ।** কোনো কিছু লেখার সহজ উপায়টাই যেন নিরাপদ উপায় হয়। বিপজ্জনক কাজ করা যায় ঠিকই, কিন্তু সেগুলো `unsafe` শব্দ দিয়ে চিহ্নিত করতে হয়, যাতে সহজে খুঁজে বের করে review করা যায়।
+2. **Zero-cost abstraction।** সুন্দর, উঁচু স্তরের code (যেমন `.map()` দিয়ে list-এর ওপর কাজ করা) compile হয়ে ঠিক ততটাই দ্রুত machine code হবে, যতটা কষ্ট করে হাতে লিখলে হতো। আরামের জন্য বাড়তি দাম দিতে হয় না।
+3. **Fearless concurrency।** Processor-এর অনেকগুলো core-এ একসাথে কাজ চালানো কুখ্যাতভাবে কঠিন। Ownership-এর কারণে Rust compile time-এই data race বাতিল করে দিতে পারে, তাই নির্ভয়ে thread ব্যবহার করা যায়।
+4. **লুকিয়ে নয়, খোলাখুলি।** কোনো কিছুতে memory খরচ হলে বা ব্যর্থ হওয়ার সম্ভাবনা থাকলে Rust সেটা code-এই দেখিয়ে দিতে বাধ্য করে। Error হলো এমন value যা আপনাকে সামলাতেই হবে, হঠাৎ লাফিয়ে পড়া চমক নয়।
+5. **শেখানো compiler।** Rust-এর error message সাহায্য করার জন্যই লেখা: ঠিক জায়গাটা দেখায়, সমস্যা বুঝিয়ে বলে, অনেক সময় সমাধানও বলে দেয়। এগুলো আপনি প্রচুর পড়বেন, তাই এই course-এ কীভাবে পড়তে হয় সেটাও শেখানো হবে।
+
+</Bn>
+
+<H2 id="where" en="Where Rust is used today" bn="আজ Rust কোথায় ব্যবহার হয়" />
+
+<En>
+
+Rust is not an experiment any more. A few examples:
+
+- **Operating systems:** the Linux kernel accepts drivers written in Rust, and Microsoft has rewritten parts of Windows in it. Android uses Rust for new low-level code.
+- **Cloud and networking:** Amazon built Firecracker (which runs AWS Lambda) in Rust; Cloudflare runs much of its network on Rust.
+- **Tools you might already use:** ripgrep (a very fast search tool), parts of Firefox, and the uv package manager for Python are written in Rust.
+- **The web browser itself:** Rust compiles to **WebAssembly**, so it can run inside web pages at near-native speed.
+- **Command-line apps, game engines, embedded devices and blockchains** are popular too.
+
+Developers also like it: Rust has been the "most admired" language in the Stack Overflow developer survey for years in a row.
+
+</En>
+<Bn>
+
+Rust এখন আর কোনো পরীক্ষামূলক ভাষা নয়। কয়েকটা উদাহরণ:
+
+- **Operating system:** Linux kernel এখন Rust-এ লেখা driver গ্রহণ করে, Microsoft Windows-এর কিছু অংশ Rust-এ নতুন করে লিখেছে। Android-এর নতুন low-level code-এ Rust ব্যবহার হয়।
+- **Cloud আর networking:** Amazon তাদের Firecracker (যার ওপর AWS Lambda চলে) Rust-এ বানিয়েছে; Cloudflare-এর network-এর বড় অংশ চলে Rust-এ।
+- **হয়তো আপনি ব্যবহার করেন এমন tool:** ripgrep (খুব দ্রুত search tool), Firefox-এর কিছু অংশ, আর Python-এর uv package manager Rust-এ লেখা।
+- **Browser-এর ভেতরেও:** Rust **WebAssembly**-তে compile হয়, তাই web page-এর ভেতরেও প্রায় native গতিতে চলতে পারে।
+- **Command-line app, game engine, embedded device আর blockchain**-এও Rust বেশ জনপ্রিয়।
+
+Developer-রাও ভাষাটা পছন্দ করেন: Stack Overflow-র developer survey-তে বছরের পর বছর Rust "most admired" ভাষা হয়ে আছে।
+
+</Bn>
+
+<H2 id="mistakes" en="Common misconceptions" bn="প্রচলিত ভুল ধারণা" />
+
+<Note kind="mistake" title={{ en: '"Rust is only for systems experts"', bn: '"Rust শুধু systems-এর ওস্তাদদের জন্য"' }}>
+<En>
+
+Rust *can* go very low-level, but you do not have to. Plenty of people write web servers, command-line tools and data pipelines in Rust without ever touching the scary parts. This course assumes nothing and builds up from zero.
+
+</En>
+<Bn>
+
+Rust খুব low-level পর্যন্ত *যেতে পারে*, কিন্তু যেতেই হবে এমন নয়। অনেকেই Rust-এ web server, command-line tool আর data pipeline লেখেন, ভয়ের অংশগুলোর ধারেকাছেও না গিয়ে। এই course কিছুই ধরে নেয় না, একদম শূন্য থেকে গড়ে তোলে।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: '"The compiler is my enemy"', bn: '"Compiler আমার শত্রু"' }}>
+<En>
+
+Every beginner goes through a phase called "fighting the borrow checker". The fix is a change of view: each error is a bug you did **not** ship. The compiler is a very patient reviewer that reads every line, every time, for free. Read its messages slowly; they usually contain the answer.
+
+</En>
+<Bn>
+
+প্রত্যেক নতুন শিক্ষার্থী একটা পর্যায় পার হন, যার নাম "borrow checker-এর সাথে যুদ্ধ"। এর ওষুধ হলো দেখার ভঙ্গি বদলানো: প্রতিটা error মানে এমন একটা bug, যা user-এর কাছে **যায়নি**। Compiler হলো ভীষণ ধৈর্যশীল এক reviewer, যে প্রতিবার প্রতিটা লাইন বিনা পয়সায় পড়ে দেয়। তার message ধীরে ধীরে পড়ুন; উত্তর সাধারণত ওখানেই থাকে।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: '"unsafe means Rust is not really safe"', bn: '"unsafe আছে মানে Rust আসলে নিরাপদ নয়"' }}>
+<En>
+
+`unsafe` does not switch off the rules. It unlocks a handful of extra powers (like following a raw memory address) inside a clearly marked block, where *you* promise to uphold the rules. Most Rust programs never write `unsafe` at all. When something does go wrong, you know exactly which few lines to inspect.
+
+</En>
+<Bn>
+
+`unsafe` নিয়মগুলো বন্ধ করে দেয় না। স্পষ্টভাবে চিহ্নিত একটা block-এর ভেতরে মাত্র কয়েকটা বাড়তি ক্ষমতা খুলে দেয় (যেমন সরাসরি memory-র ঠিকানা ধরে যাওয়া), আর সেখানে নিয়ম মানার দায়িত্ব নেন *আপনি*। বেশিরভাগ Rust program-এ `unsafe` একবারও লেখা হয় না। আর কিছু গড়বড় হলে আপনি ঠিক জানেন কোন কয়েকটা লাইন দেখতে হবে।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Without looking back, write down the three classic memory mistakes and describe each one using the locker picture, in one sentence each.
+
+</En>
+<Bn>
+
+পেছনে না তাকিয়ে memory-র তিনটে পুরোনো ভুল লিখে ফেলুন, আর locker-এর ছবি দিয়ে প্রতিটা এক বাক্যে বুঝিয়ে বলুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+- **Memory leak:** taking lockers and never giving them back, so you slowly run out.
+- **Use-after-free:** giving a locker back, then opening it again with the old number, even though it now holds someone else's things.
+- **Data race:** two people putting things into the same locker at the same moment, so what ends up inside is a matter of luck.
+
+</En>
+<Bn>
+
+- **Memory leak:** locker নিয়ে আর ফেরত না দেওয়া, ফলে আস্তে আস্তে locker ফুরিয়ে যায়।
+- **Use-after-free:** locker ফেরত দিয়ে পুরোনো নম্বর দিয়ে আবার খোলা, অথচ ভেতরে এখন অন্য কারও জিনিস।
+- **Data race:** দুজন একই মুহূর্তে একই locker-এ জিনিস রাখছে, তাই শেষমেশ ভেতরে কী থাকবে সেটা ভাগ্যের ব্যাপার।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Run your first Rust program without installing anything. Open the official [Rust Playground](https://play.rust-lang.org/), which already contains a small program. Press **Run**. Then:
+
+1. Change the text inside the quotes to your own name and run it again.
+2. Make a typo on purpose: change `println!` to `printn!` and run it. Read the error. Does the compiler tell you where the problem is? Does it suggest a fix?
+3. Fix the typo and run it once more.
+
+</En>
+<Bn>
+
+কিছু install না করেই প্রথম Rust program চালান। Official [Rust Playground](https://play.rust-lang.org/) খুলুন, সেখানে আগে থেকেই একটা ছোট program লেখা আছে। **Run** চাপুন। তারপর:
+
+1. Quote-এর ভেতরের লেখাটা বদলে নিজের নাম দিন, আবার চালান।
+2. ইচ্ছে করে একটা বানান ভুল করুন: `println!` বদলে `printn!` লিখে চালান। Error-টা পড়ুন। সমস্যা কোথায়, compiler কি সেটা বলছে? কোনো সমাধানের পরামর্শ দিচ্ছে কি?
+3. বানান ঠিক করে আরেকবার চালান।
+
+</Bn>
+
+```rust
+fn main() {
+    println!("Hello, world!");
+}
+```
+
+<Reveal kind="hint">
+<En>
+
+The error says ``cannot find macro `printn` in this scope``, draws `^^^^^^` under the exact spot, and adds a `help:` line suggesting a macro with a similar name. Get used to looking for those marks first: they point at the problem. (The playground may suggest `print!` rather than `println!`; both exist, and you will meet the difference in the next lesson.)
+
+</En>
+<Bn>
+
+Error-এ লেখা থাকবে ``cannot find macro `printn` in this scope``, ঠিক জায়গাটার নিচে `^^^^^^` চিহ্ন আঁকা থাকবে, আর একটা `help:` লাইনে কাছাকাছি নামের macro-র পরামর্শ থাকবে। আগে এই চিহ্নগুলো খোঁজার অভ্যাস করুন: সমস্যা ওখানেই। (Playground হয়তো `println!` না বলে `print!` বলবে; দুটোই আছে, পার্থক্যটা পরের lesson-এ দেখবেন।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+In your own words, explain to a friend who knows Python why Rust does not need a garbage collector, and what Rust asks from the programmer in return. Aim for three or four sentences, no jargon.
+
+</En>
+<Bn>
+
+Python জানে এমন এক বন্ধুকে নিজের ভাষায় বোঝান, Rust-এর কেন garbage collector লাগে না, আর বিনিময়ে Rust programmer-এর কাছে কী চায়। তিন-চার বাক্যে, কঠিন শব্দ ছাড়া।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+A possible answer: "Python cleans up memory while your program runs, using a helper that pauses now and then. Rust instead checks your code before it runs, using rules about who owns each piece of data. Because the compiler already knows exactly when each piece is no longer needed, it inserts the clean-up itself, so no helper is needed at run time. In return, you have to write code that follows the ownership rules, and the compiler will refuse code that breaks them."
+
+</En>
+<Bn>
+
+একটা সম্ভাব্য উত্তর: "Python program চলার সময় memory পরিষ্কার করে, এক সাহায্যকারী দিয়ে, যে মাঝে মাঝে থামে। Rust বরং চালানোর আগেই code যাচাই করে, প্রতিটা data-র owner কে, সেই নিয়ম দিয়ে। কোন data কখন আর লাগবে না, compiler সেটা আগে থেকেই জানে, তাই পরিষ্কারের code সে নিজেই বসিয়ে দেয়; চলার সময় কোনো সাহায্যকারী লাগে না। বিনিময়ে আপনাকে ownership-এর নিয়ম মেনে code লিখতে হয়, আর নিয়ম ভাঙলে compiler সেই code মানবে না।"
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'A program frees some memory and then reads from it again. What is this mistake called?', bn: 'একটা program কিছু memory ফেরত দিয়ে আবার সেখান থেকে পড়ছে। এই ভুলের নাম কী?' }}
+  options={[{ en: 'A memory leak', bn: 'Memory leak' }, { en: 'Use-after-free', bn: 'Use-after-free' }, { en: 'A data race', bn: 'Data race' }]}
+  answer={1}
+  why={{ en: 'Using memory after handing it back is use-after-free. A leak is the opposite: never handing it back.', bn: 'ফেরত দেওয়ার পর memory ব্যবহার করাই use-after-free। Leak হলো উল্টোটা: কখনো ফেরতই না দেওয়া।' }}
+/>
+
+<Quiz
+  q={{ en: 'When does Rust catch the ownership bug you saw in the animation?', bn: 'Animation-এ যে ownership bug দেখলেন, Rust সেটা কখন ধরে?' }}
+  options={[{ en: 'While the program runs, by crashing safely', bn: 'Program চলার সময়, নিরাপদে crash করে' }, { en: 'When compiling, before the program can run at all', bn: 'Compile করার সময়, program চালানোরই আগে' }, { en: 'Only if you turn on a special safety mode', bn: 'শুধু বিশেষ safety mode চালু করলে' }]}
+  answer={1}
+  why={{ en: 'The borrow checker is part of every normal compile. A program with that bug is never produced.', bn: 'Borrow checker প্রতিটা সাধারণ compile-এরই অংশ। ওই bug থাকা program কখনো তৈরিই হয় না।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why are Rust programs typically as fast as C programs?', bn: 'Rust program সাধারণত C program-এর মতোই দ্রুত কেন?' }}
+  options={[{ en: 'Rust uses a very fast garbage collector', bn: 'Rust খুব দ্রুত একটা garbage collector ব্যবহার করে' }, { en: 'The safety checks happen at compile time, so nothing extra runs while the program runs', bn: 'নিরাপত্তার যাচাই compile time-এ হয়, তাই চলার সময় বাড়তি কিছু চলে না' }, { en: 'Rust skips checks in release mode', bn: 'Release mode-এ Rust যাচাই বাদ দেয়' }]}
+  answer={1}
+  why={{ en: 'Rust has no garbage collector. Ownership and borrowing are checked once, ahead of time, and then the optimized code runs on its own.', bn: 'Rust-এ garbage collector নেই। Ownership আর borrowing একবারই, আগেভাগে যাচাই হয়, তারপর optimize করা code নিজে নিজেই চলে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does the unsafe keyword do?', bn: 'unsafe keyword কী করে?' }}
+  options={[{ en: 'Turns off all of Rust\'s checks for the whole program', bn: 'পুরো program-এর সব যাচাই বন্ধ করে দেয়' }, { en: 'Unlocks a few extra operations inside a marked block, where the programmer promises to keep the rules', bn: 'চিহ্নিত একটা block-এ কয়েকটা বাড়তি কাজ খুলে দেয়, যেখানে নিয়ম রক্ষার দায় programmer-এর' }, { en: 'Makes the program run faster', bn: 'Program-কে দ্রুত চালায়' }]}
+  answer={1}
+  why={{ en: 'Ownership and type checks still apply inside unsafe. It only allows a small list of extra operations, and it marks the spot clearly for reviewers.', bn: 'unsafe-এর ভেতরেও ownership আর type-এর যাচাই চলে। এটা শুধু অল্প কয়েকটা বাড়তি কাজের অনুমতি দেয়, আর reviewer-দের জন্য জায়গাটা স্পষ্ট করে চিহ্নিত করে রাখে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Programs borrow memory and must give it back. Getting this wrong causes **leaks**, **use-after-free** and **data races**, behind most security bugs in big software.
+- Old choice: **manual memory** (fast, risky) or **garbage collection** (safe, with a run-time cost).
+- **Rust's choice:** rules about ownership and borrowing that the **compiler checks before the program runs**. You get speed *and* safety.
+- When Rust feels strict, ask "what would break at run time if this were allowed?"
+- Compiler errors are help, not punishment. Read them slowly.
+
+</En>
+<Bn>
+
+- Program memory ধার নেয়, আর ফেরত দিতে হয়। এখানে গড়বড় হলে হয় **leak**, **use-after-free** আর **data race**; বড় software-এর বেশিরভাগ security bug-এর পেছনে এরাই।
+- পুরোনো বিকল্প: **নিজের হাতে memory** (দ্রুত, ঝুঁকিপূর্ণ) অথবা **garbage collection** (নিরাপদ, তবে চলার সময় খরচ আছে)।
+- **Rust-এর পথ:** ownership আর borrowing-এর নিয়ম, যা **compiler program চালানোর আগেই যাচাই করে**। গতি *আর* নিরাপত্তা, দুটোই মেলে।
+- Rust কড়া মনে হলে জিজ্ঞেস করুন: "এটা allow করলে চলার সময় কী ভাঙত?"
+- Compiler error শাস্তি নয়, সাহায্য। ধীরে ধীরে পড়ুন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** you will install Rust on your own computer, meet **Cargo** (Rust's all-in-one project tool), and learn to read a compiler error from top to bottom.
+
+</En>
+<Bn>
+
+**এরপর:** নিজের কম্পিউটারে Rust install করবেন, পরিচিত হবেন **Cargo**-র সাথে (Rust-এর সব-কাজের project tool), আর শিখবেন compiler error উপর থেকে নিচ পর্যন্ত কীভাবে পড়তে হয়।
+
+</Bn>

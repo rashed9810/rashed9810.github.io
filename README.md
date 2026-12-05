@@ -42,6 +42,7 @@ All text lives in `src/data/`. You should not need to touch the components.
 | Skills | `src/data/skills.ts` |
 | Degrees | `src/data/education.ts` |
 | Learning guides (the "Learn" section) | `src/content/learn/*.md` and `src/data/learn.ts` |
+| The Rust course (`/learn/rust/`) | `src/content/rust/*.mdx` and `src/data/rust.ts` |
 | CV download | replace `public/cv/Md-Rashed-Miah-CV.pdf` (keep the file name) |
 | Photo | replace `public/img/portrait-320.webp` and `portrait-640.webp` (square) |
 
@@ -156,6 +157,28 @@ A guide can offer a language switch (English / বাংলা / Both) at the to
 
 Style tip: keep technical terms (embedding, vector, chunk, prompt…) in English inside the Bangla text and explain them in plain words, rather than translating them.
 
+### The Rust course
+
+`/learn/rust/` is a multi-page, bilingual course: **Rust, from the ground up**.
+
+- **The roadmap** (every lesson, in order, with English and Bangla titles) is in `src/data/rust.ts`. Lessons without a file show as "coming soon".
+- **Each lesson** is one file, `src/content/rust/<slug>.mdx`, where `<slug>` matches the roadmap. As soon as the file exists, the lesson gets its page at `/learn/rust/<slug>/`, its number, its part label and previous / next links. Copy an existing lesson to start.
+- Lesson frontmatter: `title`, `titleBn`, `summary`, `summaryBn`, `description`, `minutes`, `updated`.
+- Write each passage as `<En>` and `<Bn>` blocks (see "Writing a guide in English and Bangla" above). Section headings use `<H2 id="…" en="…" bn="…" />`; the "In this lesson" list is built from them.
+- Rust components in `src/components/learn/rust/`:
+
+| Component | What it does |
+|---|---|
+| `CodeTrace` | Runs code one line at a time: the line lights up while the stack, heap (with arrows), output and an explanation change beside it. Also works for compiler errors (`lang="text"`). |
+| `Quiz` | Multiple choice with instant feedback and a reason. |
+| `Note` | Labelled box: `analogy`, `model`, `story`, `why`, `mistake`, `remember`, `connect`, `tip`. |
+| `Exercise` + `Reveal` | A practice task with hidden hints, answers and solutions. |
+| `IntBits` | Integer explorer (bits, ranges, overflow). |
+
+**Important:** put multi-line code for `CodeTrace` or `Quiz` in an `export const` at the top of the `.mdx` file and pass it as `code={myCode}`. Code typed directly inside a component prop loses its indentation. In code comments, `// {English|বাংলা}` switches with the language.
+
+Every Rust sample is checked with `rustc` (edition 2024) before it is published. Progress ("mark as done") is stored only in the reader's browser.
+
 ### Adding Google Scholar or ORCID
 
 Add them to `academicProfiles` in `src/data/site.ts`. They appear in the Contact section and in the structured data search engines read.
@@ -165,6 +188,7 @@ Add them to `academicProfiles` in `src/data/site.ts`. They appear in the Contact
 ```
 src/
   content/learn/ written guides in Markdown (one file = one page)
+  content/rust/  Rust course lessons (one file = one lesson)
   data/          content (edit these)
   components/    one file per section; VerifyDemo is the hero animation
   layouts/       Base.astro: <head>, SEO, Open Graph, JSON-LD
