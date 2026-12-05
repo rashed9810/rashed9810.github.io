@@ -1,0 +1,799 @@
+---
+title: 'Debugging and reading errors'
+titleBn: 'Debugging আর error পড়া'
+summary: 'Every programmer writes bugs; good programmers find them fast. Learn a calm, repeatable way to debug: read compiler errors from top to bottom, peek at values with dbg!, read a panic backtrace to find the guilty line, add logging that you can switch on and off, and step through a running program in a real debugger.'
+summaryBn: 'প্রত্যেক programmer bug লেখেন; ভালো programmer দ্রুত খুঁজে বের করেন। Debugging-এর একটা শান্ত, বারবার চালানো যায় এমন পদ্ধতি শিখবেন: compiler error ওপর থেকে নিচে পড়া, dbg! দিয়ে value উঁকি দিয়ে দেখা, panic-এর backtrace পড়ে দোষী লাইন খোঁজা, চালু-বন্ধ করা যায় এমন logging যোগ করা, আর আসল debugger-এ চলন্ত program ধাপে ধাপে চালানো।'
+description: 'Rust debugging for beginners in English and Bangla: the debugging loop, anatomy of a compiler error, rustc --explain, dbg! and eprintln!, reading RUST_BACKTRACE output, logging with log and env_logger, and stepping through code with rust-gdb, rust-lldb or VS Code, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const errText = `error[E0308]: mismatched types
+ --> src/main.rs:4:23
+  |
+4 |     let avg = total / marks.len();
+  |                       ^^^^^^^^^^^ expected \`u32\`, found \`usize\`
+
+error[E0277]: cannot divide \`u32\` by \`usize\`
+ --> src/main.rs:4:21
+  |
+4 |     let avg = total / marks.len();
+  |                     ^ no implementation for \`u32 / usize\`
+  |
+  = help: the trait \`Div<usize>\` is not implemented for \`u32\`
+
+Some errors have detailed explanations: E0277, E0308.
+For more information about an error, try \`rustc --explain E0277\`.`;
+
+export const dbgCode = `fn average(marks: &[u32]) -> f64 {
+    let total: u32 = marks.iter().sum();
+    let avg = dbg!(total) as f64 / dbg!(marks.len()) as f64;
+    avg
+}
+
+fn main() {
+    let marks = vec![85, 72, 40];
+    let avg = average(&marks);
+    dbg!(&marks, avg);
+    println!("average = {avg:.1}");
+}`;
+
+export const findCode = `fn find_marks(names: &[&str], marks: &[u32], who: &str) -> u32 {
+    let i = names.iter().position(|n| *n == who).unwrap();
+    marks[i]
+}
+
+fn main() {
+    let names = ["Rahim", "Karim", "Selina"];
+    let marks = [85, 72, 40];
+    println!("{}", find_marks(&names, &marks, "Karim"));
+    println!("{}", find_marks(&names, &marks, "Selim"));
+}`;
+
+export const quizDbgFail = `fn main() {
+    let name = String::from("Rahim");
+    dbg!(name);
+    println!("{name}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- A calm **debugging loop** that works for any bug
+- How to read a **compiler error**: code, location, arrows, help, and `rustc --explain`
+- **`dbg!`** and **`eprintln!`** for peeking at values
+- Reading a panic **backtrace** with `RUST_BACKTRACE=1`
+- **Logging** with the `log` and `env_logger` crates, switched on with `RUST_LOG`
+- Stepping through a running program in a **debugger** (rust-gdb, rust-lldb, VS Code)
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- যেকোনো bug-এ কাজ করে এমন একটা শান্ত **debugging loop**
+- **Compiler error** কীভাবে পড়বেন: code, অবস্থান, তীর, help, আর `rustc --explain`
+- Value উঁকি দিয়ে দেখার জন্য **`dbg!`** আর **`eprintln!`**
+- `RUST_BACKTRACE=1` দিয়ে panic-এর **backtrace** পড়া
+- `log` আর `env_logger` crate দিয়ে **logging**, `RUST_LOG` দিয়ে চালু করা
+- **Debugger**-এ চলন্ত program ধাপে ধাপে চালানো (rust-gdb, rust-lldb, VS Code)
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 25 told you **that** something is wrong (a red test). This lesson is about finding out **why**. You will reuse a lot: panics and `unwrap` from lesson 16, `Option` from lesson 14, slices from lesson 11, and the moved-value error from lesson 9.
+
+</En>
+<Bn>
+
+Lesson 25 আপনাকে জানিয়েছিল **যে** কিছু একটা ভুল (একটা লাল test)। এই lesson হলো **কেন** ভুল, তা খুঁজে বের করা নিয়ে। অনেক কিছু আবার কাজে লাগবে: lesson 16-এর panic আর `unwrap`, lesson 14-এর `Option`, lesson 11-এর slice, আর lesson 9-এর moved-value error।
+
+</Bn>
+</Note>
+
+<H2 id="loop" en="The debugging loop" bn="Debugging loop" />
+
+<Note kind="analogy">
+<En>
+
+Debugging is **detective work**, not guessing. A detective does not arrest the first person they see. They collect clues, form a theory, and test it. A beginner changes random lines and hopes; a detective asks "what exactly happened, and where?", and lets the evidence point the way.
+
+</En>
+<Bn>
+
+Debugging হলো **গোয়েন্দার কাজ**, আন্দাজ নয়। গোয়েন্দা প্রথমে যাকে দেখে তাকেই গ্রেফতার করেন না। তিনি সূত্র জোগাড় করেন, একটা ধারণা দাঁড় করান, তারপর সেটা যাচাই করেন। নতুনরা এলোমেলো লাইন বদলে আশা করে থাকেন; গোয়েন্দা জিজ্ঞেস করেন "ঠিক কী ঘটেছে, আর কোথায়?", আর প্রমাণকে পথ দেখাতে দেন।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Five steps, the same for every bug.', bn: 'পাঁচটা ধাপ, প্রতিটা bug-এর জন্য একই।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Reproduce', bn: 'আবার ঘটান' }, sub: { en: 'make it fail on purpose', bn: 'ইচ্ছে করে ব্যর্থ করান' }, note: { en: 'Find the exact input that triggers the bug. A bug you can trigger every time is half solved.', bn: 'ঠিক কোন ইনপুটে bug ঘটে, খুঁজে বের করুন। যে bug প্রতিবার ঘটানো যায়, তার অর্ধেক সমাধান হয়েই গেছে।' } },
+    { title: { en: 'Read', bn: 'পড়ুন' }, sub: { en: 'the whole message', bn: 'পুরো বার্তা' }, note: { en: 'Error messages name a file, a line and a column. Read every word before touching code.', bn: 'Error বার্তায় file, লাইন আর column-এর নাম থাকে। Code ছোঁয়ার আগে প্রতিটা শব্দ পড়ুন।' } },
+    { title: { en: 'Narrow down', bn: 'জায়গা ছোট করুন' }, sub: 'dbg!, tests', note: { en: 'Look at real values to find where what you expected and what happened first differ.', bn: 'আসল value দেখে খুঁজুন, ঠিক কোথায় প্রথম আপনার প্রত্যাশা আর বাস্তব আলাদা হয়ে যায়।' } },
+    { title: { en: 'Fix', bn: 'ঠিক করুন' }, sub: { en: 'one change', bn: 'একটা পরিবর্তন' }, tone: 'ok', note: { en: 'Change one thing, then run again. Many changes at once hide which one worked.', bn: 'একটা জিনিস বদলান, তারপর আবার চালান। একসাথে অনেক পরিবর্তন লুকিয়ে ফেলে কোনটা কাজ করল।' } },
+    { title: { en: 'Guard', bn: 'পাহারা দিন' }, sub: { en: 'add a test', bn: 'একটা test যোগ করুন' }, tone: 'ok', note: { en: 'A test for this exact case (lesson 25) makes sure the bug never quietly comes back.', bn: 'ঠিক এই অবস্থার জন্য একটা test (lesson 25) নিশ্চিত করে, bug আর কখনো চুপচাপ ফিরে আসবে না।' } },
+  ]} />
+</Figure>
+
+<H2 id="compiler" en="Reading a compiler error" bn="Compiler error পড়া" />
+
+<En>
+
+Rust's compiler errors are famous for being helpful, but only if you read them. Here a student wants the average of some marks and writes `let avg = total / marks.len();`. The compiler refuses. Step through the message:
+
+</En>
+<Bn>
+
+Rust-এর compiler error সাহায্য করার জন্য বিখ্যাত, তবে শুধু যদি আপনি পড়েন। এখানে একজন ছাত্র কিছু নম্বরের গড় চায় আর লেখে `let avg = total / marks.len();`। Compiler রাজি হয় না। বার্তাটা ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'The anatomy of a Rust compiler error.', bn: 'একটা Rust compiler error-এর গঠন।' }} hint={{ en: 'Each step highlights one part of the message.', bn: 'প্রতিটা ধাপ বার্তার একটা অংশ চিহ্নিত করে।' }}>
+<CodeTrace
+  code={errText}
+  lang="text"
+  file="cargo build"
+  steps={[
+    { line: 1, title: { en: 'Code and summary', bn: 'Code আর সারাংশ' }, note: { en: 'error[E0308] is the error code; "mismatched types" is the one-line summary. Each code has a long explanation you can read later.', bn: 'error[E0308] হলো error code; "mismatched types" এক লাইনের সারাংশ। প্রতিটা code-এর একটা লম্বা ব্যাখ্যা আছে, পরে পড়তে পারবেন।' } },
+    { line: 2, title: { en: 'Where', bn: 'কোথায়' }, note: { en: 'File src/main.rs, line 4, column 23. Editors let you click this to jump there.', bn: 'File src/main.rs, লাইন 4, column 23। Editor-এ এতে click করলে সোজা ওখানে চলে যায়।' } },
+    { line: [4, 5], title: { en: 'What exactly', bn: 'ঠিক কোনটা' }, tone: 'warn', note: { en: 'Your line is shown, and ^^^ points at the exact part: marks.len() is a usize (lesson 4), but a u32 was expected, because total is a u32.', bn: 'আপনার লাইন দেখানো হয়, আর ^^^ ঠিক অংশটা দেখায়: marks.len() একটা usize (lesson 4), কিন্তু প্রত্যাশা ছিল u32, কারণ total হলো u32।' } },
+    { line: [7, 8, 9, 10, 11, 12, 13], title: { en: 'Same root cause', bn: 'একই মূল কারণ' }, note: { en: 'A second error about the same line. Rust has no "u32 divided by usize". Fixing the first error usually fixes the ones caused by it.', bn: 'একই লাইন নিয়ে দ্বিতীয় error। Rust-এ "u32 ভাগ usize" বলে কিছু নেই। প্রথম error ঠিক করলে সাধারণত তার কারণে তৈরি হওয়া বাকিগুলোও ঠিক হয়ে যায়।' } },
+    { line: [15, 16], title: 'rustc --explain', tone: 'ok', note: { en: 'Run rustc --explain E0277 in a terminal for a full explanation with examples. The fix here: convert both sides, total as f64 / marks.len() as f64.', bn: 'পুরো ব্যাখ্যা আর উদাহরণের জন্য terminal-এ চালান rustc --explain E0277। এখানে সমাধান: দুই পাশই রূপান্তর করুন, total as f64 / marks.len() as f64।' } },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip">
+<En>
+
+When you get a wall of errors, **fix the first one only**, then build again. Later errors are often echoes of the first. Also look for `help:` lines: they often contain the exact fix, sometimes with `+` marks showing what to add.
+
+</En>
+<Bn>
+
+এক গাদা error এলে **শুধু প্রথমটা ঠিক করুন**, তারপর আবার build করুন। পরের error-গুলো প্রায়ই প্রথমটারই প্রতিধ্বনি। `help:` লাইনও খুঁজুন: এগুলোতে প্রায়ই হুবহু সমাধান থাকে, কখনো `+` চিহ্ন দিয়ে দেখানো থাকে কী যোগ করতে হবে।
+
+</Bn>
+</Note>
+
+<H2 id="dbg" en="dbg!: look at a value without stopping" bn="dbg!: না থেমে একটা value দেখা" />
+
+<En>
+
+When the program compiles but gives a wrong answer, you need to **see** values. You could use `println!`, but **`dbg!`** is made for this. It prints the file and line, the expression you wrote, and its value in `{:#?}` form. Then it **returns** the value, so you can wrap it around any expression without changing what the program does.
+
+</En>
+<Bn>
+
+Program compile হলো কিন্তু ভুল উত্তর দিচ্ছে, তখন value-গুলো **দেখতে** হবে। `println!` দিয়ে পারেন, কিন্তু **`dbg!`** এই কাজের জন্যই বানানো। এটা print করে file আর লাইন, আপনার লেখা expression, আর তার value, `{:#?}` আকারে। তারপর value-টা **ফেরত দেয়**, তাই program-এর কাজ না বদলেই যেকোনো expression-এর চারপাশে এটা জড়িয়ে দিতে পারেন।
+
+</Bn>
+
+<Figure caption={{ en: 'dbg! shows where, what and which value, then hands the value back.', bn: 'dbg! দেখায় কোথায়, কী আর কোন value, তারপর value-টা ফেরত দেয়।' }} hint={{ en: 'The dbg! lines go to stderr; the last line goes to stdout.', bn: 'dbg!-এর লাইনগুলো যায় stderr-এ; শেষ লাইন যায় stdout-এ।' }}>
+<CodeTrace
+  code={dbgCode}
+  steps={[
+    { line: [8, 9], title: { en: 'Call average', bn: 'average ডাকা' }, note: { en: 'We pass a slice of three marks (lesson 11).', bn: 'তিনটা নম্বরের একটা slice পাঠাই (lesson 11)।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 3', to: 'h1' }] }, { fn: 'average', vars: [{ name: 'marks', type: '&[u32]', value: '&', ref: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40'] }] },
+    { line: 2, note: { en: 'total = 85 + 72 + 40.', bn: 'total = 85 + 72 + 40।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 3', to: 'h1' }] }, { fn: 'average', vars: [{ name: 'marks', type: '&[u32]', value: '&', ref: 'h1' }, { name: 'total', type: 'u32', value: '197', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40'] }] },
+    { line: 3, title: { en: 'dbg! inside an expression', bn: 'Expression-এর ভেতরে dbg!' }, tone: 'ok', note: { en: 'Each dbg! prints [file:line:column] expression = value, and returns the value, so the division still happens. 3:15 and 3:36 are the columns where each dbg! starts.', bn: 'প্রতিটা dbg! print করে [file:line:column] expression = value, আর value ফেরত দেয়, তাই ভাগটা তবুও হয়। 3:15 আর 3:36 হলো যে column-এ প্রতিটা dbg! শুরু।' }, print: '[src/main.rs:3:15] total = 197\n[src/main.rs:3:36] marks.len() = 3\n' },
+    { line: 10, title: { en: 'Several values, by reference', bn: 'কয়েকটা value, reference দিয়ে' }, note: { en: 'dbg! accepts several values. We pass &marks, not marks: dbg! takes ownership of what you give it, and we still need marks afterwards. avg is an f64 (Copy), so it is fine.', bn: 'dbg! কয়েকটা value নেয়। marks না দিয়ে &marks দিই: dbg! যা দেন তার ownership নিয়ে নেয়, আর marks পরে আমাদের লাগবে। avg একটা f64 (Copy), তাই সমস্যা নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 3', to: 'h1' }, { name: 'avg', type: 'f64', value: '65.666…', state: 'new' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40'] }], print: '[src/main.rs:10:5] &marks = [\n    85,\n    72,\n    40,\n]\n[src/main.rs:10:5] avg = 65.66666666666667\n' },
+    { line: 11, title: { en: 'The real output', bn: 'আসল output' }, tone: 'ok', note: { en: 'println! writes to stdout, the normal output.', bn: 'println! লেখে stdout-এ, সাধারণ output-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<u32>', value: 'len 3', to: 'h1' }, { name: 'avg', type: 'f64', value: '65.666…' }] }], heap: [{ id: 'h1', cells: ['85', '72', '40'] }], print: 'average = 65.7\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="model">
+<En>
+
+A program has **two output pipes**: **stdout** for real results (`println!`) and **stderr** for messages about the program (`eprintln!`, `dbg!`, panics). On screen they look mixed together, but if you save the output with `cargo run > result.txt`, only stdout goes into the file, and your debug messages stay on screen. That is why debug prints belong on stderr.
+
+</En>
+<Bn>
+
+একটা program-এর **দুটো output নল** থাকে: আসল ফলের জন্য **stdout** (`println!`) আর program নিয়ে বার্তার জন্য **stderr** (`eprintln!`, `dbg!`, panic)। পর্দায় এরা মিশে দেখায়, কিন্তু `cargo run > result.txt` দিয়ে output save করলে file-এ যায় শুধু stdout, আর আপনার debug বার্তা পর্দাতেই থেকে যায়। এজন্যই debug-এর print-এর জায়গা stderr।
+
+</Bn>
+</Note>
+
+<H2 id="backtrace" en="Reading a backtrace" bn="Backtrace পড়া" />
+
+<En>
+
+A panic tells you **where** it happened, but sometimes the guilty line is a helper used from many places. Which call caused it? This program looks up a student's marks by name:
+
+</En>
+<Bn>
+
+Panic বলে দেয় **কোথায়** ঘটেছে, কিন্তু কখনো দোষী লাইনটা এমন একটা helper, যেটা অনেক জায়গা থেকে ব্যবহার হয়। কোন call-টা এর কারণ? এই program নাম দিয়ে একজন ছাত্রের নম্বর খোঁজে:
+
+</Bn>
+
+<Figure caption={{ en: 'The first lookup works; the second one panics.', bn: 'প্রথম খোঁজা কাজ করে; দ্বিতীয়টা panic করে।' }}>
+<CodeTrace
+  code={findCode}
+  steps={[
+    { line: [7, 8], note: { en: 'Two parallel arrays: names and marks.', bn: 'পাশাপাশি দুটো array: নাম আর নম্বর।' } },
+    { line: [9, 2, 3], title: '"Karim"', tone: 'ok', note: { en: 'position finds Karim at index 1, so Some(1), and unwrap gives 1. marks[1] is 72.', bn: 'position Karim-কে পায় index 1-এ, তাই Some(1), আর unwrap দেয় 1। marks[1] হলো 72।' }, print: '72\n' },
+    { line: [10, 2], title: { en: '"Selim" is a typo', bn: '"Selim" একটা টাইপো' }, tone: 'danger', note: { en: 'Nobody is called Selim, so position returns None, and unwrap on None panics (lesson 16).', bn: 'Selim নামে কেউ নেই, তাই position ফেরত দেয় None, আর None-এর ওপর unwrap panic করে (lesson 16)।' }, error: "thread 'main' (9942) panicked at src/main.rs:2:50:\ncalled `Option::unwrap()` on a `None` value\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace" },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The message points at line 2, inside `find_marks`. But `find_marks` is called twice. Run again with the variable the note suggests, `RUST_BACKTRACE=1 cargo run` (on Windows PowerShell: `$env:RUST_BACKTRACE=1; cargo run`):
+
+```text
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/…/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: core::option::unwrap_failed
+   4: <core::option::Option<usize>>::unwrap
+             at /rustc/…/library/core/src/option.rs:1013:21
+   5: report::find_marks
+             at ./src/main.rs:2:50
+   6: report::main
+             at ./src/main.rs:10:20
+   7: <fn() as core::ops::function::FnOnce<()>>::call_once
+```
+
+(Shortened: the real one has an `at` line under every frame.) A backtrace is the **call stack** at the moment of the panic, newest call on top: the same stack you have watched grow and shrink in every animation since lesson 8. Read it like this:
+
+1. Skip the top frames from `std` and `core`: that is Rust's own panic machinery.
+2. Find the **first line with your crate's name** (here the crate is called `report`): `report::find_marks` at `src/main.rs:2:50`. That is where it broke.
+3. Read **one more line down** to see who called it: `report::main` at line **10**, the "Selim" call. Now you know which input caused it.
+
+</En>
+<Bn>
+
+বার্তাটা দেখায় লাইন 2, `find_marks`-এর ভেতরে। কিন্তু `find_marks` ডাকা হয়েছে দুবার। Note-টা যে variable-এর কথা বলছে, সেটা দিয়ে আবার চালান, `RUST_BACKTRACE=1 cargo run` (Windows PowerShell-এ: `$env:RUST_BACKTRACE=1; cargo run`):
+
+```text
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/…/library/std/src/panicking.rs:689:5
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: core::option::unwrap_failed
+   4: <core::option::Option<usize>>::unwrap
+             at /rustc/…/library/core/src/option.rs:1013:21
+   5: report::find_marks
+             at ./src/main.rs:2:50
+   6: report::main
+             at ./src/main.rs:10:20
+   7: <fn() as core::ops::function::FnOnce<()>>::call_once
+```
+
+(ছোট করা: আসলটায় প্রতিটা frame-এর নিচে একটা `at` লাইন থাকে।) Backtrace হলো panic-এর মুহূর্তের **call stack**, সবচেয়ে নতুন call সবার ওপরে: lesson 8 থেকে প্রতিটা animation-এ যে stack বাড়তে-কমতে দেখেছেন, সেটাই। এভাবে পড়ুন:
+
+1. ওপরের `std` আর `core`-এর frame-গুলো বাদ দিন: ওগুলো Rust-এর নিজের panic-যন্ত্র।
+2. **আপনার crate-এর নামসহ প্রথম লাইন** খুঁজুন (এখানে crate-এর নাম `report`): `report::find_marks`, `src/main.rs:2:50`-এ। ভেঙেছে এখানেই।
+3. **আরেক লাইন নিচে** পড়ুন, কে ডেকেছে দেখতে: `report::main`, লাইন **10**-এ, "Selim"-এর call। এখন জানেন কোন ইনপুট এর কারণ।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+The real fix is not "use a different name". A name that does not exist is an **expected** failure (a typo by a user), so `find_marks` should return `Option<u32>` and let the caller decide, exactly the rule from lessons 16 and 17. Debugging often reveals a design problem, not just a wrong line.
+
+</En>
+<Bn>
+
+আসল সমাধান "অন্য নাম দিন" নয়। নেই এমন নাম একটা **প্রত্যাশিত** ব্যর্থতা (user-এর টাইপো), তাই `find_marks`-এর উচিত `Option<u32>` ফেরত দিয়ে caller-কে সিদ্ধান্ত নিতে দেওয়া, ঠিক lesson 16 আর 17-এর নিয়ম। Debugging প্রায়ই শুধু একটা ভুল লাইন নয়, একটা design-এর সমস্যা বের করে আনে।
+
+</Bn>
+</Note>
+
+<H2 id="logging" en="Logging: debug prints you can keep" bn="Logging: রেখে দেওয়া যায় এমন debug print" />
+
+<En>
+
+`dbg!` is temporary: you add it, look, and delete it. For messages you want to keep in the program and switch on only when needed, use **logging**. The `log` crate gives five macros, from most to least serious: `error!`, `warn!`, `info!`, `debug!`, `trace!`. A logger crate such as `env_logger` decides which ones are actually printed.
+
+```bash
+cargo add log env_logger
+```
+
+```rust
+use log::{debug, info, warn};
+
+fn average(marks: &[u32]) -> f64 {
+    debug!("averaging {} marks", marks.len());
+    if marks.is_empty() {
+        warn!("no marks, returning 0");
+        return 0.0;
+    }
+    let total: u32 = marks.iter().sum();
+    total as f64 / marks.len() as f64
+}
+
+fn main() {
+    env_logger::init();
+    info!("program started");
+    println!("{:.1}", average(&[85, 72, 40]));
+    println!("{:.1}", average(&[]));
+}
+```
+
+The `RUST_LOG` environment variable chooses the level. With nothing set, only errors are shown, so this program prints just `65.7` and `0.0`. With `RUST_LOG=debug cargo run`:
+
+```text
+[2026-12-05T19:16:04Z INFO  logdemo] program started
+[2026-12-05T19:16:04Z DEBUG logdemo] averaging 3 marks
+65.7
+[2026-12-05T19:16:04Z DEBUG logdemo] averaging 0 marks
+[2026-12-05T19:16:04Z WARN  logdemo] no marks, returning 0
+0.0
+```
+
+Each line has a time, a level and the crate name (`logdemo`). `RUST_LOG=info` would hide the two `DEBUG` lines.
+
+</En>
+<Bn>
+
+`dbg!` সাময়িক: যোগ করেন, দেখেন, মুছে ফেলেন। যে বার্তা program-এ রেখে দিতে চান আর শুধু দরকার হলে চালু করতে চান, তার জন্য **logging** ব্যবহার করুন। `log` crate পাঁচটা macro দেয়, সবচেয়ে গুরুতর থেকে কম গুরুতর: `error!`, `warn!`, `info!`, `debug!`, `trace!`। `env_logger`-এর মতো একটা logger crate ঠিক করে আসলে কোনগুলো print হবে।
+
+```bash
+cargo add log env_logger
+```
+
+```rust
+use log::{debug, info, warn};
+
+fn average(marks: &[u32]) -> f64 {
+    debug!("averaging {} marks", marks.len());
+    if marks.is_empty() {
+        warn!("no marks, returning 0");
+        return 0.0;
+    }
+    let total: u32 = marks.iter().sum();
+    total as f64 / marks.len() as f64
+}
+
+fn main() {
+    env_logger::init();
+    info!("program started");
+    println!("{:.1}", average(&[85, 72, 40]));
+    println!("{:.1}", average(&[]));
+}
+```
+
+`RUST_LOG` environment variable level বেছে দেয়। কিছু set না করলে শুধু error দেখায়, তাই এই program print করে শুধু `65.7` আর `0.0`। `RUST_LOG=debug cargo run` দিলে:
+
+```text
+[2026-12-05T19:16:04Z INFO  logdemo] program started
+[2026-12-05T19:16:04Z DEBUG logdemo] averaging 3 marks
+65.7
+[2026-12-05T19:16:04Z DEBUG logdemo] averaging 0 marks
+[2026-12-05T19:16:04Z WARN  logdemo] no marks, returning 0
+0.0
+```
+
+প্রতিটা লাইনে আছে সময়, level আর crate-এর নাম (`logdemo`)। `RUST_LOG=info` দিলে দুটো `DEBUG` লাইন লুকিয়ে যেত।
+
+</Bn>
+
+<Note kind="tip">
+<En>
+
+Bigger programs, especially async servers (Part 11), often use the `tracing` crate instead of `log`. The idea is the same: leveled messages you can filter, plus "spans" that group the messages of one request together.
+
+</En>
+<Bn>
+
+বড় program, বিশেষ করে async server (Part 11), প্রায়ই `log`-এর বদলে `tracing` crate ব্যবহার করে। ধারণা একই: level-ভাগ করা বার্তা, যা ছেঁকে নেওয়া যায়, সাথে "span", যা একটা request-এর সব বার্তা একসাথে জড়ো করে।
+
+</Bn>
+</Note>
+
+<H2 id="debugger" en="A real debugger" bn="আসল debugger" />
+
+<En>
+
+`dbg!` needs you to guess where to look, then rebuild. A **debugger** lets you pause a running program at any line (a **breakpoint**), look at every variable, and run it **one line at a time**.
+
+**In VS Code** (the easiest way): install the **rust-analyzer** and **CodeLLDB** extensions. A small **Debug** link appears above `fn main` (next to Run). Click in the margin left of a line number to set a red breakpoint dot, then click Debug. The program stops at the dot, and the side panel shows all local variables and the call stack. Use the toolbar to **step over** (next line), **step into** (go inside a function call) or **continue** (run to the next breakpoint).
+
+**In a terminal**, Rust ships `rust-gdb` and `rust-lldb`, which teach gdb and lldb to show Rust types nicely. A real session with the lookup program:
+
+```text
+$ cargo build
+$ rust-gdb target/debug/report
+(gdb) break main.rs:3
+Breakpoint 1 at 0x14664: file src/main.rs, line 3.
+(gdb) run
+Breakpoint 1, report::find_marks (…, who="Karim") at src/main.rs:3
+3	    marks[i]
+(gdb) print i
+$1 = 1
+(gdb) print marks
+$2 = &[u32](size=3) = {85, 72, 40}
+(gdb) continue
+```
+
+</En>
+<Bn>
+
+`dbg!`-এ আপনাকে আন্দাজ করতে হয় কোথায় দেখবেন, তারপর আবার build। **Debugger** দিয়ে চলন্ত program যেকোনো লাইনে থামানো যায় (**breakpoint**), প্রতিটা variable দেখা যায়, আর **এক লাইন করে** চালানো যায়।
+
+**VS Code-এ** (সবচেয়ে সহজ উপায়): **rust-analyzer** আর **CodeLLDB** extension install করুন। `fn main`-এর ওপরে ছোট্ট একটা **Debug** link আসে (Run-এর পাশে)। কোনো লাইন নম্বরের বাঁয়ের ফাঁকা জায়গায় click করে লাল breakpoint বিন্দু বসান, তারপর Debug-এ click করুন। Program বিন্দুতে এসে থামে, আর পাশের panel দেখায় সব local variable আর call stack। Toolbar দিয়ে **step over** (পরের লাইন), **step into** (function call-এর ভেতরে যান) বা **continue** (পরের breakpoint পর্যন্ত চালান) করুন।
+
+**Terminal-এ**, Rust সাথে দেয় `rust-gdb` আর `rust-lldb`, যেগুলো gdb আর lldb-কে Rust type সুন্দর করে দেখাতে শেখায়। নাম-খোঁজার program-টা নিয়ে একটা আসল session:
+
+```text
+$ cargo build
+$ rust-gdb target/debug/report
+(gdb) break main.rs:3
+Breakpoint 1 at 0x14664: file src/main.rs, line 3.
+(gdb) run
+Breakpoint 1, report::find_marks (…, who="Karim") at src/main.rs:3
+3	    marks[i]
+(gdb) print i
+$1 = 1
+(gdb) print marks
+$2 = &[u32](size=3) = {85, 72, 40}
+(gdb) continue
+```
+
+</Bn>
+
+<Figure caption={{ en: 'Pick the lightest tool that answers your question.', bn: 'যে হালকা tool-টা আপনার প্রশ্নের উত্তর দেয়, সেটাই নিন।' }}>
+  <Compare sides={[
+    {
+      title: 'dbg! / eprintln!',
+      tag: { en: 'quick look', bn: 'ঝটপট দেখা' },
+      tone: 'good',
+      points: [
+        { en: 'Zero setup, works everywhere', bn: 'কোনো setup নেই, সব জায়গায় চলে' },
+        { en: 'Delete it when done', bn: 'কাজ শেষে মুছে ফেলুন' },
+      ],
+    },
+    {
+      title: 'log + RUST_LOG',
+      tag: { en: 'keep it', bn: 'রেখে দিন' },
+      tone: 'good',
+      points: [
+        { en: 'Stays in the code, off by default', bn: 'Code-এ থেকে যায়, স্বাভাবিকভাবে বন্ধ' },
+        { en: 'Great for programs that run for a long time', bn: 'অনেকক্ষণ চলা program-এর জন্য দারুণ' },
+      ],
+    },
+    {
+      title: 'Debugger',
+      tag: { en: 'deep dive', bn: 'গভীরে নামা' },
+      tone: 'good',
+      points: [
+        { en: 'Pause anywhere, see everything', bn: 'যেকোনো জায়গায় থামুন, সব দেখুন' },
+        { en: 'Needs a debug build and a little setup', bn: 'Debug build আর একটু setup লাগে' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Reading only the first line of an error.** The location, the `^^^` arrows and the `help:` lines are where the answer is.
+- **`dbg!(x)` on a value you need later.** `dbg!` takes ownership. For a `String` or `Vec`, write `dbg!(&x)`; the compiler even suggests it.
+- **Leaving `dbg!` in your code.** Search for `dbg!` before you commit. It is meant to be temporary.
+- **Debugging a `--release` build.** Optimizations remove and reorder variables, so the debugger shows strange things. Debug the normal `cargo build` output.
+- **Changing many things at once.** If it starts working, you don't know why, and if it gets worse, you don't know which change broke it.
+
+</En>
+<Bn>
+
+- **Error-এর শুধু প্রথম লাইন পড়া।** অবস্থান, `^^^` তীর আর `help:` লাইনেই উত্তর থাকে।
+- **পরে লাগবে এমন value-তে `dbg!(x)`।** `dbg!` ownership নিয়ে নেয়। `String` বা `Vec`-এর জন্য লিখুন `dbg!(&x)`; compiler নিজেও এটা প্রস্তাব করে।
+- **Code-এ `dbg!` রেখে দেওয়া।** Commit করার আগে `dbg!` খুঁজুন। এটা সাময়িক থাকার জন্যই।
+- **`--release` build debug করা।** Optimization variable সরিয়ে দেয় আর ক্রম বদলে দেয়, তাই debugger অদ্ভুত জিনিস দেখায়। সাধারণ `cargo build`-এর output debug করুন।
+- **একসাথে অনেক কিছু বদলানো।** কাজ করতে শুরু করলে জানবেন না কেন, আর খারাপ হলে জানবেন না কোন পরিবর্তনে ভাঙল।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Without running it, write down exactly what this prints, including the `dbg!` line (assume it is `src/main.rs`):
+
+```rust
+fn main() {
+    let price = 120;
+    let qty = 3;
+    let total = dbg!(price * qty) + 10;
+    println!("{total}");
+}
+```
+
+</En>
+<Bn>
+
+না চালিয়ে হুবহু লিখুন এটা কী print করে, `dbg!`-এর লাইনসহ (ধরে নিন file-টা `src/main.rs`):
+
+```rust
+fn main() {
+    let price = 120;
+    let qty = 3;
+    let total = dbg!(price * qty) + 10;
+    println!("{total}");
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```text
+[src/main.rs:4:17] price * qty = 360
+370
+```
+
+`dbg!` starts at column 17 of line 4. It prints the expression and its value, 360, then returns 360, so `total` is 360 + 10 = 370. Adding `dbg!` did not change the result.
+
+</En>
+<Bn>
+
+```text
+[src/main.rs:4:17] price * qty = 360
+370
+```
+
+`dbg!` শুরু হয়েছে লাইন 4-এর column 17-এ। এটা expression আর তার value 360 print করে, তারপর 360 ফেরত দেয়, তাই `total` হয় 360 + 10 = 370। `dbg!` যোগ করায় ফল বদলায়নি।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Fix the program from the compiler error section so that it prints `average = 65.7`. Read the two errors again: what are the two types, and what type should the average be?
+
+```rust
+fn main() {
+    let marks = vec![85, 72, 40];
+    let total: u32 = marks.iter().sum();
+    let avg = total / marks.len(); // error: E0308 and E0277
+    println!("average = {avg:.1}");
+}
+```
+
+</En>
+<Bn>
+
+Compiler error অংশের program-টা ঠিক করুন, যাতে print করে `average = 65.7`। দুটো error আবার পড়ুন: type দুটো কী, আর গড়ের type কী হওয়া উচিত?
+
+```rust
+fn main() {
+    let marks = vec![85, 72, 40];
+    let total: u32 = marks.iter().sum();
+    let avg = total / marks.len(); // error: E0308 and E0277
+    println!("average = {avg:.1}");
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+fn main() {
+    let marks = vec![85, 72, 40];
+    let total: u32 = marks.iter().sum();
+    let avg = total as f64 / marks.len() as f64;
+    println!("average = {avg:.1}");
+}
+```
+
+`total` is `u32` and `marks.len()` is `usize`, and Rust never mixes number types silently (lesson 4). An average has a fractional part, so convert both to `f64`. Writing `marks.len() as u32` would compile too, but integer division gives 65, not 65.7.
+
+</En>
+<Bn>
+
+```rust
+fn main() {
+    let marks = vec![85, 72, 40];
+    let total: u32 = marks.iter().sum();
+    let avg = total as f64 / marks.len() as f64;
+    println!("average = {avg:.1}");
+}
+```
+
+`total` হলো `u32` আর `marks.len()` হলো `usize`, আর Rust কখনো চুপচাপ number type মেশায় না (lesson 4)। গড়ে ভগ্নাংশ থাকে, তাই দুটোকেই `f64`-এ রূপান্তর করুন। `marks.len() as u32` লিখলেও compile হতো, কিন্তু integer ভাগে আসত 65, 65.7 নয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+This function should count how many students passed (33 or more). For `[85, 20, 40]` it should print `2`, but it prints `1`. Use `dbg!` to find the bug, fix it, and say which step of the debugging loop each thing you did belongs to.
+
+```rust
+fn count_passed(marks: &[u32]) -> usize {
+    let mut n = 0;
+    for i in 1..marks.len() {
+        if marks[i] >= 33 {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn main() {
+    println!("{}", count_passed(&[85, 20, 40]));
+}
+```
+
+</En>
+<Bn>
+
+এই function-এর গোনার কথা কতজন ছাত্র পাস করেছে (33 বা তার বেশি)। `[85, 20, 40]`-এর জন্য print করা উচিত `2`, কিন্তু করে `1`। `dbg!` দিয়ে bug খুঁজুন, ঠিক করুন, আর বলুন আপনার করা প্রতিটা কাজ debugging loop-এর কোন ধাপের।
+
+```rust
+fn count_passed(marks: &[u32]) -> usize {
+    let mut n = 0;
+    for i in 1..marks.len() {
+        if marks[i] >= 33 {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn main() {
+    println!("{}", count_passed(&[85, 20, 40]));
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+**Narrow down:** add `dbg!(i, marks[i]);` as the first line of the loop. The output is:
+
+```text
+[src/main.rs:4:9] i = 1
+[src/main.rs:4:9] marks[i] = 20
+[src/main.rs:4:9] i = 2
+[src/main.rs:4:9] marks[i] = 40
+1
+```
+
+`i` starts at 1, so 85 is never checked. The range should be `0..marks.len()`. **Fix** it the Rust way, with no index at all, so this bug cannot happen (lesson 22):
+
+```rust
+fn count_passed(marks: &[u32]) -> usize {
+    marks.iter().filter(|&&m| m >= 33).count()
+}
+
+fn main() {
+    println!("{}", count_passed(&[85, 20, 40]));
+}
+```
+
+Then **guard** it with a test where the first student passes, like `assert_eq!(count_passed(&[85, 20, 40]), 2);`. **Reproduce** was the input `[85, 20, 40]`, and **read** was noticing 1 instead of 2.
+
+</En>
+<Bn>
+
+**জায়গা ছোট করা:** loop-এর প্রথম লাইনে `dbg!(i, marks[i]);` যোগ করুন। Output:
+
+```text
+[src/main.rs:4:9] i = 1
+[src/main.rs:4:9] marks[i] = 20
+[src/main.rs:4:9] i = 2
+[src/main.rs:4:9] marks[i] = 40
+1
+```
+
+`i` শুরু হয় 1 থেকে, তাই 85 কখনো যাচাই হয় না। Range হওয়া উচিত `0..marks.len()`। Rust-এর ধরনে **ঠিক করুন**, কোনো index ছাড়াই, যাতে এই bug ঘটতেই না পারে (lesson 22):
+
+```rust
+fn count_passed(marks: &[u32]) -> usize {
+    marks.iter().filter(|&&m| m >= 33).count()
+}
+
+fn main() {
+    println!("{}", count_passed(&[85, 20, 40]));
+}
+```
+
+তারপর এমন একটা test দিয়ে **পাহারা দিন**, যেখানে প্রথম ছাত্র পাস করে, যেমন `assert_eq!(count_passed(&[85, 20, 40]), 2);`। **আবার ঘটানো** ছিল ইনপুট `[85, 20, 40]`, আর **পড়া** ছিল 2-এর বদলে 1 খেয়াল করা।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Which is true about dbg!(x * 2)?', bn: 'dbg!(x * 2) নিয়ে কোনটা সত্য?' }}
+  options={[
+    { en: 'It prints file, line, expression and value to stderr, and returns the value', bn: 'এটা file, লাইন, expression আর value stderr-এ print করে, আর value ফেরত দেয়' },
+    { en: 'It pauses the program like a breakpoint', bn: 'এটা breakpoint-এর মতো program থামায়' },
+    { en: 'It only works in tests', bn: 'এটা শুধু test-এ কাজ করে' },
+  ]}
+  answer={0}
+  why={{ en: 'Because it returns the value, you can wrap dbg! around any expression without changing what the program computes.', bn: 'Value ফেরত দেয় বলে যেকোনো expression-এর চারপাশে dbg! জড়ানো যায়, program-এর হিসাব না বদলেই।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does this program fail to compile?', bn: 'এই program compile হয় না কেন?' }}
+  code={quizDbgFail}
+  options={[
+    { en: 'dbg!(name) moved name, so line 4 uses a moved value', bn: 'dbg!(name) name-কে move করেছে, তাই লাইন 4 একটা moved value ব্যবহার করে' },
+    { en: 'dbg! cannot print a String', bn: 'dbg! String print করতে পারে না' },
+    { en: 'println! needs {:?} for a String', bn: 'String-এর জন্য println!-এ {:?} লাগে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0382: borrow of moved value. dbg! takes ownership of its argument. The compiler suggests the fix: dbg!(&name).', bn: 'Error E0382: borrow of moved value। dbg! তার argument-এর ownership নেয়। Compiler নিজেই সমাধান বলে: dbg!(&name)।' }}
+/>
+
+<Quiz
+  q={{ en: 'In a backtrace, where should you look first?', bn: 'Backtrace-এ প্রথমে কোথায় দেখবেন?' }}
+  options={[
+    { en: 'The first frame with your own crate name, then the line below it', bn: 'আপনার নিজের crate-এর নামসহ প্রথম frame, তারপর তার নিচের লাইন' },
+    { en: 'Frame 0, always', bn: 'সবসময় frame 0' },
+    { en: 'The last frame', bn: 'শেষ frame' },
+  ]}
+  answer={0}
+  why={{ en: 'The top frames are Rust\'s panic machinery. Your first frame shows where it broke, and the one below shows who called it.', bn: 'ওপরের frame-গুলো Rust-এর panic-যন্ত্র। আপনার প্রথম frame দেখায় কোথায় ভাঙল, আর তার নিচেরটা দেখায় কে ডেকেছিল।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Debug like a detective: reproduce, read, narrow down, fix one thing, guard with a test.
+- Compiler errors: read the code, location, arrows and `help:`. Fix the first error first. `rustc --explain E0xxx` explains any code.
+- `dbg!(expr)` prints `[file:line:col] expr = value` to stderr and returns the value. Use `dbg!(&x)` for values you need later.
+- `RUST_BACKTRACE=1` shows the call stack at a panic: find your crate's first frame, then look one line down.
+- `log` + `env_logger` gives leveled messages switched on with `RUST_LOG`; a debugger (VS Code + CodeLLDB, rust-gdb, rust-lldb) lets you pause and step.
+
+</En>
+<Bn>
+
+- গোয়েন্দার মতো debug করুন: আবার ঘটান, পড়ুন, জায়গা ছোট করুন, একটা জিনিস ঠিক করুন, test দিয়ে পাহারা দিন।
+- Compiler error: code, অবস্থান, তীর আর `help:` পড়ুন। প্রথম error আগে ঠিক করুন। `rustc --explain E0xxx` যেকোনো code ব্যাখ্যা করে।
+- `dbg!(expr)` stderr-এ print করে `[file:line:col] expr = value` আর value ফেরত দেয়। পরে লাগবে এমন value-র জন্য `dbg!(&x)`।
+- `RUST_BACKTRACE=1` panic-এর মুহূর্তের call stack দেখায়: আপনার crate-এর প্রথম frame খুঁজুন, তারপর এক লাইন নিচে দেখুন।
+- `log` + `env_logger` দেয় level-ভাগ করা বার্তা, যা চালু হয় `RUST_LOG` দিয়ে; debugger (VS Code + CodeLLDB, rust-gdb, rust-lldb) দিয়ে থামা আর ধাপে ধাপে চালানো যায়।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 8 begins with generics. You have written `average` for `u32`; what if you also want it for `f64`, or `grade` for any kind of score? Generics let you write a function once, for many types.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 8 শুরু হয় generic দিয়ে। `average` লিখেছেন `u32`-এর জন্য; যদি `f64`-এর জন্যও চান, বা যেকোনো রকম নম্বরের জন্য `grade`? Generic দিয়ে একটা function একবার লিখেই অনেক type-এর জন্য চালানো যায়।
+
+</Bn>
