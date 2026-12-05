@@ -1,0 +1,795 @@
+---
+title: 'Why async? Futures and polling'
+titleBn: 'Async কেন? Future আর polling'
+summary: 'Threads are great for heavy work, but most programs spend their time waiting: for the network, the disk, a timer. Async Rust lets one thread juggle thousands of waiting jobs. Learn what a Future is, why calling an async fn does nothing by itself, how polling and the Waker work, and what .await really does, using a tiny runtime you can read in ten lines.'
+summaryBn: 'Thread ভারী কাজের জন্য দারুণ, কিন্তু বেশিরভাগ program-এর সময় যায় অপেক্ষায়: network, disk, timer-এর জন্য। Async Rust একটা thread-কে হাজারো অপেক্ষারত কাজ সামলাতে দেয়। Future কী, async fn ডাকলে নিজে থেকে কেন কিছু হয় না, polling আর Waker কীভাবে কাজ করে, আর .await আসলে কী করে, সব শিখবেন, দশ লাইনে পড়া যায় এমন একটা ছোট্ট runtime দিয়ে।'
+description: 'Async Rust for beginners in English and Bangla: why async exists, threads vs tasks, the Future trait, Poll::Ready and Poll::Pending, lazy futures, the Waker, what .await does, async fn as a state machine, and errors E0728 and E0752, with a step-by-step animation, exercises and a quiz. Every example runs with the standard library alone.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const pollCode = `use std::future::Future;
+use std::pin::{pin, Pin};
+use std::task::{Context, Poll, Waker};
+
+struct CountDown {
+    left: u32,
+}
+
+impl Future for CountDown {
+    type Output = &'static str;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.left == 0 {
+            println!("poll: ready!");
+            Poll::Ready("lift off")
+        } else {
+            println!("poll: not yet, {} left", self.left);
+            self.left -= 1;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+
+fn block_on<F: Future>(fut: F) -> F::Output {
+    let mut fut = pin!(fut);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+fn main() {
+    let result = block_on(CountDown { left: 2 });
+    println!("{result}");
+}`;
+
+export const quizAwaitFail = `async fn greet() -> String {
+    String::from("hi")
+}
+
+fn main() {
+    let msg = greet().await;
+    println!("{msg}");
+}`;
+
+export const quizLazy = `async fn save() {
+    println!("saved");
+}
+
+async fn run() {
+    save();
+    println!("done");
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why **waiting** is the real problem async solves
+- **Threads vs tasks**: why one thread can juggle thousands of async jobs
+- What a **Future** is, and why calling an `async fn` **does nothing** by itself
+- **Polling**: `Poll::Ready` and `Poll::Pending`, and what the **Waker** is for
+- What **`.await`** really does, and how an `async fn` becomes a **state machine**
+- Why Rust needs a **runtime** (an executor), which is the topic of the next lesson
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Async আসলে কোন সমস্যা সমাধান করে: **অপেক্ষা**
+- **Thread বনাম task**: একটা thread কীভাবে হাজারো async কাজ সামলায়
+- **Future** কী, আর একটা `async fn` ডাকলে নিজে থেকে কেন **কিছুই হয় না**
+- **Polling**: `Poll::Ready` আর `Poll::Pending`, আর **Waker** কীসের জন্য
+- **`.await`** আসলে কী করে, আর একটা `async fn` কীভাবে **state machine** হয়ে যায়
+- Rust-এর কেন একটা **runtime** (executor) লাগে, যা পরের lesson-এর বিষয়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Part 10 used **threads** to do several things at once. Async is a second tool for the same goal, built for a different kind of work. You will also meet old friends here: a `Future` is just a **trait** (lesson 28) with one method, its result is an `enum` like `Option` (lesson 14), and `async fn` is a function that returns a value implementing that trait.
+
+</En>
+<Bn>
+
+Part 10-এ একসাথে অনেক কাজ করতে **thread** ব্যবহার করেছি। Async একই লক্ষ্যের দ্বিতীয় একটা হাতিয়ার, অন্য ধরনের কাজের জন্য বানানো। এখানে পুরোনো বন্ধুদেরও পাবেন: `Future` স্রেফ একটা **trait** (lesson 28), যার একটাই method, তার ফল `Option`-এর মতো একটা `enum` (lesson 14), আর `async fn` হলো এমন একটা function যা ওই trait মেনে চলা একটা value ফেরত দেয়।
+
+</Bn>
+</Note>
+
+<H2 id="waiting" en="The real problem: waiting" bn="আসল সমস্যা: অপেক্ষা" />
+
+<Note kind="analogy">
+<En>
+
+Picture a restaurant. In the **thread** style, every table gets its own waiter, who takes the order, walks it to the kitchen, and then **stands by the kitchen door doing nothing** until the food is ready. With 10 tables you need 10 waiters, most of them idle. In the **async** style, one waiter takes an order, hands it to the kitchen, and **goes to the next table** instead of waiting. When the kitchen rings the bell ("table 4 is ready"), the waiter comes back for it. One waiter can serve many tables, because most of the time is spent waiting for the kitchen, not walking.
+
+</En>
+<Bn>
+
+একটা রেস্তোরাঁর কথা ভাবুন। **Thread** ধাঁচে প্রতিটা টেবিলের নিজের একজন waiter থাকে, যে order নেয়, রান্নাঘরে দিয়ে আসে, তারপর খাবার তৈরি না হওয়া পর্যন্ত **রান্নাঘরের দরজায় কিছু না করে দাঁড়িয়ে থাকে**। 10টা টেবিলে 10 জন waiter লাগে, যাদের বেশিরভাগ বসে থাকে। **Async** ধাঁচে একজন waiter order নিয়ে রান্নাঘরে দেয়, তারপর অপেক্ষা না করে **পরের টেবিলে যায়**। রান্নাঘর ঘণ্টা বাজালে ("৪ নম্বর টেবিল তৈরি") waiter ফিরে এসে নিয়ে যায়। একজন waiter অনেক টেবিল সামলাতে পারে, কারণ বেশিরভাগ সময় যায় রান্নাঘরের অপেক্ষায়, হাঁটায় নয়।
+
+</Bn>
+</Note>
+
+<En>
+
+A web server, a chat app, or a program that downloads 500 files spends almost all its time **waiting**: for a network reply, a disk read, a timer. A thread that waits is not free. Each Rust thread reserves its own stack (2 MiB by default for spawned threads), and switching between thousands of threads costs the operating system real work. So "one thread per connection" works for 10 connections, struggles at 10,000, and fails at a million.
+
+Async splits the work into small **tasks**. A task is not a thread: it is just a value in memory (often a few hundred bytes) describing "where I am and what I am waiting for". A **runtime** runs many tasks on a few threads. When a task has to wait, it steps aside, and the thread runs another task that is ready.
+
+</En>
+<Bn>
+
+একটা web server, একটা chat app, বা 500টা file নামায় এমন program প্রায় পুরো সময়টা **অপেক্ষায়** কাটায়: network-এর উত্তর, disk থেকে পড়া, একটা timer-এর জন্য। অপেক্ষারত thread বিনা খরচে থাকে না। প্রতিটা Rust thread নিজের stack আলাদা করে রাখে (spawn করা thread-এ default 2 MiB), আর হাজারো thread-এর মধ্যে বদলাতে operating system-এর সত্যিকারের পরিশ্রম হয়। তাই "প্রতি connection-এ একটা thread" 10টা connection-এ চলে, 10,000-এ হাঁপায়, আর দশ লাখে ভেঙে পড়ে।
+
+Async কাজকে ছোট ছোট **task**-এ ভাগ করে। Task কোনো thread নয়: এটা স্রেফ memory-তে একটা value (প্রায়ই কয়েকশো byte), যা বলে "আমি কোথায় আছি আর কীসের অপেক্ষায়"। একটা **runtime** অল্প কয়েকটা thread-এ অনেক task চালায়। কোনো task-কে অপেক্ষা করতে হলে সে সরে দাঁড়ায়, আর thread তখন তৈরি থাকা অন্য একটা task চালায়।
+
+</Bn>
+
+<Figure caption={{ en: 'Two tools for doing many things at once.', bn: 'একসাথে অনেক কাজ করার দুটো হাতিয়ার।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Threads (Part 10)', bn: 'Thread (Part 10)' },
+      tag: { en: 'one waiter per table', bn: 'টেবিলপ্রতি একজন waiter' },
+      tone: 'good',
+      points: [
+        { en: 'Run truly in parallel on several CPU cores', bn: 'একাধিক CPU core-এ সত্যিই সমান্তরালে চলে' },
+        { en: 'Best for heavy computing (CPU-bound work)', bn: 'ভারী হিসাবের জন্য সেরা (CPU-bound কাজ)' },
+        { en: 'Each costs a stack; thousands get expensive', bn: 'প্রত্যেকের একটা stack লাগে; হাজারটা হলে খরচ বেশি' },
+      ],
+    },
+    {
+      title: { en: 'Async tasks', bn: 'Async task' },
+      tag: { en: 'one waiter, many tables', bn: 'একজন waiter, অনেক টেবিল' },
+      tone: 'good',
+      points: [
+        { en: 'Tiny: you can have hundreds of thousands', bn: 'খুব ছোট: লাখ লাখ রাখা যায়' },
+        { en: 'Best for lots of waiting (I/O-bound work)', bn: 'প্রচুর অপেক্ষার কাজের জন্য সেরা (I/O-bound কাজ)' },
+        { en: 'Needs a runtime; must never block the thread', bn: 'Runtime লাগে; thread-কে কখনো আটকে রাখা চলবে না' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="model">
+<En>
+
+**Concurrency** means juggling several jobs that are all "in progress" (one waiter, many tables). **Parallelism** means doing several jobs at the very same instant (several waiters). Threads give you both. Async gives you concurrency, and a multi-threaded runtime like Tokio adds parallelism on top.
+
+</En>
+<Bn>
+
+**Concurrency** মানে একসাথে কয়েকটা "চলমান" কাজ সামলানো (একজন waiter, অনেক টেবিল)। **Parallelism** মানে একেবারে একই মুহূর্তে কয়েকটা কাজ করা (কয়েকজন waiter)। Thread দুটোই দেয়। Async দেয় concurrency, আর Tokio-র মতো multi-threaded runtime তার ওপর parallelism যোগ করে।
+
+</Bn>
+</Note>
+
+<H2 id="future" en="A Future: a value that is not ready yet" bn="Future: এমন value যা এখনো তৈরি হয়নি" />
+
+<Note kind="analogy">
+<En>
+
+A Future is like the **token** you get at a busy food counter. The token is not your food. It is a promise that food will exist later, and a way to ask "is it ready yet?". You can hold many tokens at once, and you can check them in any order.
+
+</En>
+<Bn>
+
+Future হলো ভিড়ের খাবারের কাউন্টারে পাওয়া **token**-এর মতো। Token আপনার খাবার নয়। এটা একটা প্রতিশ্রুতি যে খাবার পরে আসবে, আর জিজ্ঞেস করার একটা উপায়: "তৈরি হয়েছে?"। একসাথে অনেক token রাখা যায়, আর যেকোনো ক্রমে সেগুলো দেখা যায়।
+
+</Bn>
+</Note>
+
+<En>
+
+In Rust, a Future is any type that implements this trait from the standard library (simplified only slightly):
+
+```text
+pub trait Future {
+    type Output;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output>;
+}
+
+pub enum Poll<T> {
+    Ready(T),
+    Pending,
+}
+```
+
+- `Output` is the type of the final result (like the food behind the token).
+- `poll` asks "are you done?". The future does as much work as it can **right now**, then answers `Poll::Ready(value)` or `Poll::Pending` ("not yet, ask me later").
+- `Poll` looks just like `Option`: a value, or nothing yet.
+
+The easiest way to get a future is to write `async fn`. Its body does **not** run when you call it. Calling it only builds the future (the token). The body runs when someone polls it. This program proves it, using a tiny `block_on` function we will open up in the next section:
+
+</En>
+<Bn>
+
+Rust-এ Future হলো standard library-র এই trait মেনে চলা যেকোনো type (সামান্য সরল করা):
+
+```text
+pub trait Future {
+    type Output;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output>;
+}
+
+pub enum Poll<T> {
+    Ready(T),
+    Pending,
+}
+```
+
+- `Output` হলো চূড়ান্ত ফলের type (token-এর পেছনের খাবারের মতো)।
+- `poll` জিজ্ঞেস করে "শেষ হয়েছে?"। Future **এই মুহূর্তে** যতটা পারে কাজ করে, তারপর উত্তর দেয় `Poll::Ready(value)` বা `Poll::Pending` ("এখনো না, পরে জিজ্ঞেস কোরো")।
+- `Poll` দেখতে ঠিক `Option`-এর মতো: একটা value, বা এখনো কিছু না।
+
+Future পাওয়ার সবচেয়ে সহজ উপায় হলো `async fn` লেখা। ডাকলে এর body **চলে না**। ডাকা শুধু future-টা (token) বানায়। Body চলে যখন কেউ সেটাকে poll করে। এই program সেটা প্রমাণ করে, একটা ছোট্ট `block_on` function দিয়ে, যা পরের অংশে খুলে দেখব:
+
+</Bn>
+
+```rust
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+fn block_on<F: Future>(fut: F) -> F::Output {
+    let mut fut = pin!(fut);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+async fn greet(name: &str) -> String {
+    println!("greet runs for {name}");
+    format!("Hello, {name}!")
+}
+
+fn main() {
+    let fut = greet("Mitu");
+    println!("future created, nothing ran yet");
+    let msg = block_on(fut);
+    println!("{msg}");
+}
+```
+
+```text
+future created, nothing ran yet
+greet runs for Mitu
+Hello, Mitu!
+```
+
+<En>
+
+Notice the order: `greet("Mitu")` printed nothing. The type of `fut` is not `String`; it is "some type that implements `Future<Output = String>`". Only `block_on` made the body run. Futures in Rust are **lazy**: no polling, no work.
+
+</En>
+<Bn>
+
+ক্রমটা খেয়াল করুন: `greet("Mitu")` কিছুই print করেনি। `fut`-এর type `String` নয়; এটা "এমন কোনো type যা `Future<Output = String>` মেনে চলে"। শুধু `block_on`-ই body চালিয়েছে। Rust-এর future **অলস** (lazy): poll নেই তো কাজও নেই।
+
+</Bn>
+
+<H2 id="poll" en="Polling, step by step" bn="Polling, ধাপে ধাপে" />
+
+<En>
+
+To see polling with our own eyes, we write a future **by hand**. `CountDown` says "not yet" a few times and then "ready". And `block_on` is a complete (if silly) **executor**: the piece of code that keeps polling a future until it finishes. Step through it:
+
+</En>
+<Bn>
+
+Polling নিজের চোখে দেখতে আমরা **হাতে** একটা future লিখি। `CountDown` কয়েকবার "এখনো না" বলে, তারপর "তৈরি"। আর `block_on` একটা পূর্ণ (যদিও বোকা) **executor**: সেই code যা একটা future শেষ না হওয়া পর্যন্ত বারবার poll করে। ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'An executor polls a hand-written future until it is ready.', bn: 'একটা executor হাতে-লেখা একটা future-কে তৈরি না হওয়া পর্যন্ত poll করে।' }} hint={{ en: 'Watch left go 2, 1, 0 between polls.', bn: 'দেখুন poll-এর ফাঁকে left কীভাবে 2, 1, 0 হয়।' }}>
+<CodeTrace
+  code={pollCode}
+  steps={[
+    { line: 35, title: { en: 'Build the future', bn: 'Future বানানো' }, note: { en: 'CountDown { left: 2 } is an ordinary struct value. Nothing has run yet; it is handed to block_on.', bn: 'CountDown { left: 2 } একটা সাধারণ struct value। এখনো কিছুই চলেনি; এটা block_on-কে দেওয়া হলো।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '?', state: 'dead' }] }] },
+    { line: [25, 26], title: 'pin! + Context', note: { en: 'pin! fixes the future in place in memory (more on that below). The Context carries a Waker; ours is a do-nothing Waker::noop().', bn: 'pin! future-টাকে memory-তে এক জায়গায় আটকে রাখে (নিচে আরও আছে)। Context একটা Waker বহন করে; আমাদেরটা কিছু-না-করা Waker::noop()।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '?', state: 'dead' }] }, { fn: 'block_on', vars: [{ name: 'fut', type: 'Pin<&mut CountDown>', value: 'left: 2', state: 'new' }, { name: 'cx', type: 'Context', value: 'noop waker', state: 'new' }] }] },
+    { line: [28, 11, 16, 17, 18, 19], title: { en: 'Poll 1: Pending', bn: 'Poll 1: Pending' }, tone: 'warn', note: { en: 'left is 2, so poll prints, lowers left to 1, calls wake_by_ref ("poll me again") and answers Pending.', bn: 'left 2, তাই poll print করে, left কমিয়ে 1 করে, wake_by_ref ডাকে ("আমাকে আবার poll কোরো") আর উত্তর দেয় Pending।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '?', state: 'dead' }] }, { fn: 'block_on', vars: [{ name: 'fut', type: 'Pin<&mut CountDown>', value: 'left: 1', state: 'changed' }, { name: 'cx', type: 'Context', value: 'noop waker' }] }], print: 'poll: not yet, 2 left\n' },
+    { line: [27, 28, 16, 17, 18, 19], title: { en: 'Poll 2: Pending', bn: 'Poll 2: Pending' }, tone: 'warn', note: { en: 'The loop goes round and polls again. The future remembered left = 1 between polls, because it is a value that stays alive inside block_on.', bn: 'Loop ঘুরে আবার poll করে। দুই poll-এর মাঝে future মনে রেখেছে left = 1, কারণ এটা block_on-এর ভেতরে বেঁচে থাকা একটা value।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '?', state: 'dead' }] }, { fn: 'block_on', vars: [{ name: 'fut', type: 'Pin<&mut CountDown>', value: 'left: 0', state: 'changed' }, { name: 'cx', type: 'Context', value: 'noop waker' }] }], print: 'poll: not yet, 1 left\n' },
+    { line: [28, 12, 13, 14], title: { en: 'Poll 3: Ready', bn: 'Poll 3: Ready' }, tone: 'ok', note: { en: 'left is 0, so poll answers Poll::Ready("lift off"). The future is finished and must not be polled again.', bn: 'left 0, তাই poll উত্তর দেয় Poll::Ready("lift off")। Future শেষ, আর একে আবার poll করা চলবে না।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '?', state: 'dead' }] }, { fn: 'block_on', vars: [{ name: 'fut', type: 'Pin<&mut CountDown>', value: 'done' }, { name: 'v', type: '&str', value: '"lift off"', state: 'new' }] }], print: 'poll: ready!\n' },
+    { line: [29, 35], title: { en: 'Return the value', bn: 'Value ফেরত' }, note: { en: 'block_on returns v, and its frame (with the finished future) is gone.', bn: 'block_on v ফেরত দেয়, আর তার frame (শেষ হওয়া future-সহ) চলে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '"lift off"', state: 'new' }] }] },
+    { line: 36, tone: 'ok', note: { en: 'Three polls in total: two Pending, one Ready.', bn: 'মোট তিনটে poll: দুটো Pending, একটা Ready।' }, stack: [{ fn: 'main', vars: [{ name: 'result', type: '&str', value: '"lift off"' }] }], print: 'lift off\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Three small ideas make this work:
+
+- **`Pin`.** An `async fn` can keep references to its own local variables across a pause, so once polling starts, the future must never move to another memory address. `pin!(fut)` promises exactly that. As a beginner you can treat `pin!` as "the wrapper you put on a future before polling it by hand". With a runtime you almost never write it.
+- **`Context` and the `Waker`.** `Pending` means "ask me later", but **when**? A real future (say, a network read) hands the waker to the operating system, and when the data arrives, the waker is called: that is the kitchen bell. The executor then polls that one task again, instead of asking every task over and over. Our `Waker::noop()` ignores the bell, and our `loop` simply polls nonstop. That is fine for learning but wastes a CPU core, which is why real executors are smarter.
+- **The rule:** a future that answers `Pending` must arrange for the waker to be called later. `CountDown` calls `cx.waker().wake_by_ref()` right away, meaning "I can make progress, poll me again soon".
+
+</En>
+<Bn>
+
+তিনটে ছোট ধারণা এটা চালায়:
+
+- **`Pin`।** একটা `async fn` থামার সময়েও নিজের local variable-এর reference ধরে রাখতে পারে, তাই polling শুরু হলে future কখনো অন্য memory ঠিকানায় সরতে পারবে না। `pin!(fut)` ঠিক সেই প্রতিশ্রুতি দেয়। শুরুতে `pin!`-কে ভাবুন "হাতে poll করার আগে future-এর গায়ে যে মোড়ক দিতে হয়"। Runtime থাকলে প্রায় কখনো নিজে লিখতে হয় না।
+- **`Context` আর `Waker`।** `Pending` মানে "পরে জিজ্ঞেস কোরো", কিন্তু **কখন**? আসল future (ধরুন network থেকে পড়া) waker-টা operating system-কে দেয়, আর data এলে waker ডাকা হয়: এটাই রান্নাঘরের ঘণ্টা। Executor তখন শুধু ওই task-টাকে আবার poll করে, প্রতিটা task-কে বারবার জিজ্ঞেস না করে। আমাদের `Waker::noop()` ঘণ্টা উপেক্ষা করে, আর আমাদের `loop` থামাথামি ছাড়াই poll করে। শেখার জন্য ঠিক আছে, কিন্তু একটা CPU core নষ্ট করে, তাই আসল executor আরও বুদ্ধিমান।
+- **নিয়ম:** যে future `Pending` বলে, তাকে পরে waker ডাকার ব্যবস্থা করতে হবে। `CountDown` সঙ্গে সঙ্গে `cx.waker().wake_by_ref()` ডাকে, মানে "আমি এগোতে পারি, শিগগির আবার poll কোরো"।
+
+</Bn>
+
+<Figure caption={{ en: 'The life of a future in a real runtime.', bn: 'আসল runtime-এ একটা future-এর জীবন।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Create', bn: 'বানানো' }, sub: 'async fn()', note: { en: 'Calling an async fn builds the future. Nothing runs.', bn: 'Async fn ডাকলে future তৈরি হয়। কিছু চলে না।' } },
+    { title: 'Poll', sub: { en: 'executor asks', bn: 'executor জিজ্ঞেস করে' }, note: { en: 'The body runs until it has to wait.', bn: 'অপেক্ষা করতে না হওয়া পর্যন্ত body চলে।' } },
+    { title: 'Pending', sub: { en: 'step aside', bn: 'সরে দাঁড়ানো' }, tone: 'warn', note: { en: 'The task saves its place; the thread runs other tasks.', bn: 'Task নিজের জায়গা মনে রাখে; thread অন্য task চালায়।' } },
+    { title: 'Wake', sub: { en: 'the bell rings', bn: 'ঘণ্টা বাজে' }, note: { en: 'Data arrived: the waker puts the task back in the queue.', bn: 'Data এসেছে: waker task-টাকে আবার সারিতে বসায়।' } },
+    { title: 'Ready', sub: 'Poll::Ready(v)', tone: 'ok', note: { en: 'Polled again, it finishes and hands back its value.', bn: 'আবার poll হলে এটা শেষ হয়ে value ফেরত দেয়।' } },
+  ]} />
+</Figure>
+
+<H2 id="await" en="What .await really does" bn=".await আসলে কী করে" />
+
+<En>
+
+Inside an `async fn` you can write `some_future.await`. It means: "poll this inner future; if it is not ready, **pause me too**, and continue from **this exact line** next time I am polled". Here `launch` awaits a `CountDown` (same `CountDown` and `block_on` as above, left out to save space):
+
+</En>
+<Bn>
+
+একটা `async fn`-এর ভেতরে লেখা যায় `some_future.await`। এর মানে: "ভেতরের এই future-টাকে poll করো; তৈরি না হলে **আমাকেও থামাও**, আর পরের বার আমাকে poll করলে **ঠিক এই লাইন** থেকে চালাও"। এখানে `launch` একটা `CountDown`-এর জন্য await করে (ওপরের একই `CountDown` আর `block_on`, জায়গা বাঁচাতে বাদ দেওয়া):
+
+</Bn>
+
+```text
+async fn launch() -> String {
+    println!("launch: start");
+    let word = CountDown { left: 2 }.await;
+    println!("launch: got {word}");
+    word.to_uppercase()
+}
+
+fn main() {
+    let shout = block_on(launch());
+    println!("{shout}");
+}
+```
+
+```text
+launch: start
+poll: not yet, 2 left
+poll: not yet, 1 left
+poll: ready!
+launch: got lift off
+LIFT OFF
+```
+
+<En>
+
+`block_on` polled `launch` **three times**, yet `launch: start` printed only **once**. Each later poll resumed at the `.await` line, not at the top. How can a function "resume in the middle"? The compiler rewrites every `async fn` into a **state machine**: an `enum` with one variant per pause point, holding the local variables that must survive the pause. Roughly:
+
+</En>
+<Bn>
+
+`block_on` `launch`-কে **তিনবার** poll করেছে, অথচ `launch: start` print হয়েছে মাত্র **একবার**। পরের প্রতিটা poll শুরু থেকে নয়, `.await` লাইন থেকে আবার চলেছে। একটা function "মাঝখান থেকে আবার চলে" কীভাবে? Compiler প্রতিটা `async fn`-কে একটা **state machine**-এ নতুন করে লেখে: একটা `enum`, যার প্রতিটা থামার জায়গার জন্য একটা variant, আর তাতে থাকে থামার পরেও যে local variable-গুলো বাঁচাতে হবে। মোটামুটি:
+
+</Bn>
+
+```text
+enum LaunchFuture {
+    Start,                                // not polled yet
+    WaitingForCountDown(CountDown),       // paused at the .await
+    Done,                                 // returned its String
+}
+```
+
+<En>
+
+Each poll looks at the current variant, runs forward until the next `.await` that is not ready, stores the new state, and returns `Pending`. That is why a task is so small: it is just this enum, sized for its biggest variant, not a whole thread stack.
+
+`.await` only works **inside** `async` code. And since `main` cannot be `async` on its own, someone has to drive the outermost future: that is the executor's job.
+
+</En>
+<Bn>
+
+প্রতিটা poll বর্তমান variant দেখে, পরের যে `.await` তৈরি নয় সেটা পর্যন্ত চলে, নতুন অবস্থা জমা রাখে, আর `Pending` ফেরত দেয়। এ কারণেই একটা task এত ছোট: এটা স্রেফ এই enum, যার আকার তার সবচেয়ে বড় variant-এর মতো, পুরো একটা thread stack নয়।
+
+`.await` শুধু `async` code-এর **ভেতরেই** কাজ করে। আর `main` নিজে থেকে `async` হতে পারে না বলে, সবচেয়ে বাইরের future-টা কাউকে চালাতে হয়: এটাই executor-এর কাজ।
+
+</Bn>
+
+<H2 id="runtime" en="Why you need a runtime" bn="Runtime কেন লাগে" />
+
+<En>
+
+The standard library gives you the `Future` trait, `async`/`.await`, `Poll`, `Context` and `Waker`, but **no executor** that you would use in a real program. That is deliberate: a web server, a tiny embedded chip and a game all want different executors. So you pick one from crates.io. The most widely used is **Tokio**, which provides a smart multi-threaded executor, timers, and async versions of networking and file I/O. Lesson 40 is all about it.
+
+Our `block_on` was only a teaching tool. It is correct, but it spins a CPU core at 100% while waiting. Never use it in real code.
+
+</En>
+<Bn>
+
+Standard library দেয় `Future` trait, `async`/`.await`, `Poll`, `Context` আর `Waker`, কিন্তু আসল program-এ ব্যবহার করার মতো **কোনো executor দেয় না**। এটা ইচ্ছাকৃত: একটা web server, একটা ছোট্ট embedded chip আর একটা game, সবার আলাদা executor দরকার। তাই crates.io থেকে একটা বেছে নিতে হয়। সবচেয়ে বেশি ব্যবহৃত হলো **Tokio**, যা দেয় একটা বুদ্ধিমান multi-threaded executor, timer, আর networking ও file I/O-র async সংস্করণ। Lesson 40 পুরোটাই এটা নিয়ে।
+
+আমাদের `block_on` শুধু শেখার হাতিয়ার ছিল। এটা সঠিক, কিন্তু অপেক্ষার সময় একটা CPU core 100% ঘোরায়। আসল code-এ কখনো ব্যবহার করবেন না।
+
+</Bn>
+
+<Figure caption={{ en: 'Threads or async?', bn: 'Thread না async?' }}>
+  <DecisionTree start="wait" nodes={{
+    wait: { q: { en: 'Does the work spend most of its time waiting (network, disk, timers)?', bn: 'কাজটার বেশিরভাগ সময় কি অপেক্ষায় যায় (network, disk, timer)?' }, yes: 'many', no: 'cpu' },
+    cpu: { answer: { en: 'Threads (thread::scope, or the rayon crate)', bn: 'Thread (thread::scope, বা rayon crate)' }, detail: { en: 'Heavy computing needs real CPU cores, not juggling.', bn: 'ভারী হিসাবের দরকার আসল CPU core, সামলানো নয়।' }, tone: 'ok' },
+    many: { q: { en: 'Are there many jobs at once (hundreds or more)?', bn: 'একসাথে কি অনেক কাজ (শয়ে শয়ে বা বেশি)?' }, yes: 'async', no: 'either' },
+    async: { answer: { en: 'Async with a runtime like Tokio', bn: 'Tokio-র মতো runtime-সহ async' }, detail: { en: 'Thousands of cheap tasks on a few threads.', bn: 'অল্প কয়েকটা thread-এ হাজারো সস্তা task।' }, tone: 'ok' },
+    either: { answer: { en: 'Either works; plain threads are often simpler', bn: 'দুটোই চলে; সাধারণ thread প্রায়ই সহজ' }, detail: { en: 'Use async if your libraries (web, database) are async already.', bn: 'আপনার library (web, database) আগে থেকেই async হলে async নিন।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Forgetting `.await`.** Writing `save();` inside an async fn builds a future and throws it away: nothing is saved. The compiler warns you: `unused implementer of Future that must be used` with the note `futures do nothing unless you .await or poll them`. Read that warning as an error.
+- **Using `.await` in a normal function.** Error E0728: `` `await` is only allowed inside `async` functions and blocks ``.
+- **Writing `async fn main()` with no runtime.** Error E0752: `` `main` function is not allowed to be `async` ``. Lesson 40 shows how Tokio's `#[tokio::main]` fixes this.
+- **Expecting async to make heavy computing faster.** Async helps with waiting, not with arithmetic. A loop that crunches numbers for 5 seconds inside a task blocks its thread for 5 seconds.
+- **Thinking an `async fn` returns its result directly.** It returns a future; you get the `String` only after `.await`.
+
+</En>
+<Bn>
+
+- **`.await` ভুলে যাওয়া।** Async fn-এর ভেতরে `save();` লিখলে একটা future তৈরি হয়ে ফেলে দেওয়া হয়: কিছুই save হয় না। Compiler সতর্ক করে: `unused implementer of Future that must be used`, সাথে note `futures do nothing unless you .await or poll them`। এই warning-কে error ধরে নিন।
+- **সাধারণ function-এ `.await`।** Error E0728: `` `await` is only allowed inside `async` functions and blocks ``।
+- **Runtime ছাড়া `async fn main()` লেখা।** Error E0752: `` `main` function is not allowed to be `async` ``। Lesson 40 দেখাবে Tokio-র `#[tokio::main]` কীভাবে এটা ঠিক করে।
+- **ভাবা যে async ভারী হিসাব দ্রুত করবে।** Async অপেক্ষায় সাহায্য করে, অঙ্কে নয়। একটা task-এর ভেতরে 5 সেকেন্ড সংখ্যা কষা loop তার thread-কে 5 সেকেন্ড আটকে রাখে।
+- **ভাবা যে `async fn` সরাসরি তার ফল ফেরত দেয়।** এটা একটা future ফেরত দেয়; `String` পাবেন শুধু `.await`-এর পরে।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<En>
+
+For all three exercises, paste the `block_on` function from the "A Future" section at the top of your file (with its three `use` lines). Every example runs on the standard library alone, so a plain `rustc` or a new Cargo project works.
+
+</En>
+<Bn>
+
+তিনটে exercise-এর জন্যই "Future" অংশের `block_on` function-টা (তার তিনটে `use` লাইনসহ) file-এর ওপরে বসান। প্রতিটা উদাহরণ শুধু standard library দিয়েই চলে, তাই সাধারণ `rustc` বা নতুন একটা Cargo project-ই যথেষ্ট।
+
+</Bn>
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Predict the output before running it:
+
+</En>
+<Bn>
+
+চালানোর আগে output অনুমান করুন:
+
+</Bn>
+
+```text
+async fn say(word: &str) {
+    println!("{word}");
+}
+
+fn main() {
+    let a = say("one");
+    let b = say("two");
+    println!("three");
+    block_on(b);
+    block_on(a);
+}
+```
+
+<Reveal kind="answer">
+<En>
+
+```text
+three
+two
+one
+```
+
+Creating `a` and `b` runs nothing (futures are lazy). `three` prints first. Then the futures run in the order they are **polled**, `b` before `a`, not the order they were created.
+
+</En>
+<Bn>
+
+```text
+three
+two
+one
+```
+
+`a` আর `b` বানালে কিছুই চলে না (future অলস)। প্রথমে print হয় `three`। তারপর future-গুলো চলে যে ক্রমে **poll** হয় সেই ক্রমে, `a`-র আগে `b`, বানানোর ক্রমে নয়।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Pretend `fetch_mark(roll)` asks a slow server for a student's mark, and the server always answers `roll * 10 + 5`. Write it as an `async fn`. Then write `async fn average(rolls: &[u32]) -> f64` that awaits the mark for each roll and returns the average. In `main`, print `average = 65.0` for the rolls `[3, 7, 8]`.
+
+</En>
+<Bn>
+
+ধরুন `fetch_mark(roll)` একটা ধীর server-এর কাছে একজন ছাত্রের নম্বর চায়, আর server সবসময় উত্তর দেয় `roll * 10 + 5`। এটাকে `async fn` হিসেবে লিখুন। তারপর লিখুন `async fn average(rolls: &[u32]) -> f64`, যা প্রতিটা roll-এর নম্বরের জন্য await করে গড় ফেরত দেয়। `main`-এ `[3, 7, 8]` roll-গুলোর জন্য print করুন `average = 65.0`।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+fn block_on<F: Future>(fut: F) -> F::Output {
+    let mut fut = pin!(fut);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(v) = fut.as_mut().poll(&mut cx) {
+            return v;
+        }
+    }
+}
+
+async fn fetch_mark(roll: u32) -> u32 {
+    roll * 10 + 5
+}
+
+async fn average(rolls: &[u32]) -> f64 {
+    let mut total = 0;
+    for &r in rolls {
+        total += fetch_mark(r).await;
+    }
+    total as f64 / rolls.len() as f64
+}
+
+fn main() {
+    let avg = block_on(average(&[3, 7, 8]));
+    println!("average = {avg:.1}");
+}
+```
+
+<En>
+
+The marks are 35, 75 and 85, which add to 195, and 195 / 3 = 65. `fetch_mark(r)` alone would only build a future; `.await` gets the `u32` out of it. Only the outermost future, `average(...)`, needs `block_on`; everything inside uses `.await`.
+
+</En>
+<Bn>
+
+নম্বরগুলো 35, 75 আর 85, যোগফল 195, আর 195 / 3 = 65। শুধু `fetch_mark(r)` একটা future বানাত মাত্র; `.await` তার ভেতর থেকে `u32` বের করে। শুধু সবচেয়ে বাইরের future, `average(...)`-এর `block_on` লাগে; ভেতরে সব জায়গায় `.await`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Show concurrency on **one thread**. Here is a hand-written future that needs a few polls to finish:
+
+</En>
+<Bn>
+
+**একটা thread-এ** concurrency দেখান। এখানে হাতে-লেখা একটা future, যার শেষ হতে কয়েকটা poll লাগে:
+
+</Bn>
+
+```text
+struct Task {
+    name: &'static str,
+    steps: u32,
+}
+
+impl Future for Task {
+    type Output = &'static str;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.steps == 0 {
+            println!("{} done", self.name);
+            Poll::Ready(self.name)
+        } else {
+            println!("{} working", self.name);
+            self.steps -= 1;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+```
+
+<En>
+
+Write `fn join2<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output)` that polls **both** futures in turns until both are ready, and never polls a finished one again. Run it with `Task { name: "tea", steps: 1 }` and `Task { name: "toast", steps: 2 }`.
+
+</En>
+<Bn>
+
+লিখুন `fn join2<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output)`, যা **দুটো** future-কেই পালা করে poll করবে যতক্ষণ না দুটোই তৈরি, আর শেষ হয়ে যাওয়া কোনোটাকে আর কখনো poll করবে না। চালান `Task { name: "tea", steps: 1 }` আর `Task { name: "toast", steps: 2 }` দিয়ে।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Pin both futures. Keep two `Option`s for the results, and loop while either is still `None`.
+
+</En>
+<Bn>
+
+দুটো future-কেই pin করুন। ফলের জন্য দুটো `Option` রাখুন, আর যতক্ষণ কোনোটা `None` ততক্ষণ loop চালান।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+use std::future::Future;
+use std::pin::{pin, Pin};
+use std::task::{Context, Poll, Waker};
+
+struct Task {
+    name: &'static str,
+    steps: u32,
+}
+
+impl Future for Task {
+    type Output = &'static str;
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.steps == 0 {
+            println!("{} done", self.name);
+            Poll::Ready(self.name)
+        } else {
+            println!("{} working", self.name);
+            self.steps -= 1;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+}
+
+fn join2<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let mut a = pin!(a);
+    let mut b = pin!(b);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut ra = None;
+    let mut rb = None;
+    while ra.is_none() || rb.is_none() {
+        if ra.is_none() {
+            if let Poll::Ready(v) = a.as_mut().poll(&mut cx) {
+                ra = Some(v);
+            }
+        }
+        if rb.is_none() {
+            if let Poll::Ready(v) = b.as_mut().poll(&mut cx) {
+                rb = Some(v);
+            }
+        }
+    }
+    (ra.unwrap(), rb.unwrap())
+}
+
+fn main() {
+    let (x, y) = join2(Task { name: "tea", steps: 1 }, Task { name: "toast", steps: 2 });
+    println!("both finished: {x} and {y}");
+}
+```
+
+```text
+tea working
+toast working
+tea done
+toast working
+toast done
+both finished: tea and toast
+```
+
+<En>
+
+The lines of `tea` and `toast` are **interleaved**, although there is only one thread: that is concurrency without parallelism, the waiter moving between tables. Unlike the thread examples in Part 10, this order is the same on every run, because one loop decides the order. Real runtimes provide `join` (lesson 41) that works the same way, but only re-polls the futures whose waker was called.
+
+</En>
+<Bn>
+
+`tea` আর `toast`-এর লাইনগুলো **মিশে মিশে** এসেছে, যদিও thread মাত্র একটা: এটা parallelism ছাড়া concurrency, waiter-এর টেবিল থেকে টেবিলে যাওয়া। Part 10-এর thread উদাহরণের মতো নয়, এই ক্রম প্রতিবার একই, কারণ একটাই loop ক্রম ঠিক করে। আসল runtime একই রকম `join` (lesson 41) দেয়, কিন্তু শুধু সেই future-গুলোকে আবার poll করে যাদের waker ডাকা হয়েছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={quizAwaitFail}
+  options={[
+    { en: '.await is only allowed inside async functions and blocks, and main is a normal fn', bn: '.await শুধু async function আর block-এর ভেতরে চলে, আর main একটা সাধারণ fn' },
+    { en: 'An async fn cannot return a String', bn: 'Async fn String ফেরত দিতে পারে না' },
+    { en: 'greet must be called with block_on inside itself', bn: 'greet-কে নিজের ভেতরেই block_on দিয়ে ডাকতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0728. A normal function cannot pause, so it cannot await. Drive the future with an executor instead (block_on here, Tokio in lesson 40).', bn: 'Error E0728। সাধারণ function থামতে পারে না, তাই await করতে পারে না। বদলে একটা executor দিয়ে future চালান (এখানে block_on, lesson 40-এ Tokio)।' }}
+/>
+
+<Quiz
+  q={{ en: 'When run() is awaited, what does it print?', bn: 'run()-কে await করলে এটা কী print করে?' }}
+  code={quizLazy}
+  options={[
+    { en: 'Only "done": save() built a future that was never awaited', bn: 'শুধু "done": save() একটা future বানিয়েছে যা কখনো await হয়নি' },
+    { en: '"saved" then "done"', bn: '"saved" তারপর "done"' },
+    { en: 'Nothing, because run() has no return value', bn: 'কিছুই না, কারণ run()-এর কোনো return value নেই' },
+  ]}
+  answer={0}
+  why={{ en: 'Futures are lazy. Without .await nothing polls save(), and the compiler warns: unused implementer of Future that must be used.', bn: 'Future অলস। .await ছাড়া কেউ save()-কে poll করে না, আর compiler সতর্ক করে: unused implementer of Future that must be used।' }}
+/>
+
+<Quiz
+  q={{ en: 'A future returns Poll::Pending. What must it also do?', bn: 'একটা future Poll::Pending ফেরত দেয়। তাকে আর কী করতে হবে?' }}
+  options={[
+    { en: 'Make sure its Waker gets called when it can make progress', bn: 'নিশ্চিত করা যে এগোতে পারলে তার Waker ডাকা হবে' },
+    { en: 'Start a new thread to finish the work', bn: 'কাজ শেষ করতে একটা নতুন thread চালু করা' },
+    { en: 'Nothing; the executor polls every task in a loop anyway', bn: 'কিছু না; executor এমনিতেই loop-এ প্রতিটা task poll করে' },
+  ]}
+  answer={0}
+  why={{ en: 'Real executors only re-poll a task after its waker is called (the kitchen bell). A future that never arranges a wake-up is never polled again and hangs forever.', bn: 'আসল executor একটা task-কে আবার poll করে শুধু তার waker ডাকার পরে (রান্নাঘরের ঘণ্টা)। যে future কখনো জাগানোর ব্যবস্থা করে না, তাকে আর কখনো poll করা হয় না, সে চিরকাল আটকে থাকে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Async is for programs that **wait** a lot. Tasks are tiny, so one thread can juggle thousands of them. Heavy computing still belongs on threads.
+- A **Future** is a value that will produce its `Output` later. Its one method, `poll`, answers `Poll::Ready(v)` or `Poll::Pending`.
+- Futures are **lazy**: calling an `async fn` runs nothing until the future is polled or awaited.
+- `.await` polls an inner future, and if it is not ready, pauses the outer one at that exact line. The compiler turns each `async fn` into a state machine.
+- After `Pending`, the **Waker** is how a future says "poll me again". An **executor** (runtime) does the polling; std gives the trait but not a real executor.
+
+</En>
+<Bn>
+
+- Async সেই program-এর জন্য যারা অনেক **অপেক্ষা** করে। Task খুব ছোট, তাই একটা thread হাজারোটা সামলাতে পারে। ভারী হিসাবের জায়গা এখনো thread।
+- **Future** এমন একটা value যা পরে তার `Output` দেবে। এর একমাত্র method `poll` উত্তর দেয় `Poll::Ready(v)` বা `Poll::Pending`।
+- Future **অলস**: একটা `async fn` ডাকলে future poll বা await না হওয়া পর্যন্ত কিছুই চলে না।
+- `.await` ভেতরের future-কে poll করে, আর তৈরি না হলে বাইরেরটাকে ঠিক ওই লাইনে থামায়। Compiler প্রতিটা `async fn`-কে state machine বানায়।
+- `Pending`-এর পরে **Waker** দিয়েই future বলে "আমাকে আবার poll কোরো"। Polling করে একটা **executor** (runtime); std trait দেয় কিন্তু আসল executor দেয় না।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Tokio, the runtime most Rust programs use. You will write `#[tokio::main]`, spawn thousands of tasks, sleep without blocking, and read files and sockets the async way.
+
+</En>
+<Bn>
+
+**পরের lesson:** Tokio, বেশিরভাগ Rust program যে runtime ব্যবহার করে। `#[tokio::main]` লিখবেন, হাজারো task spawn করবেন, thread না আটকে ঘুমাবেন, আর async উপায়ে file আর socket পড়বেন।
+
+</Bn>
