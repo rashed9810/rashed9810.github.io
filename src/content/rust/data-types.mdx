@@ -1,0 +1,768 @@
+---
+title: 'Data types: numbers, text, tuples, arrays'
+titleBn: 'Data type: সংখ্যা, লেখা, tuple, array'
+summary: 'Every value in Rust has a type that says how many bytes it takes and what it means. Meet the integer family and see their bits, find out what happens when a number overflows, then learn floats, bool, char, tuples and arrays.'
+summaryBn: 'Rust-এর প্রতিটা value-র একটা type আছে, যা বলে দেয় সেটা কত byte জায়গা নেয় আর তার মানে কী। Integer পরিবারের সাথে পরিচয় হবে, তাদের bit দেখবেন, সংখ্যা overflow করলে কী হয় জানবেন, তারপর float, bool, char, tuple আর array।'
+description: 'Rust data types for beginners in English and Bangla: integers and their sizes, overflow, floats, bool, char and Unicode (with Bangla), tuples, arrays and type inference, with an interactive bit explorer, memory animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import IntBits from '../../components/learn/rust/IntBits.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const groupCode = `fn main() {
+    let person = ("Rina", 25);
+    let (name, age) = person;
+    println!("{name} is {age}");
+    let marks = [72, 85, 90];
+    let total = marks[0] + marks[1] + marks[2];
+    println!("total = {total}");
+    let fourth = marks[3]; // {no such slot|এমন ঘর নেই}
+}`;
+
+export const quizDiv = `fn main() {
+    let a = 7 / 2;
+    let b = 7.0 / 2.0;
+    println!("{a} {b}");
+}`;
+
+export const quizTuple = `fn main() {
+    let point = (3, 7, 1);
+    let (x, _, z) = point;
+    println!("{}", x + point.1 + z);
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **type** is, and why Rust insists on knowing it
+- The integer family (`i8` to `u128`), what the numbers in their names mean, and which one to use
+- **Overflow**: what happens when a number gets too big, and four ways to handle it
+- Decimal numbers (`f64`), true or false (`bool`), and single characters (`char`), including Bangla letters
+- Grouping values: **tuples** for mixed things, **arrays** for lists of the same thing
+- When Rust works out types for you, and when you must write them
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Type** কী, আর Rust কেন সেটা জানার ব্যাপারে এত জেদি
+- Integer পরিবার (`i8` থেকে `u128`), নামের সংখ্যাগুলোর মানে কী, আর কখন কোনটা
+- **Overflow**: সংখ্যা খুব বড় হয়ে গেলে কী ঘটে, আর সামলানোর চারটে উপায়
+- দশমিক সংখ্যা (`f64`), সত্য-মিথ্যা (`bool`), আর একক অক্ষর (`char`), বাংলা অক্ষরসহ
+- Value একসাথে রাখা: মিশ্র জিনিসের জন্য **tuple**, একই ধরনের জিনিসের list-এর জন্য **array**
+- কখন Rust নিজেই type বুঝে নেয়, আর কখন আপনাকে লিখে দিতে হয়
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+In the last lesson you wrote `let score = 10;` and Rust silently decided that `score` is an `i32`. You also saw that `mut` can change a value but never its type. Today you find out what those types actually are.
+
+</En>
+<Bn>
+
+আগের lesson-এ লিখেছিলেন `let score = 10;`, আর Rust চুপচাপ ঠিক করে নিয়েছিল যে `score` একটা `i32`। এটাও দেখেছেন যে `mut` value বদলাতে পারে, type কখনো না। আজ জানবেন সেই type-গুলো আসলে কী।
+
+</Bn>
+</Note>
+
+<H2 id="what-is-a-type" en="What a type is" bn="Type কী" />
+
+<En>
+
+Deep down, memory only stores **bits**: tiny switches that are either off (0) or on (1). Eight bits make a **byte**. The byte `11111111` is just eight switches turned on. What does it *mean*? That depends entirely on how you agree to read it:
+
+- read as an unsigned whole number (`u8`), it is **255**
+- read as a signed whole number (`i8`), it is **−1**
+- read as part of a piece of text, it is part of a letter
+
+A **type** is that agreement. It tells Rust two things: **how many bytes** a value takes, and **how to interpret** those bits. Because Rust knows every type at compile time, it can reserve exactly the right space and refuse operations that make no sense, like adding a number to a word.
+
+</En>
+<Bn>
+
+একদম গভীরে memory শুধু **bit** রাখে: ছোট্ট ছোট্ট switch, হয় off (0) নয় on (1)। আটটা bit মিলে একটা **byte**। `11111111` byte-টা মানে কেবল আটটা switch on। এর *মানে* কী? সেটা পুরোপুরি নির্ভর করে আপনি কীভাবে পড়বেন বলে ঠিক করেছেন তার ওপর:
+
+- চিহ্নহীন পূর্ণ সংখ্যা (`u8`) হিসেবে পড়লে এটা **255**
+- চিহ্নসহ পূর্ণ সংখ্যা (`i8`) হিসেবে পড়লে এটা **−1**
+- লেখার অংশ হিসেবে পড়লে এটা কোনো অক্ষরের টুকরো
+
+**Type** হলো সেই চুক্তি। এটা Rust-কে দুটো কথা জানায়: value-টা **কত byte** নেয়, আর সেই bit-গুলো **কীভাবে পড়তে হবে**। প্রতিটা type compile time-এই জানা থাকে বলে Rust ঠিক মাপের জায়গা রাখতে পারে, আর অর্থহীন কাজ, যেমন সংখ্যার সাথে শব্দ যোগ, আগেই বাতিল করে দিতে পারে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A type is like the **container** in a kitchen. An egg tray holds exactly 12 eggs; a 1-litre bottle holds liquid, up to 1 litre. You would never pour milk into an egg tray, and nobody needs to tell you how much a 1-litre bottle holds. Rust's types are labelled containers: the label says what goes in and how big it is.
+
+</En>
+<Bn>
+
+Type হলো রান্নাঘরের **পাত্রের** মতো। ডিমের ট্রেতে ঠিক ১২টা ডিম ধরে; ১ লিটারের বোতলে তরল ধরে, ১ লিটার পর্যন্ত। ডিমের ট্রেতে কেউ দুধ ঢালে না, আর ১ লিটারের বোতলে কতটা ধরে তা কাউকে বলে দিতেও হয় না। Rust-এর type হলো লেবেল লাগানো পাত্র: লেবেলেই লেখা থাকে ভেতরে কী যাবে, আর কতটা।
+
+</Bn>
+</Note>
+
+<En>
+
+Rust's simplest types hold a single value and are called **scalar** types. There are four: **integers**, **floating-point numbers**, **booleans** and **characters**. Then there are **compound** types that group several values: **tuples** and **arrays**. Let us meet each.
+
+</En>
+<Bn>
+
+Rust-এর সবচেয়ে সরল type-গুলো একটাই value রাখে, এদের বলে **scalar** type। চারটে: **integer**, **floating-point সংখ্যা**, **boolean** আর **character**। আর আছে **compound** type, যারা কয়েকটা value একসাথে রাখে: **tuple** আর **array**। একে একে পরিচয় করা যাক।
+
+</Bn>
+
+<H2 id="integers" en="Integers: whole numbers in many sizes" bn="Integer: নানা মাপের পূর্ণ সংখ্যা" />
+
+<En>
+
+An integer is a whole number: no decimal point. Rust has a whole family of them, and the name tells you everything:
+
+- The letter: **`i`** means signed (can be negative), **`u`** means unsigned (zero or positive only).
+- The number: how many **bits** it uses. More bits, bigger range.
+
+| Type | Bits | Smallest | Largest | Typical use |
+|---|---|---|---|---|
+| `u8` | 8 | 0 | 255 | Bytes, colour channels |
+| `i8` | 8 | −128 | 127 | Rare |
+| `u16` / `i16` | 16 | 0 / −32,768 | 65,535 / 32,767 | Ports, small counts |
+| `i32` | 32 | about −2.1 billion | about 2.1 billion | **The default** |
+| `u32` | 32 | 0 | about 4.3 billion | IDs, counts |
+| `i64` / `u64` | 64 | huge | about 9.2 × 10¹⁸ / 1.8 × 10¹⁹ | Timestamps, money in paisa, big totals |
+| `i128` / `u128` | 128 | enormous | enormous | Special maths |
+| `isize` / `usize` | your CPU's size (64 on most computers) | | | **Indexes and lengths** |
+
+**Which one should you use?** If you are not sure, `i32` (it is what Rust picks for a plain `10`). Use `usize` for positions and sizes of collections; Rust itself does, so `marks.len()` gives you a `usize`. Use `u8` for raw bytes. Use `i64` or `u64` when values could pass two billion.
+
+</En>
+<Bn>
+
+Integer হলো পূর্ণ সংখ্যা: দশমিক বিন্দু নেই। Rust-এ এদের একটা গোটা পরিবার আছে, আর নামেই সব বলা থাকে:
+
+- অক্ষরটা: **`i`** মানে signed (negative হতে পারে), **`u`** মানে unsigned (শুধু শূন্য বা positive)।
+- সংখ্যাটা: কতগুলো **bit** ব্যবহার করে। Bit যত বেশি, পরিসর তত বড়।
+
+| Type | Bit | সবচেয়ে ছোট | সবচেয়ে বড় | সাধারণ ব্যবহার |
+|---|---|---|---|---|
+| `u8` | 8 | 0 | 255 | Byte, রঙের channel |
+| `i8` | 8 | −128 | 127 | কম লাগে |
+| `u16` / `i16` | 16 | 0 / −32,768 | 65,535 / 32,767 | Port, ছোট গোনা |
+| `i32` | 32 | প্রায় −২১০ কোটি | প্রায় ২১০ কোটি | **ডিফল্ট** |
+| `u32` | 32 | 0 | প্রায় ৪৩০ কোটি | ID, গোনা |
+| `i64` / `u64` | 64 | বিশাল | প্রায় 9.2 × 10¹⁸ / 1.8 × 10¹⁹ | সময়ের ছাপ, পয়সায় টাকার হিসাব, বড় যোগফল |
+| `i128` / `u128` | 128 | বিপুল | বিপুল | বিশেষ গণিত |
+| `isize` / `usize` | আপনার CPU-র মাপ (বেশিরভাগ কম্পিউটারে 64) | | | **Index আর দৈর্ঘ্য** |
+
+**কোনটা নেবেন?** নিশ্চিত না হলে `i32` (শুধু `10` লিখলে Rust এটাই বেছে নেয়)। Collection-এর অবস্থান আর মাপের জন্য `usize`; Rust নিজেও তাই করে, তাই `marks.len()` আপনাকে `usize` দেয়। কাঁচা byte-এর জন্য `u8`। Value ২০০ কোটি ছাড়াতে পারলে `i64` বা `u64`।
+
+</Bn>
+
+<En>
+
+You can write integers in a few handy ways: `1_000_000` (underscores are ignored, they just help you read), `0xff` (hexadecimal), `0b1111_0000` (binary), and `b'A'` (the byte value of the letter A, which is 65). You can also put the type right on a number: `250u8` or `250_u8`.
+
+Now play with the bits. Pick a type, change the value, and watch the switches.
+
+</En>
+<Bn>
+
+Integer লেখার কয়েকটা সুবিধাজনক উপায় আছে: `1_000_000` (underscore-গুলো Rust উপেক্ষা করে, শুধু পড়তে সুবিধা হয়), `0xff` (hexadecimal), `0b1111_0000` (binary), আর `b'A'` (A অক্ষরের byte value, মানে 65)। চাইলে সংখ্যার গায়েই type লিখে দেওয়া যায়: `250u8` বা `250_u8`।
+
+এবার bit নিয়ে খেলুন। একটা type বাছুন, value বদলান, আর switch-গুলো দেখুন।
+
+</Bn>
+
+<Figure caption={{ en: 'An integer is a row of on/off switches. The type decides how many switches there are and how to read them.', bn: 'একটা integer হলো on/off switch-এর এক সারি। কতগুলো switch, আর কীভাবে পড়তে হবে, সেটা ঠিক করে type।' }} hint={{ en: 'Try: u8 at Max, then press + 1. Then switch to i8 and press Min, then − 1.', bn: 'চেষ্টা করুন: u8-এ Max চেপে + 1 চাপুন। তারপর i8 বেছে Min চেপে − 1 চাপুন।' }}>
+  <IntBits />
+</Figure>
+
+<Note kind="model">
+<En>
+
+Notice that `u8` and `i8` both have exactly 8 switches, so both can show 256 different patterns. `u8` spends them all on 0 to 255. `i8` uses the first switch as a sign, so half the patterns are negative: −128 to 127. **Same bits, different meaning. That is what a type decides.**
+
+</En>
+<Bn>
+
+খেয়াল করুন, `u8` আর `i8` দুটোরই ঠিক ৮টা switch, তাই দুটোই ২৫৬ রকম নকশা দেখাতে পারে। `u8` সবগুলো খরচ করে 0 থেকে 255-এ। `i8` প্রথম switch-টা চিহ্নের জন্য রাখে, তাই অর্ধেক নকশা negative: −128 থেকে 127। **একই bit, আলাদা মানে। Type ঠিক এটাই ঠিক করে।**
+
+</Bn>
+</Note>
+
+<H2 id="overflow" en="Overflow: when a number does not fit" bn="Overflow: সংখ্যা যখন আর ধরে না" />
+
+<Note kind="story">
+<En>
+
+In 2014, the music video *Gangnam Style* became so popular that its view count approached 2,147,483,647, the largest number a 32-bit signed integer (`i32`) can hold. YouTube's counter had never expected a video to get that many views. YouTube upgraded the counter to 64 bits just in time and joked about it publicly. Had they not, the count could have wrapped around to a large negative number.
+
+</En>
+<Bn>
+
+২০১৪ সালে *Gangnam Style* গানের ভিডিও এতটাই জনপ্রিয় হলো যে তার view সংখ্যা 2,147,483,647-এর কাছে পৌঁছে গেল; ৩২-bit signed integer (`i32`) এর বেশি ধরতে পারে না। YouTube-এর counter কখনো ভাবেনি কোনো ভিডিও এত view পাবে। শেষ মুহূর্তে YouTube counter-টা ৬৪ bit-এ বাড়িয়ে নিল, আর ব্যাপারটা নিয়ে প্রকাশ্যে মজাও করল। না করলে সংখ্যাটা ঘুরে গিয়ে বিশাল একটা negative সংখ্যা হয়ে যেতে পারত।
+
+</Bn>
+</Note>
+
+<En>
+
+When a calculation produces a number outside a type's range, that is **overflow**. You saw it in the explorer above. Rust treats overflow seriously, and catches it at the earliest moment it can:
+
+1. **At compile time**, if the compiler can see it. `let x: u8 = 255; let y = x + 1;` does not compile: ``this arithmetic operation will overflow``.
+2. **While running, in a debug build** (`cargo run`): the program stops with a **panic**, `attempt to add with overflow`. A panic is Rust's emergency stop: it is a loud, clear failure instead of a silent wrong answer.
+3. **While running, in a release build** (`--release`): to stay fast, the check is left out, and the number **wraps around** like a car's odometer going from 999999 to 000000. `255u8 + 1` becomes `0`.
+
+Because the debug panic catches overflow while you are testing, you rarely meet the silent wrap-around in practice. But if overflow is possible in your logic, do not leave it to chance. Say exactly what you want:
+
+</En>
+<Bn>
+
+কোনো হিসাবের ফল type-এর পরিসরের বাইরে চলে গেলে সেটাই **overflow**। উপরের explorer-এ দেখেছেন। Rust overflow-কে গুরুত্ব দিয়ে দেখে, আর যত আগে সম্ভব ধরে ফেলে:
+
+1. **Compile time-এ**, যদি compiler দেখতে পায়। `let x: u8 = 255; let y = x + 1;` compile হয় না: ``this arithmetic operation will overflow``।
+2. **চলার সময়, debug build-এ** (`cargo run`): program **panic** করে থেমে যায়, `attempt to add with overflow`। Panic হলো Rust-এর জরুরি ব্রেক: চুপচাপ ভুল উত্তর দেওয়ার বদলে জোরেশোরে, স্পষ্টভাবে ব্যর্থ হওয়া।
+3. **চলার সময়, release build-এ** (`--release`): গতি ধরে রাখতে এই যাচাই বাদ থাকে, আর সংখ্যাটা গাড়ির মিটারের মতো **ঘুরে যায়**, 999999 থেকে 000000। `255u8 + 1` হয়ে যায় `0`।
+
+Test করার সময় debug-এর panic overflow ধরে ফেলে, তাই বাস্তবে চুপচাপ ঘুরে যাওয়ার মুখোমুখি কমই হবেন। তবে আপনার logic-এ overflow সম্ভব হলে ভাগ্যের ওপর ছাড়বেন না। ঠিক কী চান সেটা বলে দিন:
+
+</Bn>
+
+```rust
+let x: u8 = 255;
+x.checked_add(1)    // None: "it did not fit", which you must handle (Part 5)
+x.wrapping_add(1)   // 0:    wrap around on purpose
+x.saturating_add(1) // 255:  stop at the edge
+```
+
+<En>
+
+`saturating` is great for things like volume or health bars that should stop at a maximum. `checked` is the safest default when overflow would be a bug. You will learn what `None` is in lesson 14.
+
+</En>
+<Bn>
+
+ভলিউম বা game-এর health bar-এর মতো জিনিস, যা সর্বোচ্চ সীমায় গিয়ে থামা উচিত, তার জন্য `saturating` দারুণ। Overflow হওয়াটাই যদি bug হয়, তাহলে সবচেয়ে নিরাপদ পছন্দ `checked`। `None` কী, সেটা শিখবেন lesson 14-এ।
+
+</Bn>
+
+<H2 id="floats" en="Floating-point numbers: decimals" bn="Floating-point সংখ্যা: দশমিক" />
+
+<En>
+
+For numbers with a decimal point, Rust has `f64` (the default, 64 bits, about 15 to 16 significant digits) and `f32` (32 bits, less precise, used in graphics and games to save memory). Write `2.5`, `-0.75` or `1e6` (one million).
+
+Two things surprise beginners:
+
+**1. Integer division throws away the fraction.** `7 / 2` is `3`, not `3.5`, because both sides are integers, so the answer is an integer. Use `7.0 / 2.0` to get `3.5`. The remainder operator `%` gives what is left: `7 % 2` is `1`.
+
+**2. Floats are approximate.** `0.1 + 0.2` prints `0.30000000000000004`. Computers store floats in binary, and 0.1 cannot be written exactly in binary, just as 1/3 cannot be written exactly in decimal (0.333…). This is true in every language, not just Rust. So never store money as a float: store **paisa** in an integer (`i64`), and format it as taka only when printing.
+
+</En>
+<Bn>
+
+দশমিক বিন্দুওয়ালা সংখ্যার জন্য Rust-এ আছে `f64` (ডিফল্ট, ৬৪ bit, মোটামুটি ১৫-১৬টা অর্থপূর্ণ অঙ্ক) আর `f32` (৩২ bit, নির্ভুলতা কম, memory বাঁচাতে graphics আর game-এ ব্যবহার হয়)। লিখুন `2.5`, `-0.75` বা `1e6` (দশ লাখ)।
+
+নতুনদের দুটো ব্যাপার অবাক করে:
+
+**১. Integer ভাগে ভগ্নাংশ বাদ যায়।** `7 / 2` হলো `3`, `3.5` নয়, কারণ দুই দিকই integer, তাই উত্তরও integer। `3.5` পেতে লিখুন `7.0 / 2.0`। ভাগশেষের operator `%` দেয় যা বাকি থাকে: `7 % 2` হলো `1`।
+
+**২. Float আনুমানিক।** `0.1 + 0.2` print করে `0.30000000000000004`। কম্পিউটার float রাখে binary-তে, আর 0.1 binary-তে হুবহু লেখা যায় না, ঠিক যেমন ১/৩ দশমিকে হুবহু লেখা যায় না (০.৩৩৩…)। এটা শুধু Rust নয়, সব ভাষাতেই সত্যি। তাই টাকার হিসাব কখনো float-এ রাখবেন না: integer-এ (`i64`) রাখুন **পয়সা**, আর print করার সময় টাকায় সাজিয়ে দেখান।
+
+</Bn>
+
+<H2 id="no-mixing" en="No mixing without asking" bn="না বলে মেশানো নিষেধ" />
+
+<En>
+
+Many languages quietly convert numbers for you. Rust does not. Adding an integer to a float is a compile error:
+
+</En>
+<Bn>
+
+অনেক ভাষা চুপচাপ সংখ্যার ধরন বদলে নেয়। Rust নেয় না। Integer আর float যোগ করলে compile error:
+
+</Bn>
+
+```rust
+let apples = 5;      // i32
+let weight = 2.5;    // f64
+let x = apples + weight; // error[E0277]: cannot add a float to an integer
+```
+
+<En>
+
+You convert explicitly with `as`:
+
+</En>
+<Bn>
+
+ধরন বদলাতে হয় নিজে, `as` দিয়ে:
+
+</Bn>
+
+```rust
+let x = apples as f64 + weight;  // 7.5
+let avg = (72 + 85 + 90) as f64 / 3.0; // 82.33333333333333
+```
+
+<Note kind="mistake" title={{ en: 'as does not check anything', bn: 'as কিছুই যাচাই করে না' }}>
+<En>
+
+`as` always succeeds, and sometimes the result is not what you want: `3.99 as i32` is `3` (the fraction is cut off, not rounded), and `300 as u8` is `44` (the extra bits are thrown away). Use `as` when you know the value fits. Safer conversions that can report failure (`u8::try_from(300)`) come in Part 5.
+
+</En>
+<Bn>
+
+`as` সবসময় সফল হয়, আর মাঝে মাঝে ফলাফল আপনার চাওয়ার মতো হয় না: `3.99 as i32` হয় `3` (ভগ্নাংশ কেটে ফেলা হয়, গোল করা হয় না), আর `300 as u8` হয় `44` (বাড়তি bit ফেলে দেওয়া হয়)। Value যে ধরবে তা নিশ্চিত জানলে তবেই `as`। যে রূপান্তর ব্যর্থ হলে জানায় (`u8::try_from(300)`), সেগুলো আসবে Part 5-এ।
+
+</Bn>
+</Note>
+
+<Note kind="why">
+<En>
+
+Why so strict? Silent conversions hide decisions. Should `5 + 2.5` be `7` or `7.5`? Should a big `u64` squeezed into an `i32` be cut off or rejected? Rust makes you answer these questions in the code, where reviewers can see them, instead of letting the language guess.
+
+</En>
+<Bn>
+
+এত কড়াকড়ি কেন? চুপচাপ রূপান্তর সিদ্ধান্তগুলো লুকিয়ে ফেলে। `5 + 2.5` কি `7` হবে নাকি `7.5`? বড় একটা `u64` জোর করে `i32`-এ ঢোকালে কি কেটে ফেলা হবে, নাকি বাতিল? ভাষাকে আন্দাজ করতে না দিয়ে Rust এই প্রশ্নগুলোর উত্তর আপনাকে code-এই লিখতে বলে, যেখানে reviewer দেখতে পায়।
+
+</Bn>
+</Note>
+
+<H2 id="bool-char" en="bool and char" bn="bool আর char" />
+
+<En>
+
+A **`bool`** is `true` or `false`, one byte in memory. You get one from any comparison: `3 > 5` is `false`. You will use them constantly with `if` in lesson 6.
+
+A **`char`** is a single Unicode character, written in **single quotes**: `'a'`, `'অ'`, `'৫'`, `'😀'`. Every `char` takes **4 bytes**, so it can hold any of the more than a million possible Unicode values, from any writing system.
+
+Here is a trap that matters for Bangla. Try `let c = 'ক্ষ';` and the compiler says ``character literal may only contain one codepoint``. On screen, ক্ষ looks like one letter, but it is really three Unicode values joined together: ক + ্ (hasant) + ষ. A `char` holds exactly one. For text of any length, use a **string** in double quotes: `"ক্ষ"`. You will learn how Rust stores Bangla text, byte by byte, in lesson 19.
+
+</En>
+<Bn>
+
+**`bool`** হলো `true` অথবা `false`, memory-তে এক byte। যেকোনো তুলনা থেকে একটা পাওয়া যায়: `3 > 5` হলো `false`। Lesson 6-এ `if`-এর সাথে এদের অনবরত ব্যবহার করবেন।
+
+**`char`** হলো একটা Unicode অক্ষর, **single quote**-এ লেখা: `'a'`, `'অ'`, `'৫'`, `'😀'`। প্রতিটা `char` নেয় **৪ byte**, তাই যেকোনো লিপির, দশ লাখেরও বেশি সম্ভাব্য Unicode value-র যেকোনোটা ধরতে পারে।
+
+বাংলার জন্য এখানে একটা জরুরি ফাঁদ আছে। `let c = 'ক্ষ';` লিখে দেখুন, compiler বলবে ``character literal may only contain one codepoint``। পর্দায় ক্ষ একটা অক্ষর মনে হয়, কিন্তু আসলে এটা তিনটে Unicode value জোড়া লেগে তৈরি: ক + ্ (হসন্ত) + ষ। একটা `char`-এ ঠিক একটাই ধরে। যেকোনো দৈর্ঘ্যের লেখার জন্য double quote-এ **string** ব্যবহার করুন: `"ক্ষ"`। Rust বাংলা লেখা byte ধরে ধরে কীভাবে রাখে, তা শিখবেন lesson 19-এ।
+
+</Bn>
+
+<H2 id="tuples-arrays" en="Grouping values: tuples and arrays" bn="Value একসাথে রাখা: tuple আর array" />
+
+<En>
+
+Often you want to keep several values together. Rust has two simple, fixed-size ways:
+
+- A **tuple** groups a few values of **different types**: `("Rina", 25)` is a `(&str, i32)`. You read parts by position, `person.0` and `person.1`, or unpack them all at once: `let (name, age) = person;` (this unpacking is called **destructuring**).
+- An **array** holds several values of **the same type**, in a row: `[72, 85, 90]` is a `[i32; 3]`, meaning "three `i32`s". You read one with `marks[0]`. Counting starts at **0**, so the last of three is `marks[2]`. `[0; 5]` makes five zeros.
+
+Both have a **fixed size** decided at compile time, and both sit directly on the stack. (For a list that can grow, you will use `Vec` in lesson 18.) Step through this to see how they sit in memory, and what happens if you ask for a slot that does not exist.
+
+</En>
+<Bn>
+
+প্রায়ই কয়েকটা value একসাথে রাখতে হয়। Rust-এ এর দুটো সহজ, নির্দিষ্ট মাপের উপায় আছে:
+
+- **Tuple** কয়েকটা **আলাদা type-এর** value একসাথে রাখে: `("Rina", 25)` হলো একটা `(&str, i32)`। অংশগুলো পড়া হয় অবস্থান দিয়ে, `person.0` আর `person.1`, অথবা একবারে সব খুলে নেওয়া যায়: `let (name, age) = person;` (এভাবে খুলে নেওয়াকে বলে **destructuring**)।
+- **Array** একই **type-এর** কয়েকটা value সারি বেঁধে রাখে: `[72, 85, 90]` হলো `[i32; 3]`, মানে "তিনটে `i32`"। একটা পড়া হয় `marks[0]` দিয়ে। গোনা শুরু **0** থেকে, তাই তিনটের শেষটা `marks[2]`। `[0; 5]` মানে পাঁচটা শূন্য।
+
+দুটোরই **মাপ নির্দিষ্ট**, compile time-এ ঠিক হয়, আর দুটোই সরাসরি stack-এ বসে। (বাড়তে পারে এমন list-এর জন্য lesson 18-এ `Vec` ব্যবহার করবেন।) Memory-তে এরা কীভাবে বসে, আর না-থাকা কোনো ঘর চাইলে কী হয়, ধাপে ধাপে দেখুন।
+
+</Bn>
+
+<Figure caption={{ en: 'A tuple and an array on the stack. Asking for slot 3 of a 3-slot array is caught before the program runs.', bn: 'Stack-এ একটা tuple আর একটা array। তিন ঘরের array-র ৩ নম্বর ঘর চাইলে program চলার আগেই ধরা পড়ে।' }} hint={{ en: 'The small numbers under each cell are the positions (indexes).', bn: 'প্রতিটা ঘরের নিচের ছোট সংখ্যাগুলো অবস্থান (index)।' }}>
+<CodeTrace
+  code={groupCode}
+  steps={[
+    { line: 2, title: { en: 'A tuple', bn: 'একটা tuple' }, note: { en: 'person is one value made of two parts of different types: text and a number. Its type is (&str, i32). Position 0 is the name, position 1 is the age.', bn: 'person হলো দুটো আলাদা type-এর অংশ দিয়ে তৈরি একটা value: লেখা আর সংখ্যা। এর type (&str, i32)। ০ নম্বর অবস্থানে নাম, ১ নম্বরে বয়স।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'], state: 'new' }] }] },
+    { line: 3, title: { en: 'Destructuring', bn: 'Destructuring' }, note: { en: 'let (name, age) = person unpacks the tuple: the first part goes into name, the second into age. The shapes on both sides of = match.', bn: 'let (name, age) = person tuple-টা খুলে দেয়: প্রথম অংশ যায় name-এ, দ্বিতীয়টা age-এ। = চিহ্নের দুই পাশের গড়ন মিলে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'] }, { name: 'name', type: '&str', value: '"Rina"', state: 'new' }, { name: 'age', type: 'i32', value: '25', state: 'new' }] }] },
+    { line: 4, note: { en: 'The parts are now ordinary variables.', bn: 'অংশগুলো এখন সাধারণ variable।' }, print: 'Rina is 25\n' },
+    { line: 5, title: { en: 'An array', bn: 'একটা array' }, note: { en: 'marks holds three i32 values side by side. Its type is [i32; 3]. The length is part of the type, so it can never grow or shrink.', bn: 'marks তিনটে i32 value পাশাপাশি রাখে। এর type [i32; 3]। দৈর্ঘ্য type-এরই অংশ, তাই কখনো বাড়বে বা কমবে না।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'] }, { name: 'name', type: '&str', value: '"Rina"' }, { name: 'age', type: 'i32', value: '25' }, { name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'], state: 'new' }] }] },
+    { line: 6, note: { en: 'marks[0], marks[1] and marks[2] read slots 0, 1 and 2: 72 + 85 + 90 = 247.', bn: 'marks[0], marks[1] আর marks[2] পড়ে ০, ১ আর ২ নম্বর ঘর: 72 + 85 + 90 = 247।' }, stack: [{ fn: 'main', vars: [{ name: 'person', type: '(&str, i32)', cells: ['"Rina"', '25'] }, { name: 'name', type: '&str', value: '"Rina"' }, { name: 'age', type: 'i32', value: '25' }, { name: 'marks', type: '[i32; 3]', cells: ['72', '85', '90'] }, { name: 'total', type: 'i32', value: '247', state: 'new' }] }] },
+    { line: 7, note: { en: 'Printing the total.', bn: 'যোগফল print হলো।' }, print: 'total = 247\n' },
+    { line: 8, tone: 'danger', title: { en: 'Out of bounds', bn: 'সীমার বাইরে' }, note: { en: 'There is no slot 3: the slots are 0, 1 and 2. The compiler can see this, so it refuses to build the program. In C, this would quietly read whatever bytes sit next to the array in memory.', bn: '৩ নম্বর ঘর নেই: ঘরগুলো ০, ১ আর ২। Compiler এটা দেখতে পায়, তাই program বানাতে রাজি হয় না। C-তে এটা চুপচাপ array-র পাশে memory-তে যা আছে, সেই byte-গুলোই পড়ে ফেলত।' }, error: 'error: this operation will panic at runtime\n --> src/main.rs:8:17\n  |\n8 |     let fourth = marks[3];\n  |                  ^^^^^^^^ index out of bounds:\n  |                  the length is 3 but the index is 3' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+What if the index is only known while the program runs, for example a number the user types? Then the compiler cannot see the problem in advance, so Rust checks every array access while running. A bad index stops the program with a panic instead of reading the wrong memory:
+
+</En>
+<Bn>
+
+Index যদি শুধু program চলার সময় জানা যায়, ধরুন user যে সংখ্যা টাইপ করে? তখন compiler আগে থেকে সমস্যাটা দেখতে পায় না, তাই Rust চলার সময় প্রতিটা array access যাচাই করে। ভুল index দিলে ভুল memory পড়ার বদলে program panic করে থেমে যায়:
+
+</Bn>
+
+```text
+thread 'main' panicked at src/main.rs:4:20:
+index out of bounds: the len is 5 but the index is 10
+```
+
+<Note kind="connect">
+<En>
+
+This is lesson 1's promise in action. Reading past the end of an array (a **buffer overflow**) is one of the oldest ways attackers break into programs written in C. In Rust it is either a compile error or a clean, immediate stop. Never a silent read of someone else's memory.
+
+</En>
+<Bn>
+
+Lesson 1-এর প্রতিশ্রুতি এখানে কাজ করছে। Array-র শেষ পেরিয়ে পড়া (**buffer overflow**) হলো C-তে লেখা program-এ hacker-দের ঢোকার সবচেয়ে পুরোনো রাস্তাগুলোর একটা। Rust-এ এটা হয় compile error, নয়তো তৎক্ষণাৎ পরিষ্কারভাবে থেমে যাওয়া। চুপচাপ অন্যের memory পড়া, কখনোই না।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Tuple or array?', bn: 'Tuple নাকি array?' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Tuple', bn: 'Tuple' },
+      tag: '("Rina", 25, 1.62)',
+      tone: 'neutral',
+      points: [
+        { en: 'A few values, each can be a different type', bn: 'অল্প কয়েকটা value, প্রত্যেকটার type আলাদা হতে পারে' },
+        { en: 'Read with .0, .1, .2 or destructure', bn: '.0, .1, .2 দিয়ে পড়া, বা destructure' },
+        { en: 'Good for returning two or three things from a function', bn: 'Function থেকে দুই-তিনটে জিনিস ফেরত দিতে ভালো' },
+      ],
+    },
+    {
+      title: { en: 'Array', bn: 'Array' },
+      tag: '[72, 85, 90]',
+      tone: 'neutral',
+      points: [
+        { en: 'Many values, all the same type', bn: 'অনেক value, সবগুলোর type এক' },
+        { en: 'Read with [index], starting at 0; checked so you never read outside', bn: '[index] দিয়ে পড়া, ০ থেকে শুরু; যাচাই হয় বলে কখনো বাইরে পড়া যায় না' },
+        { en: 'Fixed length; for a growing list use Vec (lesson 18)', bn: 'দৈর্ঘ্য নির্দিষ্ট; বাড়তে পারে এমন list-এর জন্য Vec (lesson 18)' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+There is one special tuple: the empty one, `()`, called **unit**. It means "nothing interesting". A function that returns no value, like `main`, actually returns `()`. You will see it in error messages, so it helps to recognise it.
+
+</En>
+<Bn>
+
+একটা বিশেষ tuple আছে: খালিটা, `()`, নাম **unit**। এর মানে "উল্লেখযোগ্য কিছু নেই"। যে function কোনো value ফেরত দেয় না, যেমন `main`, সে আসলে `()` ফেরত দেয়। Error message-এ এটা দেখবেন, তাই চিনে রাখা ভালো।
+
+</Bn>
+
+<H2 id="inference" en="When Rust needs you to write the type" bn="কখন type লিখে দিতে হয়" />
+
+<En>
+
+Most of the time Rust **infers** types by looking at how values are created and used. You can always write a type yourself with a colon, `let age: u32 = 25;`, and sometimes you must, because there is more than one sensible answer. The classic case is turning text into a number:
+
+</En>
+<Bn>
+
+বেশিরভাগ সময় Rust value কীভাবে তৈরি আর ব্যবহার হচ্ছে দেখে নিজেই type **infer** করে নেয়। চাইলে সবসময় colon দিয়ে নিজে type লিখে দিতে পারেন, `let age: u32 = 25;`, আর কখনো কখনো লিখতেই হয়, কারণ একাধিক যুক্তিসঙ্গত উত্তর থাকে। সবচেয়ে চেনা উদাহরণ লেখাকে সংখ্যায় বদলানো:
+
+</Bn>
+
+```rust
+let guess = "42".parse().unwrap();      // error[E0284]: type annotations needed
+let guess: u32 = "42".parse().unwrap(); // fine: "parse it as a u32"
+```
+
+<En>
+
+`"42"` could become an `i32`, a `u8`, an `f64`… Rust will not guess. The compiler even suggests where to add the type. Writing types is also a good habit when you want the code to explain itself.
+
+</En>
+<Bn>
+
+`"42"` হতে পারে `i32`, `u8`, `f64`… Rust আন্দাজ করবে না। কোথায় type বসাতে হবে, compiler সেটাও বলে দেয়। Code-কে নিজের ব্যাখ্যা নিজে দিতে চাইলেও type লিখে দেওয়া ভালো অভ্যাস।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake" title={{ en: 'Expecting 7 / 2 to be 3.5', bn: '7 / 2 থেকে 3.5 আশা করা' }}>
+<En>
+
+Integer divided by integer gives an integer; the fraction is dropped. An average of whole numbers needs `as f64` *before* dividing: `(a + b) as f64 / 2.0`. Writing `((a + b) / 2) as f64` divides first and loses the fraction.
+
+</En>
+<Bn>
+
+Integer-কে integer দিয়ে ভাগ করলে integer-ই আসে; ভগ্নাংশ বাদ যায়। পূর্ণ সংখ্যার গড় পেতে ভাগের *আগে* `as f64` লাগবে: `(a + b) as f64 / 2.0`। `((a + b) / 2) as f64` লিখলে আগে ভাগ হয়, ভগ্নাংশ হারিয়ে যায়।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Single quotes vs double quotes', bn: 'Single quote বনাম double quote' }}>
+<En>
+
+`'a'` is a `char` (exactly one character). `"a"` is a string (any amount of text). `'hello'` is an error. When the compiler complains about a character literal, check your quotes.
+
+</En>
+<Bn>
+
+`'a'` হলো `char` (ঠিক একটা অক্ষর)। `"a"` হলো string (যত খুশি লেখা)। `'hello'` লিখলে error। Character literal নিয়ে compiler আপত্তি করলে আগে quote দেখুন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Counting from 1', bn: '১ থেকে গোনা' }}>
+<En>
+
+The first item is `arr[0]` and the last is `arr[arr.len() - 1]`. Asking for `arr[arr.len()]` is always one past the end. Everyday counting starts at 1; indexes start at 0, because an index means "how many steps from the start".
+
+</En>
+<Bn>
+
+প্রথম জিনিসটা `arr[0]`, আর শেষটা `arr[arr.len() - 1]`। `arr[arr.len()]` চাওয়া মানে সবসময় শেষের এক ঘর পরে। রোজকার গোনা শুরু ১ থেকে; index শুরু ০ থেকে, কারণ index মানে "শুরু থেকে কত ধাপ দূরে"।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Pick the best type for each, and say why in a few words: (a) a person's age, (b) the number of people on Earth, (c) a student's GPA like 3.75, (d) whether a light is on, (e) one byte from an image file, (f) the position of an item in an array, (g) a Bangla vowel like অ.
+
+</En>
+<Bn>
+
+প্রতিটার জন্য সবচেয়ে মানানসই type বাছুন, আর কয়েক শব্দে কারণ বলুন: (ক) একজন মানুষের বয়স, (খ) পৃথিবীর মোট মানুষ, (গ) ৩.৭৫-এর মতো একজন ছাত্রের GPA, (ঘ) বাতি জ্বলছে কি না, (ঙ) একটা ছবির file-এর এক byte, (চ) array-তে কোনো জিনিসের অবস্থান, (ছ) অ-এর মতো একটা বাংলা স্বরবর্ণ।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) `u8` works (0 to 255), though many programs just use `u32` or `i32` for simplicity. (b) `u64`: about 8 billion does not fit in `u32` (max about 4.3 billion). (c) `f64`. (d) `bool`. (e) `u8`. (f) `usize`, which is what Rust uses for indexes. (g) `char`, since অ is a single Unicode value.
+
+</En>
+<Bn>
+
+(ক) `u8` চলে (0 থেকে 255), যদিও সরলতার জন্য অনেক program `u32` বা `i32` ব্যবহার করে। (খ) `u64`: প্রায় ৮০০ কোটি `u32`-তে ধরে না (সর্বোচ্চ প্রায় ৪৩০ কোটি)। (গ) `f64`। (ঘ) `bool`। (ঙ) `u8`। (চ) `usize`, Rust index-এর জন্য এটাই ব্যবহার করে। (ছ) `char`, কারণ অ একটাই Unicode value।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write a program with an array of five exam marks, `[72, 85, 90, 64, 78]`. Print the first mark, the last mark (use `.len()`, not the number 4), the total, and the average **with decimals** (it should be 77.8).
+
+</En>
+<Bn>
+
+পাঁচটা পরীক্ষার নম্বরের একটা array দিয়ে program লিখুন, `[72, 85, 90, 64, 78]`। প্রথম নম্বর, শেষ নম্বর (সংখ্যা ৪ নয়, `.len()` দিয়ে), মোট, আর **দশমিকসহ** গড় print করুন (গড় হওয়া উচিত 77.8)।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+The last index is `marks.len() - 1`. For the average, convert the total to `f64` before dividing by `5.0`. (Adding up with a loop comes in lesson 6; for now, add the five slots by hand.)
+
+</En>
+<Bn>
+
+শেষ index হলো `marks.len() - 1`। গড়ের জন্য `5.0` দিয়ে ভাগের আগে মোটকে `f64` বানিয়ে নিন। (Loop দিয়ে যোগ আসবে lesson 6-এ; আপাতত পাঁচটা ঘর হাতে যোগ করুন।)
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let marks = [72, 85, 90, 64, 78];
+    let first = marks[0];
+    let last = marks[marks.len() - 1];
+    let total = marks[0] + marks[1] + marks[2] + marks[3] + marks[4];
+    let average = total as f64 / marks.len() as f64;
+    println!("first {first}, last {last}, total {total}, average {average}");
+}
+```
+
+<En>
+
+Prints `first 72, last 78, total 389, average 77.8`. Note that `marks.len()` is a `usize`, so it also needs `as f64` before dividing.
+
+</En>
+<Bn>
+
+Print হবে `first 72, last 78, total 389, average 77.8`। খেয়াল করুন, `marks.len()` একটা `usize`, তাই ভাগের আগে তারও `as f64` লাগে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="practice">
+<En>
+
+A shop sells items for 45.50, 120.25 and 9.75 taka. Store the prices as **integers in paisa** (1 taka = 100 paisa), add them, and print the total in taka with two decimals, like `Total: 175.50 taka`.
+
+</En>
+<Bn>
+
+একটা দোকানে জিনিসের দাম ৪৫.৫০, ১২০.২৫ আর ৯.৭৫ টাকা। দামগুলো **পয়সায়, integer হিসেবে** রাখুন (১ টাকা = ১০০ পয়সা), যোগ করুন, আর দুই দশমিক ঘরসহ টাকায় মোট print করুন, যেমন `Total: 175.50 taka`।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Taka is `total / 100` and the paisa part is `total % 100`. To always show two digits, use the format `{:02}`, which pads with a zero: 5 becomes `05`.
+
+</En>
+<Bn>
+
+টাকা হলো `total / 100`, আর পয়সার অংশ `total % 100`। সবসময় দুই অঙ্ক দেখাতে `{:02}` format ব্যবহার করুন, যা সামনে শূন্য বসায়: 5 হয়ে যায় `05`।
+
+</Bn>
+</Reveal>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let prices: [i64; 3] = [4550, 12025, 975]; // in paisa
+    let total = prices[0] + prices[1] + prices[2];
+    println!("Total: {}.{:02} taka", total / 100, total % 100);
+}
+```
+
+<En>
+
+Every step is exact integer arithmetic, so there are no `0.30000000000000004` surprises, however many prices you add.
+
+</En>
+<Bn>
+
+প্রতিটা ধাপ নির্ভুল integer হিসাব, তাই যত দামই যোগ করুন, `0.30000000000000004`-এর মতো চমক নেই।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={4} level="challenge">
+<En>
+
+Without running it, predict each result. Then check with the explorer above or the Rust Playground: (a) `250u8.wrapping_add(10)`, (b) `250u8.saturating_add(10)`, (c) `100i8.checked_add(27)`, (d) `100i8.checked_add(28)`, (e) `-1i32 as u8`.
+
+</En>
+<Bn>
+
+না চালিয়ে প্রতিটার ফল আন্দাজ করুন। তারপর উপরের explorer বা Rust Playground দিয়ে মিলিয়ে নিন: (ক) `250u8.wrapping_add(10)`, (খ) `250u8.saturating_add(10)`, (গ) `100i8.checked_add(27)`, (ঘ) `100i8.checked_add(28)`, (ঙ) `-1i32 as u8`।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+(a) `4`: 260 wraps past 255 back through 0. (b) `255`: stops at the top. (c) `Some(127)`: 127 just fits in an `i8`. (d) `None`: 128 does not fit. (e) `255`: −1 is stored as all ones, and `as u8` keeps the last 8 bits, `11111111`, which reads as 255 for a `u8`. Same bits, different type!
+
+</En>
+<Bn>
+
+(ক) `4`: 260, 255 পেরিয়ে 0 হয়ে ঘুরে আসে। (খ) `255`: একদম ওপরে থেমে যায়। (গ) `Some(127)`: 127 ঠিক `i8`-এ ধরে। (ঘ) `None`: 128 ধরে না। (ঙ) `255`: −1 জমা থাকে সব bit 1 হিসেবে, আর `as u8` শেষ ৮টা bit রাখে, `11111111`, যা `u8` হিসেবে পড়লে 255। একই bit, আলাদা type!
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizDiv}
+  options={['3 3.5', '3.5 3.5', '3 3', { en: 'It does not compile', bn: 'Compile হবে না' }]}
+  answer={0}
+  why={{ en: '7 / 2 divides two integers, so the fraction is dropped: 3. 7.0 / 2.0 divides two floats: 3.5.', bn: '7 / 2 দুটো integer ভাগ করে, তাই ভগ্নাংশ বাদ: 3। 7.0 / 2.0 দুটো float ভাগ করে: 3.5।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizTuple}
+  options={['4', '11', '10', { en: 'It does not compile, because of the _', bn: '_ থাকায় compile হবে না' }]}
+  answer={1}
+  why={{ en: 'x = 3 and z = 1; the _ means "ignore this part". point.1 is 7. So 3 + 7 + 1 = 11.', bn: 'x = 3 আর z = 1; _ মানে "এই অংশটা বাদ"। point.1 হলো 7। তাই 3 + 7 + 1 = 11।' }}
+/>
+
+<Quiz
+  q={{ en: 'In a debug build, a u8 holding 255 has 1 added at run time. What happens?', bn: 'Debug build-এ, 255 ধরা একটা u8-এ চলার সময় 1 যোগ হলো। কী ঘটবে?' }}
+  options={[
+    { en: 'It becomes 256', bn: '256 হয়ে যায়' },
+    { en: 'It silently becomes 0', bn: 'চুপচাপ 0 হয়ে যায়' },
+    { en: 'The program panics: "attempt to add with overflow"', bn: 'Program panic করে: "attempt to add with overflow"' },
+  ]}
+  answer={2}
+  why={{ en: 'A u8 cannot hold 256. Debug builds check for overflow and stop loudly. Release builds would wrap to 0, unless you use checked_, wrapping_ or saturating_ to say what you want.', bn: 'u8-এ 256 ধরে না। Debug build overflow যাচাই করে আর জোরেশোরে থেমে যায়। Release build ঘুরে 0 করে দিত, যদি না আপনি checked_, wrapping_ বা saturating_ দিয়ে বলে দেন কী চান।' }}
+/>
+
+<Quiz
+  q={{ en: "Why does let c = 'ক্ষ'; fail to compile?", bn: "let c = 'ক্ষ'; কেন compile হয় না?" }}
+  options={[
+    { en: 'char cannot hold Bangla letters', bn: 'char-এ বাংলা অক্ষর ধরে না' },
+    { en: 'ক্ষ is made of three Unicode values, and a char holds exactly one', bn: 'ক্ষ তিনটে Unicode value দিয়ে তৈরি, আর char-এ ঠিক একটাই ধরে' },
+    { en: 'Bangla text needs a special library', bn: 'বাংলা লেখার জন্য বিশেষ library লাগে' },
+  ]}
+  answer={1}
+  why={{ en: "'অ' is fine: it is one value. The conjunct ক্ষ is ক + ্ + ষ, three values. Use a string, \"ক্ষ\", for anything longer than one value.", bn: "'অ' ঠিক আছে: এটা একটাই value। যুক্তাক্ষর ক্ষ হলো ক + ্ + ষ, তিনটে value। একের বেশি value হলে string ব্যবহার করুন, \"ক্ষ\"।" }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A **type** says how many bytes a value uses and how to read its bits. Same bits, different type, different meaning.
+- Integers: `i` = signed, `u` = unsigned, the number = bits. Default `i32`; use `usize` for indexes and lengths.
+- **Overflow** is caught at compile time when possible, panics in debug builds, and wraps in release builds. Use `checked_`, `wrapping_` or `saturating_` to choose.
+- `f64` for decimals, but floats are approximate: keep money in integer paisa. `7 / 2` is `3`.
+- Rust never converts number types silently; use `as`, carefully.
+- `char` is one Unicode value in single quotes (4 bytes). ক্ষ is three, so it needs a string.
+- **Tuples** group mixed types (`.0`, destructuring). **Arrays** hold one type, fixed length, index from 0, always bounds-checked.
+
+</En>
+<Bn>
+
+- **Type** বলে একটা value কত byte নেয় আর তার bit কীভাবে পড়তে হবে। একই bit, আলাদা type, আলাদা মানে।
+- Integer: `i` = signed, `u` = unsigned, সংখ্যাটা = bit। ডিফল্ট `i32`; index আর দৈর্ঘ্যের জন্য `usize`।
+- **Overflow** সম্ভব হলে compile time-এই ধরা পড়ে, debug build-এ panic করে, release build-এ ঘুরে যায়। বেছে নিতে `checked_`, `wrapping_` বা `saturating_`।
+- দশমিকের জন্য `f64`, তবে float আনুমানিক: টাকার হিসাব রাখুন integer পয়সায়। `7 / 2` হলো `3`।
+- Rust কখনো চুপচাপ সংখ্যার type বদলায় না; `as` ব্যবহার করুন, সাবধানে।
+- `char` হলো single quote-এ একটা Unicode value (৪ byte)। ক্ষ তিনটে value, তাই string লাগে।
+- **Tuple** মিশ্র type একসাথে রাখে (`.0`, destructuring)। **Array** এক type-এর, দৈর্ঘ্য নির্দিষ্ট, index ০ থেকে, সবসময় সীমা যাচাই হয়।
+
+</Bn>
+</Note>
+
+<En>
+
+**You finished Part 1!** You know why Rust exists, how to build and run a project, how variables behave, and what the basic types are. **Next, in Part 2:** functions, and the idea that makes Rust code read differently from most languages: almost everything is an *expression* that produces a value.
+
+</En>
+<Bn>
+
+**Part 1 শেষ!** এখন জানেন Rust কেন এল, project কীভাবে build করে চালাতে হয়, variable কেমন আচরণ করে, আর মৌলিক type-গুলো কী। **এরপর, Part 2-এ:** function, আর সেই ভাবনা যেটা Rust code-কে বেশিরভাগ ভাষা থেকে আলাদাভাবে পড়তে শেখায়: প্রায় সবকিছুই একটা *expression*, যা একটা value তৈরি করে।
+
+</Bn>

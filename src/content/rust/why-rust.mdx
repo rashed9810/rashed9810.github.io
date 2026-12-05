@@ -20,6 +20,12 @@ import Quiz from '../../components/learn/rust/Quiz.astro';
 import Exercise from '../../components/learn/rust/Exercise.astro';
 import Reveal from '../../components/learn/rust/Reveal.astro';
 
+export const tasteCode = `fn main() {
+    let name = String::from("Rina"); // {on the heap|থাকে heap-এ}
+    let greeting = name;             // {ownership moves|ownership সরে গেল}
+    println!("{name}");              // {name again?|আবার name?}
+}`;
+
 <En>
 
 **What you will learn**
@@ -260,50 +266,46 @@ You do not need to understand every word of the code below yet. Just watch what 
 </Bn>
 
 <Figure caption={{ en: 'Rust refuses to compile a program that would use data it no longer owns.', bn: 'যে data আর নিজের নয়, সেটা ব্যবহার করতে চাইলে Rust program-টা compile-ই করে না।' }} hint={{ en: 'Use Next and Previous, or the arrow keys after clicking the figure.', bn: 'Next আর Previous চাপুন, বা figure-এ click করে arrow key ব্যবহার করুন।' }}>
-  <CodeTrace
-    file="src/main.rs"
-    code={`fn main() {
-    let name = String::from("Rina"); // {on the heap|থাকে heap-এ}
-    let greeting = name;             // {ownership moves|ownership সরে গেল}
-    println!("{name}");              // {name again?|আবার name?}
-}`}
-    steps={[
-      {
-        line: 1,
-        note: { en: 'The program starts in main. Nothing is in memory yet.', bn: 'Program শুরু হয় main থেকে। Memory-তে এখনো কিছু নেই।' },
-        stack: [{ fn: 'main', vars: [] }],
-        heap: [],
-      },
-      {
-        line: 2,
-        title: { en: 'Ask for lockers', bn: 'Locker চেয়ে নেওয়া' },
-        note: { en: 'String::from asks for space on the heap and writes "Rina" into it. The variable name keeps the address of that space. name is now the owner.', bn: 'String::from heap-এ জায়গা চেয়ে নিয়ে সেখানে "Rina" লেখে। name variable-টা সেই জায়গার ঠিকানা ধরে রাখে। এখন name-ই owner।' },
-        stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
-        heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
-      },
-      {
-        line: 3,
-        title: { en: 'Ownership moves', bn: 'Ownership সরে গেল' },
-        note: { en: 'greeting = name does not copy the text. It hands the same heap space over to greeting. Rust now treats name as empty: it no longer owns anything.', bn: 'greeting = name লেখাটা copy করে না। একই heap-এর জায়গা greeting-এর হাতে তুলে দেয়। Rust এখন name-কে খালি ধরে নেয়: সে আর কিছুর owner নয়।' },
-        stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'moved' }, { name: 'greeting', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
-      },
-      {
-        line: 4,
-        tone: 'danger',
-        title: { en: 'The compiler says no', bn: 'Compiler রাজি নয়' },
-        note: { en: 'Using name here would read memory that now belongs to greeting. In C this would compile and maybe crash later. Rust refuses to build the program and tells you exactly where and why.', bn: 'এখানে name ব্যবহার করা মানে এমন memory পড়া যা এখন greeting-এর। C-তে এটা দিব্যি compile হতো, পরে হয়তো crash করত। Rust program-টা বানাতেই রাজি হয় না, আর ঠিক কোথায়, কেন সমস্যা সেটা বলে দেয়।' },
-        error: 'error[E0382]: borrow of moved value: `name`\n --> src/main.rs:4:16\n  |\n3 |     let greeting = name;\n  |                    ---- value moved here\n4 |     println!("{name}");\n  |                ^^^^ value borrowed here after move',
-      },
-      {
-        line: 3,
-        tone: 'ok',
-        title: { en: 'The fix it suggests', bn: 'যে সমাধান সে দেখায়' },
-        note: { en: 'The compiler even suggests a fix: name.clone() makes a real second copy, so both variables own their own text. You will learn when to use that, and better options, in Part 3.', bn: 'Compiler সমাধানও বলে দেয়: name.clone() সত্যিকারের দ্বিতীয় একটা copy বানায়, তাতে দুজনেরই নিজের নিজের লেখা থাকে। কখন এটা ব্যবহার করবেন, আর এর চেয়ে ভালো উপায় কী, সেটা শিখবেন Part 3-এ।' },
-        stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1' }, { name: 'greeting', type: 'String', value: '→', to: 'h2', state: 'new' }] }],
-        heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'] }, { id: 'h2', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
-      },
-    ]}
-  />
+<CodeTrace
+  file="src/main.rs"
+  code={tasteCode}
+  steps={[
+    {
+      line: 1,
+      note: { en: 'The program starts in main. Nothing is in memory yet.', bn: 'Program শুরু হয় main থেকে। Memory-তে এখনো কিছু নেই।' },
+      stack: [{ fn: 'main', vars: [] }],
+      heap: [],
+    },
+    {
+      line: 2,
+      title: { en: 'Ask for lockers', bn: 'Locker চেয়ে নেওয়া' },
+      note: { en: 'String::from asks for space on the heap and writes "Rina" into it. The variable name keeps the address of that space. name is now the owner.', bn: 'String::from heap-এ জায়গা চেয়ে নিয়ে সেখানে "Rina" লেখে। name variable-টা সেই জায়গার ঠিকানা ধরে রাখে। এখন name-ই owner।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
+      heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
+    },
+    {
+      line: 3,
+      title: { en: 'Ownership moves', bn: 'Ownership সরে গেল' },
+      note: { en: 'greeting = name does not copy the text. It hands the same heap space over to greeting. Rust now treats name as empty: it no longer owns anything.', bn: 'greeting = name লেখাটা copy করে না। একই heap-এর জায়গা greeting-এর হাতে তুলে দেয়। Rust এখন name-কে খালি ধরে নেয়: সে আর কিছুর owner নয়।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1', state: 'moved' }, { name: 'greeting', type: 'String', value: '→', to: 'h1', state: 'new' }] }],
+    },
+    {
+      line: 4,
+      tone: 'danger',
+      title: { en: 'The compiler says no', bn: 'Compiler রাজি নয়' },
+      note: { en: 'Using name here would read memory that now belongs to greeting. In C this would compile and maybe crash later. Rust refuses to build the program and tells you exactly where and why.', bn: 'এখানে name ব্যবহার করা মানে এমন memory পড়া যা এখন greeting-এর। C-তে এটা দিব্যি compile হতো, পরে হয়তো crash করত। Rust program-টা বানাতেই রাজি হয় না, আর ঠিক কোথায়, কেন সমস্যা সেটা বলে দেয়।' },
+      error: 'error[E0382]: borrow of moved value: `name`\n --> src/main.rs:4:16\n  |\n3 |     let greeting = name;\n  |                    ---- value moved here\n4 |     println!("{name}");\n  |                ^^^^ value borrowed here after move',
+    },
+    {
+      line: 3,
+      tone: 'ok',
+      title: { en: 'The fix it suggests', bn: 'যে সমাধান সে দেখায়' },
+      note: { en: 'The compiler even suggests a fix: name.clone() makes a real second copy, so both variables own their own text. You will learn when to use that, and better options, in Part 3.', bn: 'Compiler সমাধানও বলে দেয়: name.clone() সত্যিকারের দ্বিতীয় একটা copy বানায়, তাতে দুজনেরই নিজের নিজের লেখা থাকে। কখন এটা ব্যবহার করবেন, আর এর চেয়ে ভালো উপায় কী, সেটা শিখবেন Part 3-এ।' },
+      stack: [{ fn: 'main', vars: [{ name: 'name', type: 'String', value: '→', to: 'h1' }, { name: 'greeting', type: 'String', value: '→', to: 'h2', state: 'new' }] }],
+      heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'] }, { id: 'h2', cells: ['R', 'i', 'n', 'a'], state: 'new' }],
+    },
+  ]}
+/>
 </Figure>
 
 <En>
@@ -482,8 +484,8 @@ Without looking back, write down the three classic memory mistakes and describe 
 Run your first Rust program without installing anything. Open the official [Rust Playground](https://play.rust-lang.org/), which already contains a small program. Press **Run**. Then:
 
 1. Change the text inside the quotes to your own name and run it again.
-2. Delete the semicolon at the end of the `println!` line and run it. Read the error. Does the compiler tell you what is missing, and where?
-3. Put the semicolon back.
+2. Make a typo on purpose: change `println!` to `printn!` and run it. Read the error. Does the compiler tell you where the problem is? Does it suggest a fix?
+3. Fix the typo and run it once more.
 
 </En>
 <Bn>
@@ -491,8 +493,8 @@ Run your first Rust program without installing anything. Open the official [Rust
 কিছু install না করেই প্রথম Rust program চালান। Official [Rust Playground](https://play.rust-lang.org/) খুলুন, সেখানে আগে থেকেই একটা ছোট program লেখা আছে। **Run** চাপুন। তারপর:
 
 1. Quote-এর ভেতরের লেখাটা বদলে নিজের নাম দিন, আবার চালান।
-2. `println!` লাইনের শেষের semicolon মুছে দিয়ে চালান। Error-টা পড়ুন। কী নেই আর কোথায় নেই, compiler কি সেটা বলছে?
-3. Semicolon আবার বসিয়ে দিন।
+2. ইচ্ছে করে একটা বানান ভুল করুন: `println!` বদলে `printn!` লিখে চালান। Error-টা পড়ুন। সমস্যা কোথায়, compiler কি সেটা বলছে? কোনো সমাধানের পরামর্শ দিচ্ছে কি?
+3. বানান ঠিক করে আরেকবার চালান।
 
 </Bn>
 
@@ -505,12 +507,12 @@ fn main() {
 <Reveal kind="hint">
 <En>
 
-The error says something like `expected ';', found '}'` and draws a small arrow at the exact spot. Get used to looking for that arrow first: it points at the problem.
+The error says ``cannot find macro `printn` in this scope``, draws `^^^^^^` under the exact spot, and adds a `help:` line suggesting a macro with a similar name. Get used to looking for those marks first: they point at the problem. (The playground may suggest `print!` rather than `println!`; both exist, and you will meet the difference in the next lesson.)
 
 </En>
 <Bn>
 
-Error-এ মোটামুটি এরকম লেখা থাকবে: `expected ';', found '}'`, আর ঠিক জায়গাটায় ছোট্ট একটা তীর আঁকা থাকবে। আগে সেই তীরটা খোঁজার অভ্যাস করুন: সমস্যা ওখানেই।
+Error-এ লেখা থাকবে ``cannot find macro `printn` in this scope``, ঠিক জায়গাটার নিচে `^^^^^^` চিহ্ন আঁকা থাকবে, আর একটা `help:` লাইনে কাছাকাছি নামের macro-র পরামর্শ থাকবে। আগে এই চিহ্নগুলো খোঁজার অভ্যাস করুন: সমস্যা ওখানেই। (Playground হয়তো `println!` না বলে `print!` বলবে; দুটোই আছে, পার্থক্যটা পরের lesson-এ দেখবেন।)
 
 </Bn>
 </Reveal>

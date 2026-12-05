@@ -9,6 +9,11 @@
 //         stack: [{ fn: 'main', vars: [{ name: 'x', value: '5', type: 'i32', state: 'new' }] }] },
 //     ]} />
 //
+// IMPORTANT: in .mdx files, put the code in an `export const` at the top of
+// the file and pass it as code={myCode}. Multi-line text written directly in a
+// component prop loses its leading spaces (MDX strips indentation there).
+// The same applies to Quiz's `code` prop.
+//
 // Step fields
 //   line     line number(s) to light up (1-based); 0 or missing = none
 //   title    short heading for the note box (optional)
@@ -221,7 +226,7 @@ const t = {
       if (!stack.length) stackEl.append(el('p', 'ct-empty', '—'));
       [...stack].reverse().forEach((f, fi) => {
         const frame = el('div', 'ct-frame' + (fi === 0 ? ' is-top' : ''));
-        frame.append(el('p', 'ct-fn', `${f.fn}()`));
+        frame.append(el('p', 'ct-fn', /^[\w:]+$/.test(f.fn) ? `${f.fn}()` : f.fn));
         if (!f.vars.length) frame.append(el('p', 'ct-empty', '—'));
         f.vars.forEach((v) => {
           const row = el('div', 'ct-var' + (v.state ? ` is-${v.state}` : ''));

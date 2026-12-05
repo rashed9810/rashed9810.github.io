@@ -6,7 +6,7 @@ const types = ['u8', 'i8', 'u16', 'i16', 'i32', 'u32'];
 ---
 <div class="ib" data-ib>
   <div class="ib-types" role="radiogroup" aria-label="Integer type">
-    {types.map((t, i) => <button type="button" role="radio" class="fig-btn" data-type={t} aria-checked={String(i === 0)}>{t}</button>)}
+    {types.map((t, i) => <button type="button" role="radio" class="fig-btn" data-type={t} aria-checked={i === 0 ? 'true' : 'false'}>{t}</button>)}
   </div>
 
   <div class="ib-info">
@@ -163,8 +163,11 @@ const types = ['u8', 'i8', 'u16', 'i16', 'i32', 'u32'];
   .ib :global(.ib-bit.is-sign) { outline: 2px solid #f0c674; outline-offset: 1px; }
   .ib-legend { font-size: 0.85rem; color: var(--color-faint); }
   .ib-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+  .ib-val { flex: 1 1 4.5rem; max-width: 10rem; }
+  .ib-row { flex-wrap: nowrap; }
+  .ib-row .fig-btn { flex: none; padding-inline: 0.6rem; }
   .ib-val input {
-    width: 9.5rem; min-height: 2.25rem; padding: 0.3rem 0.7rem; border-radius: 999px;
+    width: 100%; min-height: 2.25rem; padding: 0.3rem 0.7rem; border-radius: 999px;
     border: 1px solid var(--color-rule-strong); background: var(--color-deep); color: var(--color-ink);
     font-family: var(--font-mono); font-size: 0.95rem; text-align: center;
   }
