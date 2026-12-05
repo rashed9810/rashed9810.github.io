@@ -1,0 +1,475 @@
+---
+title: 'Slices: borrowing part of something'
+titleBn: 'Slice: কোনো কিছুর একটা অংশ borrow'
+summary: 'A slice is a borrowed view into a run of elements: part of a String, part of an array, part of a Vec. Learn &str and &[T], range syntax, why string literals are &str, why &str is the best text parameter, and how slices keep you safe.'
+summaryBn: 'Slice হলো পরপর থাকা কিছু element-এর ওপর একটা borrow করা জানালা: String-এর অংশ, array-র অংশ, Vec-এর অংশ। &str আর &[T], range লেখার নিয়ম, string literal কেন &str, লেখার parameter হিসেবে &str কেন সেরা, আর slice কীভাবে আপনাকে নিরাপদ রাখে, সব শিখবেন।'
+description: 'Rust slices explained in English and Bangla: &str and &[T], ranges, fat pointers, string literals, first_word, char boundaries with Bangla text, why &str parameters are more flexible, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const sliceCode = `fn main() {
+    let marks = [90, 85, 77, 64, 98];
+    let middle = &marks[1..4];
+    println!("{:?}", middle);
+    let s = String::from("hello world");
+    let hello = &s[0..5];
+    let world = &s[6..];
+    println!("{hello} | {world}");
+}`;
+
+export const firstWordCode = `fn first_word(s: &str) -> &str {
+    match s.find(' ') {
+        Some(i) => &s[..i],
+        None => s,
+    }
+}
+
+fn main() {
+    let text = String::from("hello world");
+    let w = first_word(&text);
+    println!("{w}");
+}`;
+
+export const clearFail = `fn first_word(s: &str) -> &str {
+    match s.find(' ') {
+        Some(i) => &s[..i],
+        None => s,
+    }
+}
+
+fn main() {
+    let mut s = String::from("hello world");
+    let w = first_word(&s);
+    s.clear();
+    println!("{w}");
+}`;
+
+export const quizRange = `fn main() {
+    let a = [10, 20, 30, 40, 50];
+    let s = &a[1..=3];
+    println!("{:?} {}", s, s.len());
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **slice** is: a borrowed view of a *run* of elements
+- **Range** syntax: `1..4`, `..3`, `2..`, `..`
+- `&[T]` (a slice of an array or Vec) and `&str` (a slice of text)
+- Why a slice is a "fat pointer": address **plus** length
+- Why string literals like `"hi"` are `&str`
+- Why `&str` is the best type for a text parameter
+- How slices and the borrowing rule work together to stop stale-data bugs
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Slice** কী: পরপর থাকা কিছু element-এর ওপর একটা borrow করা জানালা
+- **Range** লেখার নিয়ম: `1..4`, `..3`, `2..`, `..`
+- `&[T]` (array বা Vec-এর slice) আর `&str` (লেখার slice)
+- Slice কেন একটা "fat pointer": ঠিকানা **আর** দৈর্ঘ্য
+- `"hi"`-এর মতো string literal কেন `&str`
+- লেখার parameter হিসেবে `&str` কেন সেরা
+- পুরোনো data-র bug আটকাতে slice আর borrowing-এর নিয়ম কীভাবে একসাথে কাজ করে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 10 borrowed a *whole* value with `&`. Often you only need part of it: the first word of a sentence, the last three marks in a list. A slice borrows exactly that part, with all the same rules. And you have seen ranges like `1..=100` since lesson 6.
+
+</En>
+<Bn>
+
+Lesson 10-এ `&` দিয়ে *পুরো* একটা value borrow করেছিলেন। প্রায়ই দরকার হয় শুধু একটা অংশ: একটা বাক্যের প্রথম শব্দ, একটা list-এর শেষ তিনটে নম্বর। Slice ঠিক সেই অংশটুকু borrow করে, সব নিয়ম একই রেখে। আর `1..=100`-এর মতো range আপনি lesson 6 থেকেই দেখছেন।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="A window onto a row" bn="একটা সারির ওপর জানালা" />
+
+<En>
+
+Write `&marks[1..4]` and you get a **slice**: a reference to elements 1, 2 and 3 of `marks` (the end of a range is not included, like `for i in 1..4`). Nothing is copied. The slice is a pair of numbers: **where the run starts** and **how long it is**. Because it carries two numbers instead of one, people call it a *fat pointer* (16 bytes on a 64-bit computer).
+
+</En>
+<Bn>
+
+`&marks[1..4]` লিখলে পাবেন একটা **slice**: `marks`-এর 1, 2 আর 3 নম্বর element-এর একটা reference (range-এর শেষটা ধরা হয় না, ঠিক `for i in 1..4`-এর মতো)। কিছুই copy হয় না। Slice হলো দুটো সংখ্যার জোড়া: **সারিটা কোথা থেকে শুরু** আর **কত লম্বা**। একটার বদলে দুটো সংখ্যা বয় বলে একে বলে *fat pointer* (৬৪-bit কম্পিউটারে ১৬ byte)।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A slice is a **highlighter on a printed page**. The page (the array or String) belongs to someone else. You mark "from word 7, for 3 words" and hand that marking to a friend. They see exactly that part, they cannot see beyond it, and the page is not photocopied.
+
+</En>
+<Bn>
+
+Slice হলো **ছাপা পাতার ওপর highlighter-এর দাগ**। পাতাটা (array বা String) অন্য কারো। আপনি দাগ দিলেন "৭ নম্বর শব্দ থেকে, ৩টা শব্দ", আর সেই দাগটা বন্ধুকে দিলেন। বন্ধু ঠিক ওই অংশটা দেখে, তার বাইরে দেখতে পারে না, আর পাতার কোনো photocopy হয় না।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Each slice points into existing data and records a length. No new heap memory is used.', bn: 'প্রতিটা slice বিদ্যমান data-র ভেতরে দেখায় আর একটা দৈর্ঘ্য মনে রাখে। Heap-এ নতুন কোনো memory লাগে না।' }} hint={{ en: 'Look at the len values on the slices.', bn: 'Slice-গুলোর len মান দেখুন।' }}>
+<CodeTrace
+  code={sliceCode}
+  steps={[
+    { line: 2, note: { en: 'An array of five i32s, on the stack.', bn: 'পাঁচটা i32-এর একটা array, stack-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 5]', cells: ['90', '85', '77', '64', '98'], state: 'new' }] }], heap: [] },
+    { line: 3, title: { en: 'A slice of an array', bn: 'Array-র slice' }, note: { en: 'middle = start at index 1, length 3. Its type is &[i32]: "a slice of i32s", length unknown to the type, known at run time.', bn: 'middle = index 1 থেকে শুরু, দৈর্ঘ্য 3। এর type &[i32]: "i32-এর একটা slice", দৈর্ঘ্য type-এ লেখা নেই, চলার সময় জানা।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 5]', cells: ['90', '85', '77', '64', '98'], state: 'borrowed' }, { name: 'middle', type: '&[i32]', value: 'from [1] · len 3', ref: 'marks', state: 'new' }] }] },
+    { line: 4, note: { en: 'Printing the slice shows only its part.', bn: 'Slice print করলে শুধু তার অংশটুকু দেখায়।' }, print: '[85, 77, 64]\n' },
+    { line: 5, note: { en: 'A String: handle on the stack, 11 bytes on the heap.', bn: 'একটা String: হাতল stack-এ, heap-এ ১১ byte।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 5]', cells: ['90', '85', '77', '64', '98'] }, { name: 's', type: 'String', value: 'len 11', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['h', 'e', 'l', 'l', 'o', '␣', 'w', 'o', 'r', 'l', 'd'], state: 'new' }] },
+    { line: [6, 7], title: { en: 'String slices', bn: 'String slice' }, note: { en: 'hello points at byte 0 with length 5; world at byte 6 with length 5 (6.. means "to the end"). Both have type &str and both point into the same heap block.', bn: 'hello দেখায় byte 0-তে, দৈর্ঘ্য 5; world byte 6-এ, দৈর্ঘ্য 5 (6.. মানে "শেষ পর্যন্ত")। দুটোর type &str, আর দুটোই একই heap খণ্ডের ভেতরে দেখায়।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: '[i32; 5]', cells: ['90', '85', '77', '64', '98'] }, { name: 's', type: 'String', value: 'len 11', to: 'h1', state: 'borrowed' }, { name: 'hello', type: '&str', value: 'len 5', to: 'h1', state: 'new' }, { name: 'world', type: '&str', value: 'len 5', to: 'h1', state: 'new' }] }] },
+    { line: 8, tone: 'ok', note: { en: 'Two views of one String, no copies.', bn: 'একটা String-এর দুটো জানালা, কোনো copy নেই।' }, print: 'hello | world\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+The range shortcuts:
+
+| Range | Means |
+|---|---|
+| `a..b` | from `a` up to, but not including, `b` |
+| `a..=b` | from `a` up to **and including** `b` |
+| `..b` | from the start up to `b` |
+| `a..` | from `a` to the end |
+| `..` | everything |
+
+Out-of-range slicing such as `&marks[2..9]` panics at run time with a clear message, exactly like indexing past the end in lesson 4. Rust never reads past the end.
+
+</En>
+<Bn>
+
+Range-এর সংক্ষিপ্ত রূপগুলো:
+
+| Range | মানে |
+|---|---|
+| `a..b` | `a` থেকে `b` পর্যন্ত, কিন্তু `b` বাদে |
+| `a..=b` | `a` থেকে `b` পর্যন্ত, `b`-**সহ** |
+| `..b` | শুরু থেকে `b` পর্যন্ত |
+| `a..` | `a` থেকে শেষ পর্যন্ত |
+| `..` | সবটা |
+
+সীমার বাইরে slice করলে, যেমন `&marks[2..9]`, চলার সময় পরিষ্কার একটা বার্তাসহ panic হয়, ঠিক lesson 4-এ শেষের পরে index করার মতো। Rust কখনো শেষের পরে পড়ে না।
+
+</Bn>
+
+<H2 id="str" en="&str: the text slice" bn="&str: লেখার slice" />
+
+<En>
+
+Now a mystery from lesson 1 is solved. What type is `"Hello"`? It is **`&str`**: a slice pointing at text that is stored inside your program file itself (it is loaded into memory with the program and lives as long as the program runs). That is why you could never `push_str` onto a literal: you only borrowed it.
+
+So there are two text types, and you will use both every day:
+
+- **`String`**: owned, on the heap, growable. You make it, you own it, you can change it.
+- **`&str`**: a borrowed view of some text, wherever it lives (inside a `String`, or inside the program file).
+
+</En>
+<Bn>
+
+Lesson 1-এর একটা রহস্যের সমাধান হলো। `"Hello"`-এর type কী? এটা **`&str`**: আপনার program file-এর ভেতরেই রাখা লেখার দিকে দেখানো একটা slice (program-এর সাথে memory-তে আসে, আর program যতক্ষণ চলে ততক্ষণ থাকে)। এই কারণেই literal-এর ওপর কখনো `push_str` করা যেত না: আপনি শুধু ধার নিয়েছিলেন।
+
+তাই লেখার type দুটো, আর রোজই দুটো ব্যবহার করবেন:
+
+- **`String`**: owned, heap-এ, বাড়ানো যায়। আপনি বানান, আপনিই মালিক, বদলাতেও পারেন।
+- **`&str`**: কোনো লেখার ওপর borrow করা একটা জানালা, লেখাটা যেখানেই থাকুক (একটা `String`-এর ভেতরে, বা program file-এর ভেতরে)।
+
+</Bn>
+
+<H2 id="param" en="Why &str is the best text parameter" bn="লেখার parameter হিসেবে &str কেন সেরা" />
+
+<En>
+
+In lesson 10 you wrote `fn count(s: &String)`. It works, but it is fussy: it only accepts a reference to a `String`. A function that takes **`&str`** accepts *all* text:
+
+- `first_word("plain literal")`: a `&str` already
+- `first_word(&my_string)`: Rust automatically turns `&String` into `&str` (this is called *deref coercion*, lesson 35)
+- `first_word(&my_string[3..])`: a slice of a slice
+
+So the rule of thumb: **take `&str` for text you read, `&[T]` for a list you read.** Here is a classic function that returns a slice of its input:
+
+</En>
+<Bn>
+
+Lesson 10-এ লিখেছিলেন `fn count(s: &String)`। চলে, কিন্তু খুঁতখুঁতে: শুধু একটা `String`-এর reference নেয়। যে function **`&str`** নেয়, সে *সব* লেখা নেয়:
+
+- `first_word("plain literal")`: এটা এমনিতেই `&str`
+- `first_word(&my_string)`: Rust নিজে থেকেই `&String`-কে `&str`-এ বদলে নেয় (একে বলে *deref coercion*, lesson 35)
+- `first_word(&my_string[3..])`: slice-এর slice
+
+তাই মোটা দাগের নিয়ম: **পড়ার লেখার জন্য `&str`, পড়ার list-এর জন্য `&[T]` নিন।** এই হলো ইনপুটের একটা slice ফেরত দেওয়া একটা ক্লাসিক function:
+
+</Bn>
+
+<Figure caption={{ en: 'first_word returns a slice of the text it was given. The returned slice still points into text\'s heap block.', bn: 'first_word তাকে দেওয়া লেখারই একটা slice ফেরত দেয়। ফেরত আসা slice এখনো text-এর heap খণ্ডের ভেতরে দেখায়।' }}>
+<CodeTrace
+  code={firstWordCode}
+  steps={[
+    { line: 9, note: { en: 'text owns "hello world".', bn: 'text হলো "hello world"-এর owner।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 11', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['h', 'e', 'l', 'l', 'o', '␣', 'w', 'o', 'r', 'l', 'd'], state: 'new' }] },
+    { line: [10, 1], note: { en: '&text becomes a &str covering the whole String.', bn: '&text পুরো String জুড়ে একটা &str হয়ে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 11', to: 'h1', state: 'borrowed' }] }, { fn: 'first_word', vars: [{ name: 's', type: '&str', value: 'len 11', to: 'h1', state: 'new' }] }] },
+    { line: [2, 3], title: { en: 'Find the space', bn: 'Space খোঁজা' }, note: { en: 's.find(\' \') returns Some(5): the space is at byte 5. (Some and None are Option, lesson 14; match is lesson 15. Read it as "if a space was found at i".) &s[..i] is bytes 0 to 4.', bn: 's.find(\' \') ফেরত দেয় Some(5): space আছে byte 5-এ। (Some আর None হলো Option, lesson 14; match হলো lesson 15। আপাতত পড়ুন "যদি i-তে একটা space পাওয়া যায়"।) &s[..i] হলো byte 0 থেকে 4।' } },
+    { line: 11, tone: 'ok', note: { en: 'w is a slice of length 5 pointing into text. Still no copies.', bn: 'w হলো text-এর ভেতরে দেখানো ৫ দৈর্ঘ্যের একটা slice। এখনো কোনো copy নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: 'String', value: 'len 11', to: 'h1', state: 'borrowed' }, { name: 'w', type: '&str', value: 'len 5', to: 'h1', state: 'new' }] }], print: 'hello\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="safety" en="Slices keep you honest" bn="Slice আপনাকে সৎ রাখে" />
+
+<En>
+
+Imagine you saved the *position* of the first word as a plain number (5), then cleared the String. The number 5 would still be there, but meaningless: a stale index, a classic bug. With a slice, the compiler knows that `w` borrows `s`, so clearing `s` (which needs `&mut`) while `w` is still in use is refused:
+
+</En>
+<Bn>
+
+ভাবুন প্রথম শব্দের *অবস্থান* একটা সাধারণ সংখ্যা (5) হিসেবে রেখে দিলেন, তারপর String খালি করে দিলেন। সংখ্যা 5 থেকেই যাবে, কিন্তু অর্থহীন: একটা বাসি index, ক্লাসিক bug। Slice থাকলে compiler জানে `w`, `s`-কে borrow করেছে, তাই `w` ব্যবহারে থাকা অবস্থায় `s` খালি করা (যাতে `&mut` লাগে) আটকে দেওয়া হয়:
+
+</Bn>
+
+<Figure caption={{ en: 'The borrowing rule from lesson 10, protecting a slice.', bn: 'Lesson 10-এর borrowing নিয়ম, একটা slice-কে রক্ষা করছে।' }}>
+<CodeTrace
+  code={clearFail}
+  steps={[
+    { line: 10, note: { en: 'w borrows s (a reader).', bn: 'w, s-কে borrow করে (একজন পাঠক)।' }, stack: [{ fn: 'main', vars: [{ name: 's', type: 'String', value: 'len 11', mut: true, state: 'borrowed' }, { name: 'w', type: '&str', ref: 's', state: 'new', tag: '&' }] }] },
+    { line: [9, 10, 11, 12], tone: 'danger', title: { en: 'error[E0502]', bn: 'error[E0502]' }, note: { en: 'clear needs a writer while the reader w is still used on the next line. Without this check, w would show text that no longer exists.', bn: 'clear-এর দরকার একজন লেখক, অথচ পাঠক w পরের লাইনেও ব্যবহার হচ্ছে। এই যাচাই না থাকলে w এমন লেখা দেখাত, যা আর নেই।' }, error: 'error[E0502]: cannot borrow `s` as mutable because it is also borrowed as immutable\n  --> src/main.rs:11:5\n   |\n10 |     let w = first_word(&s);\n   |                        -- immutable borrow occurs here\n11 |     s.clear();\n   |     ^^^^^^^^^ mutable borrow occurs here\n12 |     println!("{w}");\n   |                - immutable borrow later used here' },
+  ]}
+/>
+</Figure>
+
+<H2 id="bangla" en="Slicing Bangla text: byte positions" bn="বাংলা লেখা slice করা: byte-এর অবস্থান" />
+
+<En>
+
+String slice ranges count **bytes**, not letters. English letters are one byte each, so you rarely notice. But each Bangla letter takes **3 bytes** in UTF-8 (lesson 19 explains why). So:
+
+```rust
+let b = "বাংলা";
+println!("{}", &b[0..3]); // ব
+// &b[0..2] would panic:
+// byte index 2 is not a char boundary; it is inside 'ব' (bytes 0..3 of string)
+```
+
+Rust refuses to cut a letter in half. It panics with a precise message instead of producing broken text. For letter-by-letter work, use `.chars()`, which you will meet properly in lesson 19.
+
+</En>
+<Bn>
+
+String slice-এর range গোনে **byte**, অক্ষর নয়। ইংরেজির প্রতিটা অক্ষর এক byte, তাই সাধারণত টের পাওয়া যায় না। কিন্তু UTF-8-এ প্রতিটা বাংলা অক্ষর নেয় **৩ byte** (কেন, lesson 19 বলবে)। তাই:
+
+```rust
+let b = "বাংলা";
+println!("{}", &b[0..3]); // ব
+// &b[0..2] হলে panic:
+// byte index 2 is not a char boundary; it is inside 'ব' (bytes 0..3 of string)
+```
+
+Rust একটা অক্ষরকে অর্ধেক করে কাটতে রাজি নয়। ভাঙা লেখা তৈরি না করে নিখুঁত একটা বার্তাসহ panic করে। অক্ষর ধরে ধরে কাজের জন্য `.chars()` ব্যবহার করুন, যার সাথে ঠিকমতো দেখা হবে lesson 19-এ।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Taking &String or &Vec<T> parameters', bn: '&String বা &Vec<T> parameter নেওয়া' }}>
+<En>
+
+They work, but they reject string literals and sub-slices. Prefer `&str` and `&[T]`; Clippy (lesson 24) will even suggest it.
+
+</En>
+<Bn>
+
+চলে, কিন্তু string literal আর sub-slice নেয় না। `&str` আর `&[T]` বেছে নিন; Clippy (lesson 24) নিজেই এটা পরামর্শ দেবে।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Forgetting the end is excluded', bn: 'ভুলে যাওয়া যে শেষটা বাদ' }}>
+<En>
+
+`&a[1..3]` has **two** elements, not three. Length = end − start. Use `..=` when you mean "including".
+
+</En>
+<Bn>
+
+`&a[1..3]`-এ element **দুটো**, তিনটে নয়। দৈর্ঘ্য = শেষ − শুরু। "সহ" বোঝাতে `..=` ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Given `let v = [3, 1, 4, 1, 5, 9, 2];`, write slices for: the first three, the last two, and everything except the first and last.
+
+</En>
+<Bn>
+
+`let v = [3, 1, 4, 1, 5, 9, 2];` দেওয়া আছে। Slice লিখুন: প্রথম তিনটে, শেষ দুটো, আর প্রথম ও শেষটা বাদে সবকিছু।
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+`&v[..3]` → `[3, 1, 4]`; `&v[5..]` (or `&v[v.len() - 2..]`) → `[9, 2]`; `&v[1..v.len() - 1]` → `[1, 4, 1, 5, 9]`.
+
+</En>
+<Bn>
+
+`&v[..3]` → `[3, 1, 4]`; `&v[5..]` (বা `&v[v.len() - 2..]`) → `[9, 2]`; `&v[1..v.len() - 1]` → `[1, 4, 1, 5, 9]`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn sum(nums: &[i32]) -> i32` and call it with a whole array, with part of an array, and with a `Vec`.
+
+</En>
+<Bn>
+
+`fn sum(nums: &[i32]) -> i32` লিখুন, আর একটা পুরো array, array-র একটা অংশ, আর একটা `Vec` দিয়ে ডাকুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn sum(nums: &[i32]) -> i32 {
+    let mut total = 0;
+    for n in nums {
+        total += n;
+    }
+    total
+}
+
+fn main() {
+    let a = [1, 2, 3, 4];
+    let v = vec![10, 20];
+    println!("{}", sum(&a));      // 10
+    println!("{}", sum(&a[2..])); // 7
+    println!("{}", sum(&v));      // 30
+}
+```
+
+<En>
+
+One function, three kinds of input: that is the power of taking a slice.
+
+</En>
+<Bn>
+
+একটা function, তিন রকম ইনপুট: slice নেওয়ার ক্ষমতা এটাই।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write `fn last_word(s: &str) -> &str` (hint: `s.rfind(' ')` finds the *last* space). Test it with `"learn rust today"` and `"hello"`.
+
+</En>
+<Bn>
+
+`fn last_word(s: &str) -> &str` লিখুন (hint: `s.rfind(' ')` *শেষ* space খুঁজে দেয়)। `"learn rust today"` আর `"hello"` দিয়ে পরীক্ষা করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn last_word(s: &str) -> &str {
+    match s.rfind(' ') {
+        Some(i) => &s[i + 1..],
+        None => s,
+    }
+}
+
+fn main() {
+    println!("{}", last_word("learn rust today")); // today
+    println!("{}", last_word("hello"));            // hello
+}
+```
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizRange}
+  options={['[20, 30, 40] 3', '[20, 30] 2', '[10, 20, 30] 3']}
+  answer={0}
+  why={{ en: '..= includes the end, so indexes 1, 2 and 3: three elements.', bn: '..= শেষটাও ধরে, তাই index 1, 2 আর 3: তিনটে element।' }}
+/>
+
+<Quiz
+  q={{ en: 'What is the type of the literal "hello"?', bn: '"hello" literal-এর type কী?' }}
+  options={['String', '&str', '&String']}
+  answer={1}
+  why={{ en: 'A string literal is a borrowed slice of text stored in the program itself. To own and change text, make a String from it.', bn: 'String literal হলো program-এর ভেতরেই রাখা লেখার একটা borrow করা slice। লেখার মালিক হয়ে বদলাতে চাইলে তা থেকে একটা String বানান।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which parameter type accepts the most kinds of text?', bn: 'কোন parameter type সবচেয়ে বেশি রকমের লেখা নেয়?' }}
+  options={['s: String', 's: &String', 's: &str']}
+  answer={2}
+  why={{ en: '&str takes literals, borrowed Strings (converted automatically) and slices, without taking ownership.', bn: '&str নেয় literal, borrow করা String (নিজে থেকেই রূপান্তর হয়) আর slice, ownership না নিয়েই।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A **slice** borrows a run of elements: a pointer plus a length. Nothing is copied.
+- `&[T]` slices arrays and Vecs; `&str` slices text. String literals are `&str`.
+- Ranges: `a..b` excludes `b`, `a..=b` includes it; `..b`, `a..` and `..` are shortcuts.
+- Take **`&str`** and **`&[T]`** as parameters when you only read; they accept the most inputs.
+- Slicing out of range, or through the middle of a multi-byte letter, panics rather than misbehaving.
+- The borrowing rule protects slices: you cannot change the data while a slice of it is in use.
+
+</En>
+<Bn>
+
+- **Slice** পরপর থাকা কিছু element borrow করে: একটা pointer আর একটা দৈর্ঘ্য। কিছুই copy হয় না।
+- `&[T]` array আর Vec-এর slice; `&str` লেখার slice। String literal হলো `&str`।
+- Range: `a..b`-তে `b` বাদ, `a..=b`-তে `b`-সহ; `..b`, `a..` আর `..` সংক্ষিপ্ত রূপ।
+- শুধু পড়লে parameter হিসেবে **`&str`** আর **`&[T]`** নিন; এরা সবচেয়ে বেশি রকমের ইনপুট নেয়।
+- সীমার বাইরে, বা বহু-byte-এর অক্ষরের মাঝখান দিয়ে slice করলে ভুলভাল না করে panic হয়।
+- Borrowing-এর নিয়ম slice-কে রক্ষা করে: data-র slice ব্যবহারে থাকা অবস্থায় data বদলানো যায় না।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** lifetimes, gently. When a function returns a reference, how does the compiler know how long it stays valid? You will learn to read and write `'a`.
+
+</En>
+<Bn>
+
+**পরের lesson:** lifetime, ধীরে ধীরে। একটা function reference ফেরত দিলে compiler কীভাবে জানে সেটা কতক্ষণ বৈধ থাকবে? `'a` পড়তে আর লিখতে শিখবেন।
+
+</Bn>

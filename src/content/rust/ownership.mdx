@@ -1,0 +1,673 @@
+---
+title: 'Ownership: one owner, automatic cleanup'
+titleBn: 'Ownership: একজন owner, নিজে থেকেই পরিষ্কার'
+summary: 'The idea that makes Rust different. Learn the three ownership rules, what a move really is, why integers are copied but Strings are moved, when to clone, and how values travel into and out of functions.'
+summaryBn: 'যে ধারণা Rust-কে আলাদা করেছে। Ownership-এর তিনটে নিয়ম শিখবেন, move আসলে কী, integer কেন copy হয় কিন্তু String কেন move হয়, কখন clone করবেন, আর value কীভাবে function-এ ঢোকে আর বেরোয়।'
+description: 'Rust ownership explained from zero in English and Bangla: the three rules, move semantics, Copy types, clone, drop at the end of scope, and ownership across function calls, with memory animations, real compiler errors, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const scopeCode = `fn main() {
+    let x = 5;
+    {
+        let s = String::from("hi");
+        println!("{s} {x}");
+    } // {s is dropped here|এখানে s drop হয়}
+    println!("{x}");
+}`;
+
+export const moveFail = `fn main() {
+    let a = String::from("Rina");
+    let b = a; // {move|move}
+    println!("{a}");
+}`;
+
+export const copyCode = `fn main() {
+    let x = 5;
+    let y = x; // {copy|copy}
+    let a = String::from("Rina");
+    let b = a.clone(); // {deep copy|গভীর copy}
+    println!("{x} {y} {a} {b}");
+}`;
+
+export const fnCode = `fn take(s: String) {
+    println!("got {s}");
+} // {s dropped|s drop হয়}
+
+fn make() -> String {
+    String::from("new")
+}
+
+fn main() {
+    let a = String::from("hi");
+    take(a);
+    let b = make();
+    println!("{b}");
+}`;
+
+export const giveBackCode = `fn shout(mut s: String) -> String {
+    s.push('!');
+    s
+}
+
+fn main() {
+    let name = String::from("Rina");
+    let name = shout(name);
+    println!("{name}");
+}`;
+
+export const quizMove = `fn main() {
+    let s1 = String::from("hello");
+    let s2 = s1;
+    let s3 = s2;
+    println!("{s3}");
+}`;
+
+export const quizCopy = `fn main() {
+    let a = 10;
+    let b = a;
+    let t = (1, 'x');
+    let u = t;
+    println!("{a} {b} {:?} {:?}", t, u);
+}`;
+
+<En>
+
+**What you will learn**
+
+- The **three rules** of ownership, in plain words
+- What happens at the end of a **scope**: the owner is dropped and its heap memory is freed
+- What a **move** is, and why `let b = a;` makes `a` unusable when `a` is a `String`
+- Why integers, `bool`, `char` and friends are **copied** instead (`Copy` types)
+- How to make a real duplicate with `.clone()`, and what it costs
+- How ownership travels **into** a function and back **out**
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Ownership-এর **তিনটে নিয়ম**, সহজ ভাষায়
+- একটা **scope**-এর শেষে কী হয়: owner drop হয় আর তার heap memory ছেড়ে দেওয়া হয়
+- **Move** কী, আর `a` যদি `String` হয় তাহলে `let b = a;`-এর পর `a` কেন আর ব্যবহার করা যায় না
+- Integer, `bool`, `char` আর এদের মতো type কেন এর বদলে **copy** হয় (`Copy` type)
+- `.clone()` দিয়ে আসল একটা নকল কীভাবে বানাবেন, আর তার খরচ কত
+- Ownership কীভাবে একটা function-এ **ঢোকে** আর আবার **বেরিয়ে** আসে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Lesson 8 ended with a question: a heap block must be handed back **exactly once**, and nobody may use it afterwards. Who does that? C makes the programmer do it, and programmers forget. Garbage collectors do it at run time, which costs speed. Rust does it with a few simple rules that the compiler checks before your program runs. Those rules are ownership.
+
+</En>
+<Bn>
+
+Lesson 8 শেষ হয়েছিল একটা প্রশ্ন দিয়ে: heap-এর একটা খণ্ড **ঠিক একবার** ফেরত দিতে হবে, আর তারপর কেউ সেটা ব্যবহার করতে পারবে না। কাজটা করবে কে? C-তে করতে হয় programmer-কে, আর programmer ভুলে যায়। Garbage collector করে চলার সময়, তাতে গতি কমে। Rust করে কয়েকটা সহজ নিয়ম দিয়ে, যেগুলো compiler program চলার আগেই যাচাই করে। এই নিয়মগুলোই ownership।
+
+</Bn>
+</Note>
+
+<H2 id="rules" en="The three rules" bn="তিনটে নিয়ম" />
+
+<En>
+
+Here they are. Read them slowly; the whole lesson is about what they mean in practice.
+
+1. **Each value has an owner.** The owner is a variable (or a field, or a function parameter).
+2. **There is only one owner at a time.**
+3. **When the owner goes out of scope, the value is dropped.** For a `String`, "dropped" means its heap memory is handed back.
+
+</En>
+<Bn>
+
+এই হলো নিয়মগুলো। ধীরে পড়ুন; পুরো lesson এগুলোর বাস্তব মানে নিয়েই।
+
+1. **প্রতিটা value-র একজন owner থাকে।** Owner হলো একটা variable (বা একটা field, বা একটা function parameter)।
+2. **একই সময়ে owner থাকে মাত্র একজন।**
+3. **Owner scope-এর বাইরে গেলে value-টা drop হয়।** একটা `String`-এর ক্ষেত্রে "drop" মানে তার heap memory ফেরত দেওয়া।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+Think of a **house key with exactly one copy**. Whoever holds the key owns the house (rule 1). You can hand the key to someone else, but then *you* no longer have it (rule 2). And when the last holder leaves town for good, the house is cleaned out and returned to the city (rule 3). Because there is only ever one key, the house is cleaned exactly once, and nobody can walk into a house that has already been returned.
+
+</En>
+<Bn>
+
+ভাবুন একটা **বাড়ির চাবি, যার কপি মাত্র একটা**। চাবি যার হাতে, বাড়ি তার (নিয়ম ১)। চাবিটা অন্য কাউকে দিতে পারেন, কিন্তু তাহলে *আপনার* কাছে আর থাকে না (নিয়ম ২)। আর চাবির শেষ মালিক যখন চিরতরে শহর ছাড়ে, বাড়ি খালি করে শহরকে ফেরত দেওয়া হয় (নিয়ম ৩)। চাবি যেহেতু সবসময় একটাই, বাড়ি পরিষ্কার হয় ঠিক একবার, আর ফেরত দেওয়া বাড়িতে কেউ ঢুকতে পারে না।
+
+</Bn>
+</Note>
+
+<H2 id="scope" en="Scope and drop" bn="Scope আর drop" />
+
+<En>
+
+A **scope** is the region between a `{` and its matching `}`. A variable lives from the line where it is declared until the end of its scope. At the closing `}`, Rust **drops** every variable that was declared inside, in reverse order. For a `String`, dropping frees its heap block. You never write that code; the compiler inserts it.
+
+</En>
+<Bn>
+
+একটা **scope** হলো একটা `{` আর তার জোড়া `}`-এর মাঝের এলাকা। Variable বাঁচে যে লাইনে তাকে ঘোষণা করা হয়েছে সেখান থেকে তার scope-এর শেষ পর্যন্ত। বন্ধ করা `}`-এ Rust ভেতরে ঘোষণা করা সব variable-কে উল্টো ক্রমে **drop** করে। একটা `String` drop হলে তার heap-এর খণ্ড ছেড়ে দেওয়া হয়। সেই code আপনি কখনো লেখেন না; compiler নিজেই বসিয়ে দেয়।
+
+</Bn>
+
+<Figure caption={{ en: 'The inner block owns s. At its closing brace, s is dropped and its heap text is freed. x lives on until the end of main.', bn: 'ভেতরের block-টা s-এর owner। তার বন্ধ বন্ধনীতে s drop হয় আর heap-এর লেখা ছেড়ে দেওয়া হয়। x বেঁচে থাকে main-এর শেষ পর্যন্ত।' }}>
+<CodeTrace
+  code={scopeCode}
+  steps={[
+    { line: 2, note: { en: 'x is an i32 on the stack. Its scope is all of main.', bn: 'x হলো stack-এ একটা i32। এর scope পুরো main।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'new' }] }], heap: [] },
+    { line: 4, note: { en: 'A new inner scope. s owns a heap block holding "hi".', bn: 'নতুন একটা ভেতরের scope। s হলো "hi" রাখা একটা heap খণ্ডের owner।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }, { name: 's', type: 'String', value: 'len 2', to: 'h1', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }], heap: [{ id: 'h1', cells: ['h', 'i'], state: 'new' }] },
+    { line: 5, note: { en: 'Both are usable here.', bn: 'এখানে দুটোই ব্যবহার করা যায়।' }, print: 'hi 5\n' },
+    { line: 6, tone: 'ok', title: { en: 'Drop', bn: 'Drop' }, note: { en: 'The inner scope ends. s is the owner, so s is dropped and the heap block is handed back. Exactly once, automatically.', bn: 'ভেতরের scope শেষ। s হলো owner, তাই s drop হয় আর heap-এর খণ্ড ফেরত যায়। ঠিক একবার, নিজে থেকেই।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }, { name: 's', type: 'String', value: 'dropped', state: 'dropped' }] }], heap: [{ id: 'h1', cells: ['h', 'i'], state: 'dropped', label: { en: 'freed', bn: 'ছেড়ে দেওয়া' } }] },
+    { line: 7, note: { en: 's no longer exists; writing s here would be a compile error ("cannot find value s"). x is still fine.', bn: 's আর নেই; এখানে s লিখলে compile error হতো ("cannot find value s")। x এখনো ঠিক আছে।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }] }], heap: [], print: '5\n' },
+    { line: 8, note: { en: 'main ends; x is dropped. An i32 has nothing on the heap, so dropping it costs nothing.', bn: 'main শেষ; x drop হয়। i32-এর heap-এ কিছু নেই, তাই এর drop-এ কোনো খরচ নেই।' }, stack: [] },
+  ]}
+/>
+</Figure>
+
+<H2 id="move" en="Moves: handing over the key" bn="Move: চাবি হাতবদল" />
+
+<En>
+
+Now the surprising part. What should `let b = a;` do when `a` is a `String`?
+
+Remember, `a` is just a handle (pointer, length, capacity) on the stack. Copying those 24 bytes is cheap. But then **two** handles would point to the same heap text, and at the end of `main` both would be dropped: the same block freed twice, a **double free**.
+
+Rust avoids that with a simple decision: `let b = a;` **moves** ownership from `a` to `b`. The handle is copied, and `a` is marked as *no longer valid*. Only `b` will be dropped. If you try to use `a` again, the compiler stops you.
+
+</En>
+<Bn>
+
+এবার অবাক করা অংশ। `a` যদি একটা `String` হয়, তাহলে `let b = a;` কী করা উচিত?
+
+মনে রাখুন, `a` শুধু stack-এ একটা হাতল (pointer, length, capacity)। ওই ২৪ byte copy করা সস্তা। কিন্তু তাহলে **দুটো** হাতল একই heap লেখার দিকে দেখাবে, আর `main`-এর শেষে দুটোই drop হবে: একই খণ্ড দুবার ছেড়ে দেওয়া, অর্থাৎ **double free**।
+
+Rust এটা এড়ায় একটা সহজ সিদ্ধান্তে: `let b = a;` ownership `a` থেকে `b`-তে **move** করে। হাতলটা copy হয়, আর `a`-কে *আর বৈধ নয়* বলে চিহ্ন দেওয়া হয়। Drop হবে শুধু `b`। `a` আবার ব্যবহার করতে গেলে compiler আটকে দেয়।
+
+</Bn>
+
+<Figure caption={{ en: 'A move copies the handle and invalidates the old name. The heap text is not copied at all.', bn: 'Move হাতলটা copy করে আর পুরোনো নামটা অচল করে দেয়। Heap-এর লেখা মোটেও copy হয় না।' }} hint={{ en: 'Step through to the error.', bn: 'Error পর্যন্ত ধাপে ধাপে যান।' }}>
+<CodeTrace
+  code={moveFail}
+  steps={[
+    { line: 2, note: { en: 'a owns a heap block with "Rina".', bn: 'a হলো "Rina" রাখা heap খণ্ডের owner।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'len 4', to: 'h1', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 3, title: { en: 'Move', bn: 'Move' }, tone: 'warn', note: { en: 'The 24-byte handle is copied into b, and ownership moves with it. a is now marked moved: it still sits in the frame, but the compiler will not let you use it.', bn: '২৪ byte-এর হাতলটা b-তে copy হয়, আর ownership-ও তার সাথে চলে যায়। a এখন moved বলে চিহ্নিত: frame-এ বসে আছে ঠিকই, কিন্তু compiler আর তাকে ব্যবহার করতে দেবে না।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }, { name: 'b', type: 'String', value: 'len 4', to: 'h1', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }] },
+    { line: 4, tone: 'danger', title: { en: 'error[E0382]: borrow of moved value', bn: 'error[E0382]: borrow of moved value' }, note: { en: 'Reading a after the move is refused at compile time. Notice the help line: if you really want two independent Strings, clone.', bn: 'Move-এর পর a পড়তে চাইলে compile time-এই আটকে দেওয়া হয়। Help লাইনটা খেয়াল করুন: সত্যিই দুটো আলাদা String চাইলে clone করুন।' }, error: 'error[E0382]: borrow of moved value: `a`\n --> src/main.rs:4:16\n  |\n2 |     let a = String::from("Rina");\n  |         - move occurs because `a` has type `String`,\n  |           which does not implement the `Copy` trait\n3 |     let b = a;\n  |             - value moved here\n4 |     println!("{a}");\n  |                ^ value borrowed here after move\n  |\nhelp: consider cloning the value if the performance cost is acceptable\n  |\n3 |     let b = a.clone();\n  |              ++++++++' },
+  ]}
+/>
+</Figure>
+
+<Note kind="why">
+<En>
+
+Why not just copy the heap text too, every time? Because that would make an innocent-looking `let b = a;` secretly allocate and copy a possibly huge amount of data. Rust's rule is: **plain assignment is always cheap.** Expensive copies must be written out, with `.clone()`, so you can see them in the code.
+
+</En>
+<Bn>
+
+প্রতিবার heap-এর লেখাটাও copy করে দিলেই তো হতো, তাই না? না, কারণ তাহলে নিরীহ দেখতে একটা `let b = a;` গোপনে memory চেয়ে বিশাল পরিমাণ data copy করে ফেলতে পারত। Rust-এর নিয়ম: **সাধারণ assignment সবসময় সস্তা।** দামি copy লিখে দেখাতে হয়, `.clone()` দিয়ে, যাতে code-এ সেটা চোখে পড়ে।
+
+</Bn>
+</Note>
+
+<H2 id="copy" en="Copy types, and clone" bn="Copy type, আর clone" />
+
+<En>
+
+So why did `let y = x;` work fine in every earlier lesson, with `x` still usable afterwards? Because `x` was an integer. Integers live entirely on the stack and own nothing on the heap, so duplicating them is just copying a few bytes, and there is nothing that could be freed twice. Such types are marked **`Copy`**: assignment copies them, and the old variable stays valid.
+
+`Copy` types include: all integers (`i32`, `u8`, …), floats, `bool`, `char`, and tuples or arrays made only of `Copy` types. `String` is **not** `Copy`, because it owns heap memory.
+
+When you really want two independent `String`s, call **`.clone()`**. It allocates a new heap block and copies every byte. That is correct, but it costs time and memory, which is exactly why Rust makes you write it.
+
+</En>
+<Bn>
+
+তাহলে আগের সব lesson-এ `let y = x;` কেন ঠিকঠাক চলল, আর `x` পরেও ব্যবহার করা গেল? কারণ `x` ছিল একটা integer। Integer পুরোটাই stack-এ থাকে, heap-এ কিছুর মালিক নয়, তাই নকল করা মানে কয়েকটা byte copy করা, আর দুবার ছেড়ে দেওয়ার মতো কিছুই নেই। এমন type-কে **`Copy`** বলে চিহ্নিত করা হয়: assignment এদের copy করে, আর পুরোনো variable বৈধই থাকে।
+
+`Copy` type-এর মধ্যে আছে: সব integer (`i32`, `u8`, …), float, `bool`, `char`, আর শুধু `Copy` type দিয়ে বানানো tuple বা array। `String` `Copy` **নয়**, কারণ সে heap memory-র মালিক।
+
+সত্যিই দুটো স্বাধীন `String` চাইলে **`.clone()`** ডাকুন। এটা heap-এ নতুন একটা খণ্ড নিয়ে প্রতিটা byte copy করে। এটা সঠিক, কিন্তু সময় আর memory খরচ হয়, আর ঠিক এই কারণেই Rust আপনাকে সেটা লিখে দেখাতে বলে।
+
+</Bn>
+
+<Figure caption={{ en: 'x is copied (both stay valid). a is cloned: a second heap block appears, and each String owns its own.', bn: 'x copy হয় (দুটোই বৈধ থাকে)। a clone হয়: heap-এ দ্বিতীয় একটা খণ্ড আসে, আর প্রতিটা String নিজেরটার owner।' }}>
+<CodeTrace
+  code={copyCode}
+  steps={[
+    { line: 2, note: { en: 'x is an i32.', bn: 'x একটা i32।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5', state: 'new' }] }], heap: [] },
+    { line: 3, title: { en: 'Copy', bn: 'Copy' }, tone: 'ok', note: { en: 'i32 is Copy, so y gets its own 5 and x stays valid. No move happens.', bn: 'i32 হলো Copy, তাই y নিজের একটা 5 পায় আর x বৈধই থাকে। কোনো move হয় না।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }, { name: 'y', type: 'i32', value: '5', state: 'new' }] }] },
+    { line: 4, note: { en: 'a owns "Rina" on the heap.', bn: 'a হলো heap-এ "Rina"-র owner।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }, { name: 'y', type: 'i32', value: '5' }, { name: 'a', type: 'String', value: 'len 4', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 5, title: { en: 'Clone', bn: 'Clone' }, note: { en: 'clone allocates a new block and copies the bytes. Now there are two owners of two different blocks, so each will be freed once.', bn: 'clone নতুন একটা খণ্ড নিয়ে byte-গুলো copy করে। এখন দুটো আলাদা খণ্ডের দুজন owner, তাই প্রতিটা একবারই ছাড়া হবে।' }, stack: [{ fn: 'main', vars: [{ name: 'x', type: 'i32', value: '5' }, { name: 'y', type: 'i32', value: '5' }, { name: 'a', type: 'String', value: 'len 4', to: 'h1' }, { name: 'b', type: 'String', value: 'len 4', to: 'h2', state: 'new' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'] }, { id: 'h2', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 6, note: { en: 'All four are valid.', bn: 'চারটেই বৈধ।' }, print: '5 5 Rina Rina\n' },
+    { line: 7, tone: 'ok', note: { en: 'main ends. b and a are dropped (reverse order), each freeing its own block.', bn: 'main শেষ। b আর a drop হয় (উল্টো ক্রমে), প্রত্যেকে নিজের খণ্ড ছাড়ে।' }, stack: [], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'dropped' }, { id: 'h2', cells: ['R', 'i', 'n', 'a'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<Figure caption={{ en: 'Assignment does one of two things, depending on the type.', bn: 'Type অনুযায়ী assignment দুটোর একটা কাজ করে।' }}>
+  <Compare sides={[
+    {
+      title: 'Copy',
+      tone: 'good',
+      flow: [{ en: 'let y = x;', bn: 'let y = x;' }, { en: 'bytes duplicated', bn: 'byte নকল হয়' }, { en: 'x and y both valid', bn: 'x আর y দুটোই বৈধ' }],
+      points: [
+        { en: 'Types with nothing on the heap', bn: 'যে type-এর heap-এ কিছু নেই' },
+        { en: 'i32, u8, f64, bool, char, (i32, char), [u8; 4]', bn: 'i32, u8, f64, bool, char, (i32, char), [u8; 4]' },
+        { en: 'Always cheap', bn: 'সবসময় সস্তা' },
+      ],
+    },
+    {
+      title: 'Move',
+      tone: 'neutral',
+      flow: [{ en: 'let b = a;', bn: 'let b = a;' }, { en: 'handle copied, ownership moves', bn: 'হাতল copy, ownership চলে যায়' }, { en: 'only b valid', bn: 'শুধু b বৈধ' }],
+      points: [
+        { en: 'Types that own heap memory (or other resources)', bn: 'যে type heap memory (বা অন্য resource)-এর মালিক' },
+        { en: 'String, Vec<T>, Box<T>, a File', bn: 'String, Vec<T>, Box<T>, একটা File' },
+        { en: 'Also cheap; use .clone() for a real duplicate', bn: 'এটাও সস্তা; আসল নকল চাইলে .clone()' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<H2 id="functions" en="Ownership and functions" bn="Ownership আর function" />
+
+<En>
+
+Passing a value to a function works **exactly like assignment**: the parameter is a new variable, so a `String` argument is **moved** into the function, and an `i32` argument is copied. When the function ends, its parameters go out of scope and are dropped.
+
+Returning a value moves ownership **out** to the caller. That is how `String::from` works: it builds a String inside itself and hands ownership to you.
+
+</En>
+<Bn>
+
+Function-এ value পাঠানো **ঠিক assignment-এর মতোই**: parameter হলো একটা নতুন variable, তাই `String` argument function-এর ভেতরে **move** হয়, আর `i32` argument copy হয়। Function শেষ হলে তার parameter scope-এর বাইরে যায় আর drop হয়।
+
+Value return করলে ownership caller-এর কাছে **বেরিয়ে** আসে। `String::from` এভাবেই কাজ করে: নিজের ভেতরে একটা String বানিয়ে ownership আপনার হাতে তুলে দেয়।
+
+</Bn>
+
+<Figure caption={{ en: 'a is moved into take and freed when take ends. make builds a String and moves it out to b.', bn: 'a move হয়ে take-এ ঢোকে আর take শেষ হলে ছাড়া পায়। make একটা String বানিয়ে move করে b-তে পাঠায়।' }}>
+<CodeTrace
+  code={fnCode}
+  steps={[
+    { line: 10, note: { en: 'a owns "hi".', bn: 'a হলো "hi"-র owner।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'len 2', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['h', 'i'], state: 'new' }] },
+    { line: [11, 1], title: { en: 'Move into a function', bn: 'Function-এ move' }, tone: 'warn', note: { en: 'Calling take(a) moves a into the parameter s. main\'s a is now moved.', bn: 'take(a) ডাকলে a move হয়ে parameter s-এ যায়। main-এর a এখন moved।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }] }, { fn: 'take', vars: [{ name: 's', type: 'String', value: 'len 2', to: 'h1', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }] },
+    { line: 2, note: { en: 'take uses its String.', bn: 'take তার String ব্যবহার করে।' }, print: 'got hi\n' },
+    { line: 3, tone: 'ok', title: { en: 'Dropped inside take', bn: 'take-এর ভেতরেই drop' }, note: { en: 'take ends, its owner s is dropped, and the heap block is freed. The value never comes back to main.', bn: 'take শেষ, তার owner s drop হয়, আর heap খণ্ড ছেড়ে দেওয়া হয়। Value আর কখনো main-এ ফেরে না।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }] }], heap: [{ id: 'h1', cells: ['h', 'i'], state: 'dropped' }] },
+    { line: [12, 6], title: { en: 'Move out of a function', bn: 'Function থেকে move' }, note: { en: 'make creates a new String. Returning it moves ownership out, into b.', bn: 'make নতুন একটা String বানায়। Return করলে ownership বেরিয়ে b-তে আসে।' }, stack: [{ fn: 'main', vars: [{ name: 'a', type: 'String', value: 'moved', state: 'moved' }, { name: 'b', type: 'String', value: 'len 3', to: 'h2', state: 'new', tag: { en: 'owner', bn: 'owner' } }] }], heap: [{ id: 'h2', cells: ['n', 'e', 'w'], state: 'new' }] },
+    { line: 13, note: { en: 'b is the owner now.', bn: 'এখন b-ই owner।' }, print: 'new\n' },
+    { line: 14, tone: 'ok', note: { en: 'main ends; b is dropped and "new" is freed. a was moved away, so nothing happens for it: no double free.', bn: 'main শেষ; b drop হয় আর "new" ছাড়া পায়। a আগেই move হয়ে গেছে, তাই তার জন্য কিছু হয় না: কোনো double free নেই।' }, stack: [], heap: [{ id: 'h2', cells: ['n', 'e', 'w'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Sometimes you want to give a value to a function and **get it back**. One way is to return it:
+
+</En>
+<Bn>
+
+কখনো একটা value function-কে দিয়ে **আবার ফেরত চান**। একটা উপায় হলো সেটা return করা:
+
+</Bn>
+
+```rust
+fn shout(mut s: String) -> String {
+    s.push('!');
+    s // hand ownership back
+}
+
+fn main() {
+    let name = String::from("Rina");
+    let name = shout(name); // moved in, moved back out
+    println!("{name}"); // Rina!
+}
+```
+
+<En>
+
+This works, but it gets clumsy fast: every function would have to return everything you gave it. Imagine a function that only wants to *read* a String to count its letters; it should not need to take ownership at all. The solution is **borrowing**, the next lesson: you lend a value without giving it away.
+
+</En>
+<Bn>
+
+এটা চলে, কিন্তু দ্রুতই ঝামেলার হয়ে যায়: যা দিলেন, প্রতিটা function-কে সব ফেরত দিতে হবে। ভাবুন একটা function শুধু একটা String *পড়ে* অক্ষর গুনতে চায়; তার তো ownership নেওয়ারই দরকার নেই। সমাধান হলো **borrowing**, পরের lesson: value দিয়ে না দিয়ে ধার দেওয়া।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+**One mental model for the whole lesson:** at every line, each heap value has exactly one owner, and you can point to it. Assignment and function calls either **copy** (simple stack values) or **move** (anything that owns resources). When the owner's scope ends, the value is dropped. If you can answer "who owns this right now?", you understand ownership.
+
+</En>
+<Bn>
+
+**পুরো lesson-এর জন্য একটাই mental model:** প্রতিটা লাইনে heap-এর প্রতিটা value-র ঠিক একজন owner আছে, আর আপনি আঙুল দিয়ে তাকে দেখাতে পারেন। Assignment আর function call হয় **copy** করে (সাধারণ stack value), নয়তো **move** করে (যা resource-এর মালিক)। Owner-এর scope শেষ হলে value drop হয়। "এই মুহূর্তে এর owner কে?" এই প্রশ্নের উত্তর দিতে পারলে আপনি ownership বুঝে গেছেন।
+
+</Bn>
+</Note>
+
+<Note kind="story">
+<En>
+
+Ownership is not only about memory. Files, network connections and locks are also "owned" in Rust, and dropped at the end of their owner's scope. So a file is closed and a lock is released automatically, even if the function returns early or something goes wrong. C++ programmers call this pattern RAII; in Rust it is simply how everything works.
+
+</En>
+<Bn>
+
+Ownership শুধু memory-র ব্যাপার নয়। File, network connection আর lock-ও Rust-এ "owned", আর owner-এর scope শেষে drop হয়। তাই function আগেভাগে ফিরে গেলেও বা কিছু গোলমাল হলেও file নিজে থেকেই বন্ধ হয় আর lock ছেড়ে দেওয়া হয়। C++ programmer-রা এই ধরনকে বলে RAII; Rust-এ এটাই সবকিছুর স্বাভাবিক নিয়ম।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="প্রচলিত ভুল" />
+
+<Note kind="mistake" title={{ en: 'Using a value after passing it to a function', bn: 'Function-এ পাঠানোর পর value ব্যবহার' }}>
+<En>
+
+```rust
+let n = String::from("Rina");
+greet(n);   // n moved into greet
+greet(n);   // error[E0382]: use of moved value: `n`
+```
+
+The compiler even suggests the two fixes: change `greet` to **borrow** (`name: &str`, lesson 10), or `.clone()` the argument. Borrowing is usually the right one.
+
+</En>
+<Bn>
+
+```rust
+let n = String::from("Rina");
+greet(n);   // n move হয়ে greet-এ গেল
+greet(n);   // error[E0382]: use of moved value: `n`
+```
+
+Compiler দুটো সমাধানও বলে দেয়: `greet`-কে **borrow** করতে বলুন (`name: &str`, lesson 10), অথবা argument-টা `.clone()` করুন। সাধারণত borrowing-ই ঠিক।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Sprinkling .clone() everywhere to silence the compiler', bn: 'Compiler-কে চুপ করাতে সব জায়গায় .clone()' }}>
+<En>
+
+`.clone()` always makes the error go away, which is why beginners overuse it. It is fine while learning, and fine for small data. But each clone is a heap allocation plus a copy. When you catch yourself cloning just to read something, that is a sign you want a borrow instead.
+
+</En>
+<Bn>
+
+`.clone()` দিলে error সবসময়ই চলে যায়, তাই নতুনরা এটা বেশি ব্যবহার করে ফেলেন। শেখার সময়, আর ছোট data-র জন্য, এতে সমস্যা নেই। কিন্তু প্রতিটা clone মানে heap-এ একটা allocation আর একটা copy। শুধু কিছু পড়ার জন্য clone করছেন দেখলে বুঝবেন, আসলে আপনার borrow দরকার।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Thinking a move copies the text', bn: 'ভাবা যে move লেখাটা copy করে' }}>
+<En>
+
+A move never touches the heap. It copies the small handle and changes who is responsible. That is why moving even a gigabyte-sized `Vec` is instant.
+
+</En>
+<Bn>
+
+Move কখনো heap ছোঁয় না। এটা ছোট্ট হাতলটা copy করে আর দায়িত্ব কার, সেটা বদলায়। তাই এক gigabyte মাপের `Vec` move করাও মুহূর্তের কাজ।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Which lines compile? `let a = 7; let b = a; println!("{a}");` and `let s = String::from("x"); let t = s; println!("{s}");`
+
+</En>
+<Bn>
+
+কোন লাইনগুলো compile হবে? `let a = 7; let b = a; println!("{a}");` আর `let s = String::from("x"); let t = s; println!("{s}");`
+
+</Bn>
+<Reveal kind="answer">
+<En>
+
+The first compiles: `i32` is `Copy`, so `a` stays valid. The second fails with E0382: `s` was moved into `t`.
+
+</En>
+<Bn>
+
+প্রথমটা compile হয়: `i32` হলো `Copy`, তাই `a` বৈধ থাকে। দ্বিতীয়টা E0382 দিয়ে ব্যর্থ: `s` move হয়ে `t`-তে চলে গেছে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Fix this program **two different ways**: once with `clone`, once by changing the order of the lines so no clone is needed.
+
+</En>
+<Bn>
+
+এই program-টা **দুইভাবে** ঠিক করুন: একবার `clone` দিয়ে, একবার লাইনের ক্রম বদলে, যাতে clone লাগেই না।
+
+</Bn>
+
+```rust
+fn main() {
+    let city = String::from("Dhaka");
+    let saved = city; // error
+    println!("Hello from {city}");
+    println!("Saved: {saved}");
+}
+```
+
+<Reveal kind="solution">
+<En>
+
+With clone: `let saved = city.clone();`. Both are then valid owners of separate copies.
+
+Without clone: print first, move afterwards.
+
+</En>
+<Bn>
+
+Clone দিয়ে: `let saved = city.clone();`। তখন দুজনই আলাদা দুটো নকলের বৈধ owner।
+
+Clone ছাড়া: আগে print, তারপর move।
+
+</Bn>
+
+```rust
+fn main() {
+    let city = String::from("Dhaka");
+    println!("Hello from {city}");
+    let saved = city; // fine: city is not used after this
+    println!("Saved: {saved}");
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="practice">
+<En>
+
+Write `fn add_greeting(s: String) -> String` that returns the text with `"Hello, "` in front. Call it from `main`, keep the result, and print it.
+
+</En>
+<Bn>
+
+`fn add_greeting(s: String) -> String` লিখুন, যা লেখার সামনে `"Hello, "` বসিয়ে ফেরত দেয়। `main` থেকে ডাকুন, ফলাফল রেখে দিন, আর print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn add_greeting(s: String) -> String {
+    let mut out = String::from("Hello, ");
+    out.push_str(&s);
+    out
+}
+
+fn main() {
+    let name = String::from("Rina");
+    let greeting = add_greeting(name);
+    println!("{greeting}"); // Hello, Rina
+}
+```
+
+<En>
+
+`s` is moved in and dropped at the end of `add_greeting`; a new String `out` is moved back out. (The `&s` is a borrow, which you will meet properly in the next lesson.)
+
+</En>
+<Bn>
+
+`s` move হয়ে ঢোকে আর `add_greeting`-এর শেষে drop হয়; নতুন String `out` move হয়ে বেরিয়ে আসে। (`&s` হলো একটা borrow, যার সাথে ঠিকমতো দেখা হবে পরের lesson-এ।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={4} level="challenge">
+<En>
+
+Without running it, count how many heap blocks are **freed** by this program, and at which line each one is freed.
+
+</En>
+<Bn>
+
+না চালিয়ে বলুন, এই program কতগুলো heap খণ্ড **ছেড়ে দেয়**, আর প্রতিটা কোন লাইনে।
+
+</Bn>
+
+```rust
+fn eat(s: String) {
+    println!("{s}");
+}
+
+fn main() {
+    let a = String::from("one");
+    let b = a.clone();
+    eat(a);
+    let c = b;
+    println!("{c}");
+}
+```
+
+<Reveal kind="answer">
+<En>
+
+Two blocks. `"one"` (owned by `a`) is moved into `eat` and freed at the end of `eat` (line 3). The clone (owned by `b`, then moved to `c`) is freed at the end of `main` (line 11), when `c` is dropped. `b` and `a` were moved away, so nothing is freed for them: each block is freed exactly once.
+
+</En>
+<Bn>
+
+দুটো খণ্ড। `"one"` (owner `a`) move হয়ে `eat`-এ যায় আর `eat`-এর শেষে ছাড়া পায় (লাইন ৩)। Clone-টা (owner `b`, পরে move হয়ে `c`) ছাড়া পায় `main`-এর শেষে (লাইন ১১), যখন `c` drop হয়। `b` আর `a` move হয়ে গেছে, তাই তাদের জন্য কিছু ছাড়া হয় না: প্রতিটা খণ্ড ঠিক একবার।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Does this compile, and if so, what does it print?', bn: 'এটা কি compile হবে, হলে কী print করবে?' }}
+  code={quizMove}
+  options={[
+    { en: 'Yes: hello', bn: 'হ্যাঁ: hello' },
+    { en: 'No: s1 was moved', bn: 'না: s1 move হয়ে গেছে' },
+    { en: 'Yes: hello hello hello', bn: 'হ্যাঁ: hello hello hello' },
+  ]}
+  answer={0}
+  why={{ en: 'Ownership moves s1 → s2 → s3, and only s3 is used afterwards. Moves are fine; using a moved-from variable is what fails.', bn: 'Ownership যায় s1 → s2 → s3, আর পরে ব্যবহার হয় শুধু s3। Move-এ কোনো সমস্যা নেই; সমস্যা হয় move হয়ে যাওয়া variable ব্যবহার করলে।' }}
+/>
+
+<Quiz
+  q={{ en: 'Does this compile?', bn: 'এটা কি compile হবে?' }}
+  code={quizCopy}
+  options={[
+    { en: 'Yes: integers and this tuple are Copy', bn: 'হ্যাঁ: integer আর এই tuple দুটোই Copy' },
+    { en: 'No: t was moved into u', bn: 'না: t move হয়ে u-তে গেছে' },
+    { en: 'No: a was moved into b', bn: 'না: a move হয়ে b-তে গেছে' },
+  ]}
+  answer={0}
+  why={{ en: 'A tuple of Copy types (i32, char) is itself Copy, so u gets a copy and t stays valid. It prints 10 10 (1, \'x\') (1, \'x\').', bn: 'Copy type (i32, char) দিয়ে বানানো tuple নিজেও Copy, তাই u একটা copy পায় আর t বৈধ থাকে। Print হয় 10 10 (1, \'x\') (1, \'x\')।' }}
+/>
+
+<Quiz
+  q={{ en: 'When exactly is a String\'s heap memory freed?', bn: 'একটা String-এর heap memory ঠিক কখন ছাড়া হয়?' }}
+  options={[
+    { en: 'When a garbage collector notices it is unused', bn: 'যখন garbage collector টের পায় যে এটা অব্যবহৃত' },
+    { en: 'When its current owner goes out of scope', bn: 'যখন তার বর্তমান owner scope-এর বাইরে যায়' },
+    { en: 'When you call free()', bn: 'যখন আপনি free() ডাকেন' },
+  ]}
+  answer={1}
+  why={{ en: 'Rule 3. The compiler inserts the drop at the end of the owner\'s scope. There is no garbage collector and no manual free.', bn: 'নিয়ম ৩। Compiler owner-এর scope-এর শেষে drop বসিয়ে দেয়। কোনো garbage collector নেই, হাতে free-ও নেই।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does a move of a large String cost?', bn: 'বড় একটা String move করতে খরচ কত?' }}
+  options={[
+    { en: 'Copying all the text', bn: 'পুরো লেখাটা copy করা' },
+    { en: 'Copying the 24-byte handle; the text stays where it is', bn: '২৪ byte-এর হাতলটা copy করা; লেখা যেখানে ছিল সেখানেই থাকে' },
+    { en: 'A new heap allocation', bn: 'Heap-এ নতুন একটা allocation' },
+  ]}
+  answer={1}
+  why={{ en: 'A move only transfers responsibility. Copying the text is what .clone() does.', bn: 'Move শুধু দায়িত্ব হস্তান্তর করে। লেখা copy করে .clone()।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Every value has **one owner**; when the owner's scope ends, the value is **dropped** (heap memory freed), exactly once.
+- `let b = a;` and passing `a` to a function **move** ownership for types like `String`; `a` can no longer be used.
+- Simple stack-only types (`i32`, `bool`, `char`, tuples of them…) are **`Copy`**: they are duplicated and the old variable stays valid.
+- `.clone()` makes a real, independent copy of heap data. It is visible on purpose, because it costs something.
+- Returning a value moves ownership **out** of a function.
+- Giving and taking back ownership is clumsy; next you will learn to **borrow**.
+
+</En>
+<Bn>
+
+- প্রতিটা value-র **একজন owner**; owner-এর scope শেষ হলে value **drop** হয় (heap memory ছাড়া পায়), ঠিক একবার।
+- `String`-এর মতো type-এর জন্য `let b = a;` আর function-এ `a` পাঠানো ownership **move** করে; `a` আর ব্যবহার করা যায় না।
+- শুধু-stack-এ-থাকা সাধারণ type (`i32`, `bool`, `char`, এদের tuple…) হলো **`Copy`**: এরা নকল হয় আর পুরোনো variable বৈধ থাকে।
+- `.clone()` heap data-র আসল, স্বাধীন একটা নকল বানায়। ইচ্ছে করেই চোখে পড়ে, কারণ এর খরচ আছে।
+- Value return করলে ownership function থেকে **বেরিয়ে** আসে।
+- Ownership দিয়ে আবার ফেরত নেওয়া ঝামেলার; এরপর শিখবেন **borrow** করা।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** borrowing. You will lend values with `&` and `&mut`, learn the one rule that prevents data races, and finally write functions that read a String without taking it.
+
+</En>
+<Bn>
+
+**পরের lesson:** borrowing। `&` আর `&mut` দিয়ে value ধার দেবেন, data race আটকানোর একমাত্র নিয়মটা শিখবেন, আর অবশেষে এমন function লিখবেন, যা String নিয়ে না নিয়েই পড়তে পারে।
+
+</Bn>
