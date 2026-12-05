@@ -27,7 +27,7 @@ export const mutCode = `fn main() {
     println!("{score} points, {lives} lives");
 }`;
 
-export const lockedCode = `fn main() {
+export const lockedFail = `fn main() {
     let score = 10;
     println!("score = {score}");
     score = 20; // {not allowed|অনুমতি নেই}
@@ -133,7 +133,7 @@ Python বা JavaScript থেকে আসা মানুষদের জন�
 
 <Figure caption={{ en: 'A variable made with plain let cannot be given a new value.', bn: 'শুধু let দিয়ে বানানো variable-এ নতুন value দেওয়া যায় না।' }} hint={{ en: 'The lock icon in the stack means "immutable".', bn: 'Stack-এ তালার চিহ্ন মানে "immutable"।' }}>
 <CodeTrace
-  code={lockedCode}
+  code={lockedFail}
   steps={[
     { line: 2, note: { en: 'let score = 10 creates an immutable variable. The lock means: this name will hold 10 for as long as it exists.', bn: 'let score = 10 একটা immutable variable বানায়। তালার মানে: যতক্ষণ এই নাম আছে, ততক্ষণ এটা 10-ই থাকবে।' }, stack: [{ fn: 'main', vars: [{ name: 'score', type: 'i32', value: '10', state: 'new' }] }] },
     { line: 3, note: { en: 'Reading the value is always fine.', bn: 'Value পড়ায় কোনো বাধা নেই।' }, print: 'score = 10\n' },

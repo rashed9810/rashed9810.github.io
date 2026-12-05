@@ -1,0 +1,592 @@
+---
+title: 'Functions, statements and expressions'
+titleBn: 'Function, statement আর expression'
+summary: 'Split a program into named, reusable pieces. Learn parameters and return values, watch the call stack grow and shrink, and meet the idea that makes Rust read differently: almost everything is an expression that produces a value.'
+summaryBn: 'Program-কে নাম দেওয়া, বারবার ব্যবহারযোগ্য টুকরোয় ভাগ করা। Parameter আর return value শিখুন, call stack কীভাবে বাড়ে-কমে দেখুন, আর সেই ভাবনার সাথে পরিচিত হন যেটা Rust-কে অন্যরকম করে পড়ায়: প্রায় সবকিছুই একটা expression, যা একটা value তৈরি করে।'
+description: 'Rust functions for beginners in English and Bangla: parameters, return values, the call stack, statements versus expressions, blocks as values and the missing-semicolon rule, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const callCode = `fn area(width: u32, height: u32) -> u32 {
+    let a = width * height;
+    a // {no semicolon: this is the result|semicolon নেই: এটাই ফল}
+}
+
+fn main() {
+    let room = area(4, 5);
+    println!("Room: {room} m²");
+}`;
+
+export const semiFail = `fn add(a: i32, b: i32) -> i32 {
+    a + b; // {the semicolon throws the value away|semicolon value-টা ফেলে দেয়}
+}
+
+fn main() {
+    println!("{}", add(1, 2));
+}`;
+
+export const quizBlock = `fn main() {
+    let x = {
+        let a = 2;
+        let b = 3;
+        a * b + 1
+    };
+    println!("{x}");
+}`;
+
+export const quizCalls = `fn double(n: i32) -> i32 {
+    n * 2
+}
+
+fn main() {
+    let n = 5;
+    let m = double(double(n));
+    println!("{n} {m}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- Why we split programs into **functions**, and how to write one with `fn`
+- **Parameters** (inputs, always with types) and **return values** (output, written after `->`)
+- What the **call stack** is: what happens in memory when one function calls another
+- The difference between a **statement** (does something) and an **expression** (produces a value)
+- Why a single semicolon can change what a function returns
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- Program-কে কেন **function**-এ ভাগ করি, আর `fn` দিয়ে কীভাবে একটা লিখতে হয়
+- **Parameter** (input, সবসময় type-সহ) আর **return value** (output, `->`-এর পরে লেখা)
+- **Call stack** কী: এক function আরেকটাকে ডাকলে memory-তে কী ঘটে
+- **Statement** (কিছু একটা করে) আর **expression** (একটা value তৈরি করে)-এর পার্থক্য
+- একটা মাত্র semicolon কীভাবে function-এর return value বদলে দিতে পারে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have already written one function in every program: `main`. You also saw in lesson 3 that a block `{ }` is a scope whose variables disappear at `}`. Today both ideas grow: you will write your own functions, and you will discover that a block can also *produce a value*.
+
+</En>
+<Bn>
+
+প্রতিটা program-এ আপনি এর মধ্যেই একটা function লিখেছেন: `main`। Lesson 3-এ এটাও দেখেছেন যে `{ }` block একটা scope, যার variable `}`-এ গিয়ে উধাও হয়। আজ দুটো ভাবনাই বড় হবে: নিজের function লিখবেন, আর আবিষ্কার করবেন যে একটা block একটা *value-ও তৈরি করতে পারে*।
+
+</Bn>
+</Note>
+
+<H2 id="why" en="Why functions?" bn="Function কেন?" />
+
+<En>
+
+Imagine a program that calculates the area of a room in five different places. You could write `width * height` five times. Then one day you need to add a 10% margin for furniture, and you have to find and change all five, and you will probably miss one.
+
+A **function** is a named piece of code you write once and use (**call**) as many times as you like. It gives you three things:
+
+1. **No repetition.** Fix or improve it in one place.
+2. **A name that explains.** `area(4, 5)` says what is happening; `4 * 5` does not.
+3. **Small pieces you can understand and test one at a time.** A 500-line `main` is hard to think about; ten 50-line functions are not.
+
+</En>
+<Bn>
+
+ধরুন একটা program পাঁচ জায়গায় ঘরের ক্ষেত্রফল হিসাব করে। পাঁচবার `width * height` লিখতেই পারেন। তারপর একদিন আসবাবের জন্য ১০% বাড়তি জায়গা যোগ করতে হলো, তখন পাঁচটা জায়গা খুঁজে খুঁজে বদলাতে হবে, আর সম্ভবত একটা বাদ পড়ে যাবে।
+
+**Function** হলো নাম দেওয়া এক টুকরো code, যা একবার লিখে যতবার খুশি ব্যবহার (**call**) করা যায়। এতে তিনটে লাভ:
+
+1. **পুনরাবৃত্তি নেই।** ঠিক বা উন্নত করবেন এক জায়গাতেই।
+2. **নাম নিজেই ব্যাখ্যা।** `area(4, 5)` বলে দেয় কী হচ্ছে; `4 * 5` বলে না।
+3. **ছোট ছোট টুকরো, যা একটা একটা করে বোঝা আর test করা যায়।** ৫০০ লাইনের `main` নিয়ে ভাবা কঠিন; ৫০ লাইনের দশটা function নিয়ে নয়।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A function is like a **recipe card**. The card has a name ("Rice for N people"), a list of what you must bring (the **parameters**: how many people), and it gives you something back at the end (the **return value**: a pot of rice). Anyone can follow the card without knowing how it was invented, and if you improve the recipe, everyone who uses the card gets the better rice.
+
+</En>
+<Bn>
+
+Function হলো একটা **রান্নার রেসিপি কার্ডের** মতো। কার্ডে একটা নাম আছে ("N জনের ভাত"), কী কী আনতে হবে তার তালিকা আছে (**parameter**: কতজন), আর শেষে একটা কিছু ফেরত দেয় (**return value**: এক হাঁড়ি ভাত)। রেসিপিটা কীভাবে আবিষ্কার হলো তা না জেনেও যে কেউ কার্ড দেখে রাঁধতে পারে, আর আপনি রেসিপি উন্নত করলে কার্ড ব্যবহার করা সবাই ভালো ভাত পায়।
+
+</Bn>
+</Note>
+
+<H2 id="anatomy" en="The parts of a function" bn="একটা function-এর অংশগুলো" />
+
+```rust
+fn area(width: u32, height: u32) -> u32 {
+    width * height
+}
+```
+
+<En>
+
+- `fn` starts a function. `area` is its name, in `snake_case`.
+- `(width: u32, height: u32)` are the **parameters**. Each one has a name **and a type**. Rust never guesses parameter types, even though it guesses types for `let`.
+- `-> u32` is the **return type**: this function hands back a `u32`. A function with no `->` returns nothing (strictly, it returns `()`, the unit value from lesson 4).
+- The **body** is in `{ }`. Its **last line has no semicolon**, and that value is what the function returns.
+
+You call it by name with **arguments** (the actual values) in brackets: `area(4, 5)`. The order matters: `4` goes into `width` and `5` into `height`.
+
+</En>
+<Bn>
+
+- `fn` দিয়ে function শুরু। `area` তার নাম, `snake_case`-এ।
+- `(width: u32, height: u32)` হলো **parameter**। প্রত্যেকটার একটা নাম **আর একটা type** আছে। `let`-এর type Rust আন্দাজ করলেও parameter-এর type কখনো আন্দাজ করে না।
+- `-> u32` হলো **return type**: এই function একটা `u32` ফেরত দেয়। `->` না থাকলে function কিছু ফেরত দেয় না (সঠিকভাবে বললে, `()` ফেরত দেয়, lesson 4-এর সেই unit value)।
+- **Body** থাকে `{ }`-এর ভেতরে। এর **শেষ লাইনে semicolon নেই**, আর সেই value-টাই function ফেরত দেয়।
+
+Call করবেন নাম ধরে, বন্ধনীতে **argument** (আসল value) দিয়ে: `area(4, 5)`। ক্রম জরুরি: `4` যায় `width`-এ, `5` যায় `height`-এ।
+
+</Bn>
+
+<Note kind="why">
+<En>
+
+Why must parameter types be written out? Because a function's first line is a **contract** that other code relies on. If Rust inferred parameter types from how you happen to call the function, changing one call somewhere could silently change the function's meaning everywhere. Writing types at the boundary keeps each function understandable on its own, and lets the compiler give precise errors.
+
+</En>
+<Bn>
+
+Parameter-এর type লিখতেই হবে কেন? কারণ function-এর প্রথম লাইনটা একটা **চুক্তি**, যার ওপর অন্য code নির্ভর করে। আপনি কোথায় কীভাবে call করছেন দেখে Rust যদি parameter type আন্দাজ করত, তাহলে কোথাও একটা call বদলালেই চুপচাপ সব জায়গায় function-এর মানে বদলে যেত। সীমানায় type লিখে রাখলে প্রতিটা function আলাদাভাবে বোঝা যায়, আর compiler নির্দিষ্ট করে error দিতে পারে।
+
+</Bn>
+</Note>
+
+<H2 id="call-stack" en="What happens when you call a function" bn="Function call করলে কী ঘটে" />
+
+<En>
+
+Every running function gets its own little area of memory on the **stack**, called a **frame**. The frame holds that function's parameters and local variables. When a function is called, a new frame is placed **on top**. When it returns, its frame is removed, and the caller continues exactly where it left off. Step through it:
+
+</En>
+<Bn>
+
+প্রতিটা চলমান function stack-এ নিজের ছোট্ট একটা জায়গা পায়, যার নাম **frame**। Frame-এ থাকে সেই function-এর parameter আর local variable। কোনো function call হলে একটা নতুন frame বসে **সবার ওপরে**। Function ফেরত গেলে তার frame সরিয়ে ফেলা হয়, আর যে ডেকেছিল সে ঠিক যেখানে থেমেছিল সেখান থেকে চলতে থাকে। ধাপে ধাপে দেখুন:
+
+</Bn>
+
+<Figure caption={{ en: 'A call pushes a new frame on the stack; returning pops it and hands back one value.', bn: 'Call করলে stack-এ নতুন frame বসে; ফেরত গেলে সেটা সরে যায় আর একটা value হাতে দিয়ে যায়।' }} hint={{ en: 'Watch the frame for area() appear on top and then vanish.', bn: 'area()-এর frame কীভাবে ওপরে আসে আর তারপর মিলিয়ে যায়, খেয়াল করুন।' }}>
+<CodeTrace
+  code={callCode}
+  steps={[
+    { line: 6, note: { en: 'The program starts in main. Its frame is the only one on the stack.', bn: 'Program শুরু হয় main-এ। Stack-এ এখন শুধু তার frame।' }, stack: [{ fn: 'main', vars: [] }] },
+    { line: 7, title: { en: 'Calling area(4, 5)', bn: 'area(4, 5) call' }, note: { en: 'To work out the right side, main must call area. main pauses on this line and remembers where it was.', bn: 'ডানদিক হিসাব করতে main-কে area call করতে হবে। main এই লাইনে থেমে মনে রাখে কোথায় ছিল।' }, stack: [{ fn: 'main', vars: [{ name: 'room', value: '?', type: 'u32', tag: { en: 'waiting for area()', bn: 'area()-এর অপেক্ষায়' } }] }] },
+    { line: 1, title: { en: 'A new frame', bn: 'নতুন frame' }, note: { en: 'A frame for area is pushed on top. The arguments are copied into the parameters: width = 4, height = 5.', bn: 'area-র জন্য একটা frame ওপরে বসল। Argument-গুলো parameter-এ copy হলো: width = 4, height = 5।' }, stack: [{ fn: 'main', vars: [{ name: 'room', value: '?', type: 'u32' }] }, { fn: 'area', vars: [{ name: 'width', type: 'u32', value: '4', state: 'new' }, { name: 'height', type: 'u32', value: '5', state: 'new' }] }] },
+    { line: 2, note: { en: 'A local variable a = 4 * 5 = 20 lives in area\'s frame. main cannot see it.', bn: 'Local variable a = 4 * 5 = 20 থাকে area-র frame-এ। main এটা দেখতে পায় না।' }, stack: [{ fn: 'main', vars: [{ name: 'room', value: '?', type: 'u32' }] }, { fn: 'area', vars: [{ name: 'width', type: 'u32', value: '4' }, { name: 'height', type: 'u32', value: '5' }, { name: 'a', type: 'u32', value: '20', state: 'new' }] }] },
+    { line: 3, tone: 'ok', title: { en: 'The result', bn: 'ফলাফল' }, note: { en: 'The last line, a, has no semicolon, so its value (20) is the value of the whole function body. That is what area returns.', bn: 'শেষ লাইন a-তে semicolon নেই, তাই তার value (20) পুরো body-র value। area এটাই ফেরত দেয়।' } },
+    { line: 7, title: { en: 'Back in main', bn: 'আবার main-এ' }, note: { en: 'area\'s frame is removed, with width, height and a. Only the returned 20 survives, and it is stored in room.', bn: 'area-র frame সরে গেল, সাথে width, height আর a-ও। শুধু ফেরত আসা 20 টিকে রইল, আর সেটা জমা হলো room-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'room', type: 'u32', value: '20', state: 'changed' }] }] },
+    { line: 8, note: { en: 'main continues with the next line.', bn: 'main পরের লাইনে চলে যায়।' }, print: 'Room: 20 m²\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="analogy">
+<En>
+
+The call stack works like a pile of **sticky notes on your desk**. You are writing a letter (main) and need to look up an address. You put a note on top: "find address". While doing that you need a phone number, so another note goes on top. You always work on the top note. When it is done, you throw it away and return to the note below, exactly where you left off. That is why it is called a **stack**: last on, first off.
+
+</En>
+<Bn>
+
+Call stack কাজ করে **টেবিলে রাখা চিরকুটের স্তূপের** মতো। আপনি একটা চিঠি লিখছেন (main), একটা ঠিকানা খুঁজতে হবে। ওপরে একটা চিরকুট রাখলেন: "ঠিকানা খোঁজো"। সেটা করতে গিয়ে একটা ফোন নম্বর লাগল, তাই আরেকটা চিরকুট আরও ওপরে। আপনি সবসময় সবার ওপরের চিরকুট নিয়েই কাজ করেন। শেষ হলে সেটা ফেলে দিয়ে নিচেরটায় ফেরেন, ঠিক যেখানে থেমেছিলেন। তাই নাম **stack**: শেষে যেটা ওঠে, আগে সেটাই নামে।
+
+</Bn>
+</Note>
+
+<H2 id="expressions" en="Statements and expressions" bn="Statement আর expression" />
+
+<En>
+
+This is the most important idea in this lesson, and it explains why `a` on its own line could be the return value.
+
+- An **expression** is code that **produces a value**: `5`, `width * height`, `area(4, 5)`, `x > 3`.
+- A **statement** is code that **does something and produces no value**: `let room = 20;` is a statement. So is any expression followed by a semicolon.
+
+In Rust, **a block `{ }` is an expression**. Its value is the value of its last expression, the one without a semicolon:
+
+</En>
+<Bn>
+
+এই lesson-এর সবচেয়ে জরুরি ভাবনা এটাই, আর এটাই ব্যাখ্যা করে কেন একা লাইনে থাকা `a` return value হতে পারল।
+
+- **Expression** হলো এমন code যা **একটা value তৈরি করে**: `5`, `width * height`, `area(4, 5)`, `x > 3`।
+- **Statement** হলো এমন code যা **কিছু একটা করে কিন্তু কোনো value তৈরি করে না**: `let room = 20;` একটা statement। যেকোনো expression-এর পরে semicolon দিলেও সেটা statement হয়ে যায়।
+
+Rust-এ **একটা block `{ }` নিজেই একটা expression**। তার value হলো তার শেষ expression-এর value, যেটার পরে semicolon নেই:
+
+</Bn>
+
+```rust
+let total = {
+    let price = 120;
+    let tax = 6;
+    price + tax   // no semicolon: the block's value is 126
+};
+```
+
+<En>
+
+A function body is simply a block, so the same rule decides what a function returns. You *can* write `return a;` to leave a function early, and you will do that inside `if` in the next lesson. But for the final value, idiomatic Rust leaves off both the `return` and the semicolon.
+
+</En>
+<Bn>
+
+Function-এর body-ও আসলে একটা block, তাই function কী ফেরত দেবে সেটাও একই নিয়মে ঠিক হয়। আগেভাগে function থেকে বেরোতে `return a;` লেখা *যায়*, আর পরের lesson-এ `if`-এর ভেতরে সেটা করবেন। কিন্তু শেষ value-র জন্য Rust-এর স্বাভাবিক রীতি হলো `return` আর semicolon, দুটোই বাদ দেওয়া।
+
+</Bn>
+
+<Note kind="model">
+<En>
+
+Read a semicolon as **"…and throw the value away"**. `a + b` means "the sum". `a + b;` means "calculate the sum, and throw it away". Once you see semicolons that way, most return-value errors become obvious.
+
+</En>
+<Bn>
+
+Semicolon-কে পড়ুন **"…আর value-টা ফেলে দাও"** হিসেবে। `a + b` মানে "যোগফল"। `a + b;` মানে "যোগফল হিসাব করো, আর ফেলে দাও"। Semicolon-কে এভাবে দেখতে শিখলে return value-র বেশিরভাগ error এক নজরেই বোঝা যায়।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'One extra semicolon, and the function returns () instead of a number.', bn: 'একটা বাড়তি semicolon, আর function সংখ্যার বদলে () ফেরত দেয়।' }}>
+<CodeTrace
+  code={semiFail}
+  steps={[
+    { line: 1, note: { en: 'The signature promises: add returns an i32.', bn: 'Signature প্রতিশ্রুতি দিচ্ছে: add একটা i32 ফেরত দেবে।' } },
+    { line: 2, tone: 'warn', note: { en: 'a + b; calculates the sum and then throws it away. The body now ends with a statement, so the block\'s value is () (nothing).', bn: 'a + b; যোগফল হিসাব করে তারপর ফেলে দেয়। Body এখন একটা statement দিয়ে শেষ, তাই block-এর value () (কিছুই না)।' } },
+    { line: [1, 2], tone: 'danger', title: { en: 'error[E0308]: mismatched types', bn: 'error[E0308]: mismatched types' }, note: { en: 'The promise (i32) and the reality (()) do not match. The compiler spots the cause and says exactly what to do: remove this semicolon.', bn: 'প্রতিশ্রুতি (i32) আর বাস্তব (()) মিলছে না। Compiler কারণটা ধরে ফেলে, আর ঠিক কী করতে হবে বলে দেয়: এই semicolon সরাও।' }, error: 'error[E0308]: mismatched types\n --> src/main.rs:1:27\n  |\n1 | fn add(a: i32, b: i32) -> i32 {\n  |    ---                    ^^^ expected `i32`, found `()`\n  |    |\n  |    implicitly returns `()` as its body has no tail\n  |    or `return` expression\n2 |     a + b;\n  |          - help: remove this semicolon to return this value' },
+  ]}
+/>
+</Figure>
+
+<Figure caption={{ en: 'Statement or expression?', bn: 'Statement নাকি expression?' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Expression: has a value', bn: 'Expression: value আছে' },
+      tone: 'good',
+      points: ['5', 'x + 1', 'area(4, 5)', '{ let a = 2; a * 3 }', 'if x > 0 { 1 } else { -1 }'],
+    },
+    {
+      title: { en: 'Statement: no value', bn: 'Statement: value নেই' },
+      tone: 'neutral',
+      points: ['let y = 6;', 'x + 1;', 'println!("hi");', { en: 'fn definitions', bn: 'fn সংজ্ঞা' }],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+Because `let` is a statement, you cannot write `let x = (let y = 6);` in Rust (in C you can write `x = y = 6`). There is no value for `x` to receive. This removes a whole class of confusing one-liners.
+
+</En>
+<Bn>
+
+`let` একটা statement বলে Rust-এ `let x = (let y = 6);` লেখা যায় না (C-তে `x = y = 6` লেখা যায়)। `x`-এর হাতে দেওয়ার মতো কোনো value-ই নেই। এতে বিভ্রান্তিকর এক লাইনের কারসাজির পুরো একটা গোষ্ঠী বাদ পড়ে যায়।
+
+</Bn>
+
+<H2 id="more" en="A few more things functions can do" bn="Function আরও যা যা পারে" />
+
+<En>
+
+**No return value.** A function that only does something, like printing, has no `->`:
+
+</En>
+<Bn>
+
+**Return value ছাড়া।** যে function শুধু কিছু একটা করে, যেমন print, তার `->` থাকে না:
+
+</Bn>
+
+```rust
+fn greet(name: &str) {
+    println!("Hello, {name}!");
+}
+```
+
+<En>
+
+(`&str` is the type of text in double quotes; you will understand the `&` in Part 3.)
+
+**Return several values with a tuple.** A function returns exactly one value, but that value can be a tuple from lesson 4:
+
+</En>
+<Bn>
+
+(`&str` হলো double quote-এ লেখা text-এর type; `&`-এর মানে বুঝবেন Part 3-এ।)
+
+**Tuple দিয়ে কয়েকটা value ফেরত দেওয়া।** Function ঠিক একটা value ফেরত দেয়, কিন্তু সেই value-টা lesson 4-এর একটা tuple হতে পারে:
+
+</Bn>
+
+```rust
+fn min_max(a: i32, b: i32) -> (i32, i32) {
+    if a < b { (a, b) } else { (b, a) }
+}
+
+fn main() {
+    let (low, high) = min_max(9, 4);
+    println!("{low} {high}"); // 4 9
+}
+```
+
+<En>
+
+**Order does not matter.** Rust finds functions anywhere in the file, so you can define `area` below `main`. Many people put `main` first, so the story of the program reads from the top.
+
+</En>
+<Bn>
+
+**ক্রম কোনো ব্যাপার না।** Rust file-এর যেকোনো জায়গা থেকে function খুঁজে নেয়, তাই `area` চাইলে `main`-এর নিচেও লিখতে পারেন। অনেকে `main` আগে রাখেন, যাতে উপর থেকে পড়লেই program-এর গল্পটা বোঝা যায়।
+
+</Bn>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake" title={{ en: 'A semicolon on the last line', bn: 'শেষ লাইনে semicolon' }}>
+<En>
+
+The most common function error of all. If you see ``expected `i32`, found `()` ``, look at the last line of the function body. Remove the semicolon, or write `return value;`.
+
+</En>
+<Bn>
+
+Function-এর সবচেয়ে চেনা error। ``expected `i32`, found `()` `` দেখলে function body-র শেষ লাইনে তাকান। Semicolon সরান, অথবা লিখুন `return value;`।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Forgetting a parameter type', bn: 'Parameter-এর type ভুলে যাওয়া' }}>
+<En>
+
+`fn greet(name) { ... }` fails with ``expected one of `:`, `@`, or `|` `` and the help `if this is a parameter name, give it a type`. Every parameter needs `name: Type`.
+
+</En>
+<Bn>
+
+`fn greet(name) { ... }` লিখলে আসে ``expected one of `:`, `@`, or `|` ``, সাথে help: `if this is a parameter name, give it a type`। প্রতিটা parameter-এ লাগবে `name: Type`।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Expecting a function to change your variable', bn: 'ভাবা যে function আপনার variable বদলে দেবে' }}>
+<En>
+
+`fn add_one(n: i32) { n + 1; }` called as `add_one(score)` does nothing to `score`. The function gets its own copy in its own frame. To get a new value out, **return** it: `fn add_one(n: i32) -> i32 { n + 1 }` and `score = add_one(score);`. (Letting a function change your variable directly needs `&mut`, coming in lesson 10.)
+
+</En>
+<Bn>
+
+`fn add_one(n: i32) { n + 1; }` লিখে `add_one(score)` call করলে `score`-এর কিছুই হয় না। Function নিজের frame-এ নিজের একটা copy পায়। নতুন value বের করে আনতে চাইলে **return** করুন: `fn add_one(n: i32) -> i32 { n + 1 }` আর `score = add_one(score);`। (Function সরাসরি আপনার variable বদলাতে চাইলে লাগে `&mut`, আসছে lesson 10-এ।)
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write `fn to_fahrenheit(c: f64) -> f64` using F = C × 9 / 5 + 32. Call it from `main` with 0.0, 37.0 and 100.0 and print the results (32, 98.6, 212).
+
+</En>
+<Bn>
+
+F = C × 9 / 5 + 32 সূত্র দিয়ে `fn to_fahrenheit(c: f64) -> f64` লিখুন। `main` থেকে 0.0, 37.0 আর 100.0 দিয়ে call করে ফল print করুন (32, 98.6, 212)।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn to_fahrenheit(c: f64) -> f64 {
+    c * 9.0 / 5.0 + 32.0
+}
+
+fn main() {
+    println!("{}", to_fahrenheit(0.0));
+    println!("{}", to_fahrenheit(37.0));
+    println!("{}", to_fahrenheit(100.0));
+}
+```
+
+<En>
+
+Notice `9.0` and `5.0`: with `f64` you cannot mix in integer literals like `9`.
+
+</En>
+<Bn>
+
+`9.0` আর `5.0` খেয়াল করুন: `f64`-এর সাথে `9`-এর মতো integer literal মেশানো যায় না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn is_even(n: i32) -> bool` (hint: the remainder `%` from lesson 4) and `fn describe(n: i32)` that prints, for example, `7 is odd`. For now, choose the word with `let word = if is_even(n) { "even" } else { "odd" };`. (You will learn `if` properly in the next lesson; notice it is an expression too!)
+
+</En>
+<Bn>
+
+`fn is_even(n: i32) -> bool` লিখুন (ইঙ্গিত: lesson 4-এর ভাগশেষ `%`), আর `fn describe(n: i32)`, যা print করবে, যেমন, `7 is odd`। আপাতত শব্দটা বাছুন এভাবে: `let word = if is_even(n) { "even" } else { "odd" };`। (`if` ঠিকঠাক শিখবেন পরের lesson-এ; খেয়াল করুন, এটাও একটা expression!)
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn is_even(n: i32) -> bool {
+    n % 2 == 0
+}
+
+fn describe(n: i32) {
+    let word = if is_even(n) { "even" } else { "odd" };
+    println!("{n} is {word}");
+}
+
+fn main() {
+    describe(7);
+    describe(10);
+}
+```
+
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write `fn bmi(weight_kg: f64, height_m: f64) -> f64` (weight ÷ height²), and `fn stats(a: f64, b: f64) -> (f64, f64)` that returns the sum and the average of two numbers. Use destructuring to print both values in `main`.
+
+</En>
+<Bn>
+
+`fn bmi(weight_kg: f64, height_m: f64) -> f64` লিখুন (ওজন ÷ উচ্চতা²), আর `fn stats(a: f64, b: f64) -> (f64, f64)`, যা দুটো সংখ্যার যোগফল আর গড় ফেরত দেয়। `main`-এ destructuring দিয়ে দুটো value-ই print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn bmi(weight_kg: f64, height_m: f64) -> f64 {
+    weight_kg / (height_m * height_m)
+}
+
+fn stats(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    (sum, sum / 2.0)
+}
+
+fn main() {
+    println!("BMI: {:.1}", bmi(60.0, 1.65)); // 22.0
+    let (sum, avg) = stats(3.0, 8.0);
+    println!("sum {sum}, average {avg}");
+}
+```
+
+<En>
+
+`{:.1}` prints one digit after the decimal point.
+
+</En>
+<Bn>
+
+`{:.1}` দশমিকের পরে একটা অঙ্ক print করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizBlock}
+  options={['6', '7', '()', { en: 'It does not compile', bn: 'Compile হবে না' }]}
+  answer={1}
+  why={{ en: 'The block is an expression. Its last line, a * b + 1, has no semicolon, so x = 2 * 3 + 1 = 7.', bn: 'Block একটা expression। শেষ লাইন a * b + 1-এ semicolon নেই, তাই x = 2 * 3 + 1 = 7।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizCalls}
+  options={['5 10', '20 20', '5 20', '10 20']}
+  answer={2}
+  why={{ en: 'double gets a copy of n; n itself never changes. The inner call gives 10, the outer call doubles that to 20.', bn: 'double পায় n-এর একটা copy; n নিজে বদলায় না। ভেতরের call দেয় 10, বাইরেরটা সেটাকে দ্বিগুণ করে 20।' }}
+/>
+
+<Quiz
+  q={{ en: 'A function ends with the line  total;  and its signature says -> i32. What happens?', bn: 'একটা function শেষ হয়েছে  total;  লাইন দিয়ে, আর signature বলছে -> i32। কী হবে?' }}
+  options={[
+    { en: 'It returns total', bn: 'total ফেরত দেয়' },
+    { en: 'Compile error: expected i32, found ()', bn: 'Compile error: expected i32, found ()' },
+    { en: 'It returns 0', bn: '0 ফেরত দেয়' },
+  ]}
+  answer={1}
+  why={{ en: 'The semicolon turns the last expression into a statement, so the body produces (). Remove the semicolon.', bn: 'Semicolon শেষ expression-টাকে statement বানিয়ে দেয়, তাই body () তৈরি করে। Semicolon সরান।' }}
+/>
+
+<Quiz
+  q={{ en: 'Where do a function\'s parameters and local variables live while it runs?', bn: 'Function চলার সময় তার parameter আর local variable কোথায় থাকে?' }}
+  options={[
+    { en: 'In its own frame on the stack, removed when it returns', bn: 'Stack-এ তার নিজের frame-এ, ফেরত গেলে সরে যায়' },
+    { en: 'In main\'s frame', bn: 'main-এর frame-এ' },
+    { en: 'In a global area shared by all functions', bn: 'সব function-এর ভাগের এক global জায়গায়' },
+  ]}
+  answer={0}
+  why={{ en: 'Each call gets a fresh frame on top of the stack. When the function returns, the frame is popped and only the return value survives.', bn: 'প্রতিটা call stack-এর ওপরে নতুন একটা frame পায়। Function ফেরত গেলে frame সরে যায়, টিকে থাকে শুধু return value।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `fn name(param: Type) -> ReturnType { body }`. Parameter types are always written; that line is a contract.
+- Each call gets its own **frame** on the **stack**; it is removed when the function returns. Only the return value comes back.
+- **Expressions** produce values; **statements** do not. A **block is an expression**: its value is its last line without a semicolon.
+- A semicolon means "…and throw the value away". ``expected X, found `()` `` usually means an extra semicolon.
+- Use `return` only to leave early; let the last expression be the result.
+
+</En>
+<Bn>
+
+- `fn name(param: Type) -> ReturnType { body }`। Parameter-এর type সবসময় লেখা হয়; ওই লাইনটা একটা চুক্তি।
+- প্রতিটা call **stack**-এ নিজের **frame** পায়; function ফেরত গেলে সেটা সরে যায়। ফিরে আসে শুধু return value।
+- **Expression** value তৈরি করে; **statement** করে না। **Block একটা expression**: তার value হলো semicolon-ছাড়া শেষ লাইন।
+- Semicolon মানে "…আর value-টা ফেলে দাও"। ``expected X, found `()` `` দেখলে সাধারণত বুঝবেন একটা বাড়তি semicolon আছে।
+- `return` শুধু আগেভাগে বেরোতে; শেষ expression-টাকেই ফল হতে দিন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** making decisions and repeating work. Since `if` is an expression, it can produce values too, and even loops can hand back a result.
+
+</En>
+<Bn>
+
+**এরপর:** সিদ্ধান্ত নেওয়া আর একই কাজ বারবার করা। `if` যেহেতু একটা expression, এটাও value তৈরি করতে পারে, এমনকি loop-ও একটা ফল হাতে দিতে পারে।
+
+</Bn>

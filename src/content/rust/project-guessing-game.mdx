@@ -1,0 +1,536 @@
+---
+title: 'Project: a number guessing game'
+titleBn: 'Project: সংখ্যা আন্দাজের game'
+summary: 'Build your first real program from scratch: read what the player types, turn it into a number, add a random number crate, compare, and loop until they win. Every new piece is explained as it appears.'
+summaryBn: 'একদম শূন্য থেকে প্রথম আসল program: খেলোয়াড় যা টাইপ করে তা পড়া, সংখ্যায় বদলানো, random সংখ্যার একটা crate যোগ করা, তুলনা করা, আর জেতা পর্যন্ত loop। প্রতিটা নতুন জিনিস যেখানে আসে, সেখানেই বুঝিয়ে বলা।'
+description: 'A beginner Rust project in English and Bangla: a number guessing game with stdin input, String, parse, the rand crate, if comparisons and loop, built step by step with explanations and extension challenges.'
+minutes: 45
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const step1 = `use std::io;
+
+fn main() {
+    println!("Type something:");
+    let mut input = String::new();
+    io::stdin()
+        .read_line(&mut input)
+        .expect("could not read a line");
+    println!("You typed: {input}");
+}`;
+
+export const gameCrate = `use rand::Rng;
+use std::io;
+
+fn main() {
+    println!("Guess the number between 1 and 100!");
+    let secret: u32 = rand::rng().random_range(1..=100);
+    let mut tries = 0;
+
+    loop {
+        println!("Your guess:");
+        let mut input = String::new();
+        io::stdin()
+            .read_line(&mut input)
+            .expect("could not read a line");
+
+        let guess: u32 = match input.trim().parse() {
+            Ok(n) => n,
+            Err(_) => {
+                println!("Please type a whole number.");
+                continue;
+            }
+        };
+        tries += 1;
+
+        if guess < secret {
+            println!("Too small!");
+        } else if guess > secret {
+            println!("Too big!");
+        } else {
+            println!("You got it in {tries} tries!");
+            break;
+        }
+    }
+}`;
+
+<En>
+
+**What you will build**
+
+A game that picks a secret number from 1 to 100. The player types guesses; the game answers "too small" or "too big" until they find it, and then tells them how many tries it took.
+
+**What you will learn on the way**
+
+- Reading a line the player types, with `std::io`
+- Your first growable text type, `String`, and why `.trim()` is needed
+- Turning text into a number with `.parse()`, and handling bad input with a first look at `match`
+- Adding an external **crate** (library) with Cargo, and using it
+- Combining `loop`, `if`, `continue` and `break` into a real program
+
+</En>
+<Bn>
+
+**যা বানাবেন**
+
+একটা game, যেটা ১ থেকে ১০০-র মধ্যে একটা গোপন সংখ্যা বাছে। খেলোয়াড় আন্দাজ টাইপ করে; game বলে "ছোট হয়েছে" বা "বড় হয়েছে", যতক্ষণ না সে খুঁজে পায়। তারপর জানায় কতবার চেষ্টা লাগল।
+
+**পথে যা শিখবেন**
+
+- `std::io` দিয়ে খেলোয়াড়ের টাইপ করা একটা লাইন পড়া
+- প্রথম বাড়তে পারা text type, `String`, আর `.trim()` কেন লাগে
+- `.parse()` দিয়ে লেখাকে সংখ্যায় বদলানো, আর `match`-এর প্রথম ঝলক দিয়ে ভুল input সামলানো
+- Cargo দিয়ে বাইরের একটা **crate** (library) যোগ করে ব্যবহার করা
+- `loop`, `if`, `continue` আর `break` মিলিয়ে একটা আসল program
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+This lesson uses almost everything from Parts 1 and 2: Cargo (lesson 2), `let` and `mut` plus shadowing (lesson 3), `u32` and type annotations for `parse` (lesson 4), and `loop`, `if`, `continue` and `break` (lesson 6). A few new things appear; each gets a short explanation now and a full lesson later.
+
+</En>
+<Bn>
+
+এই lesson-এ Part 1 আর 2-এর প্রায় সবকিছু লাগবে: Cargo (lesson 2), `let`, `mut` আর shadowing (lesson 3), `u32` আর `parse`-এর জন্য type লিখে দেওয়া (lesson 4), আর `loop`, `if`, `continue`, `break` (lesson 6)। কয়েকটা নতুন জিনিসও আসবে; প্রতিটার এখন ছোট্ট ব্যাখ্যা, আর পরে পুরো একটা lesson।
+
+</Bn>
+</Note>
+
+<H2 id="plan" en="Plan before you code" bn="Code-এর আগে পরিকল্পনা" />
+
+<En>
+
+Good programmers describe the program in plain words first. Here is the game's whole logic. Press **Play**.
+
+</En>
+<Bn>
+
+ভালো programmer-রা আগে সহজ কথায় program-টা বর্ণনা করেন। নিচে game-এর পুরো logic। **Play** চাপুন।
+
+</Bn>
+
+<Figure caption={{ en: 'The game loop, in plain words. Steps 3 to 6 repeat until the guess is right.', bn: 'সহজ কথায় game-এর loop। ঠিক আন্দাজ না হওয়া পর্যন্ত ৩ থেকে ৬ নম্বর ধাপ ঘুরতে থাকে।' }}>
+  <StepFlow vertical steps={[
+    { title: { en: 'Pick a secret', bn: 'গোপন সংখ্যা বাছো' }, sub: '1..=100', note: { en: 'Choose a random whole number from 1 to 100 and keep it hidden.', bn: '১ থেকে ১০০-র মধ্যে একটা random পূর্ণ সংখ্যা বেছে লুকিয়ে রাখো।' } },
+    { title: { en: 'Start counting tries', bn: 'চেষ্টা গোনা শুরু' }, sub: 'tries = 0', note: { en: 'A counter that grows with each valid guess.', bn: 'প্রতিটা বৈধ আন্দাজে বাড়বে এমন একটা counter।' } },
+    { title: { en: 'Read a line', bn: 'একটা লাইন পড়ো' }, sub: 'stdin', note: { en: 'Wait for the player to type something and press Enter.', bn: 'খেলোয়াড় কিছু টাইপ করে Enter চাপা পর্যন্ত অপেক্ষা করো।' } },
+    { title: { en: 'Turn it into a number', bn: 'সংখ্যায় বদলাও' }, sub: 'parse', tone: 'warn', note: { en: 'If it is not a whole number, say so and go back to step 3 without counting a try.', bn: 'পূর্ণ সংখ্যা না হলে সেটা জানিয়ে, চেষ্টা না গুনে, ৩ নম্বর ধাপে ফেরো।' } },
+    { title: { en: 'Compare', bn: 'তুলনা করো' }, sub: '< > ==', note: { en: 'Too small? Too big? Say which and go back to step 3.', bn: 'ছোট? বড়? কোনটা বলে ৩ নম্বর ধাপে ফেরো।' } },
+    { title: { en: 'Win!', bn: 'জিতেছ!' }, sub: 'break', tone: 'ok', note: { en: 'Equal: congratulate the player with the number of tries, and leave the loop.', bn: 'সমান: কতবার চেষ্টায় পারল জানিয়ে অভিনন্দন দাও, আর loop থেকে বেরোও।' } },
+  ]} />
+</Figure>
+
+<En>
+
+Create the project:
+
+</En>
+<Bn>
+
+Project বানান:
+
+</Bn>
+
+```bash
+cargo new guessing_game
+cd guessing_game
+```
+
+<H2 id="input" en="Step 1: read what the player types" bn="ধাপ ১: খেলোয়াড়ের টাইপ পড়া" />
+
+<En>
+
+Put this in `src/main.rs` and run it with `cargo run`. Type something and press Enter.
+
+</En>
+<Bn>
+
+এটা `src/main.rs`-এ লিখে `cargo run` দিয়ে চালান। কিছু টাইপ করে Enter চাপুন।
+
+</Bn>
+
+<Figure caption={{ en: 'Reading one line from the keyboard.', bn: 'Keyboard থেকে একটা লাইন পড়া।' }}>
+<CodeTrace
+  code={step1}
+  steps={[
+    { line: 1, title: 'use std::io;', note: { en: 'Rust\'s standard library (std) is organized in modules. use brings the io module into view, so we can write io::stdin() instead of std::io::stdin().', bn: 'Rust-এর standard library (std) module-এ সাজানো। use দিয়ে io module-টা হাতের কাছে আনা হলো, যাতে std::io::stdin()-এর বদলে io::stdin() লেখা যায়।' } },
+    { line: 4, note: { en: 'Ask the player to type.', bn: 'খেলোয়াড়কে টাইপ করতে বলা।' }, print: 'Type something:\n', stack: [{ fn: 'main', vars: [] }] },
+    { line: 5, title: 'String::new()', note: { en: 'A String is growable text. String::new() makes an empty one. It must be mut, because read_line will write into it. (Unlike "Rust", which is fixed text built into the program, a String can change size; Part 3 explains where it lives.)', bn: 'String হলো বাড়তে পারা text। String::new() একটা খালি String বানায়। এটাকে mut হতে হবে, কারণ read_line এতে লিখবে। ("Rust"-এর মতো program-এ বাঁধা স্থির লেখার উল্টো, String-এর মাপ বদলাতে পারে; কোথায় থাকে, সেটা Part 3-এ।)' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: '""', mut: true, state: 'new' }] }] },
+    { line: [6, 7], title: 'read_line(&mut input)', note: { en: 'stdin() is the keyboard input. read_line waits for Enter, then appends the line to input. &mut input means "you may borrow input and change it, then give it back". Borrowing is lesson 10; for now read &mut as "let this function write here".', bn: 'stdin() হলো keyboard-এর input। read_line Enter-এর অপেক্ষা করে, তারপর লাইনটা input-এর শেষে জুড়ে দেয়। &mut input মানে "input ধার নিয়ে বদলাতে পারো, তারপর ফেরত দিও"। Borrowing হলো lesson 10; আপাতত &mut পড়ুন "এই function এখানে লিখতে পারবে" হিসেবে।' }, stack: [{ fn: 'main', vars: [{ name: 'input', type: 'String', value: '"42\\n"', mut: true, state: 'changed' }] }], print: '42\n' },
+    { line: 8, title: '.expect(...)', note: { en: 'Reading can fail (rarely, for example if input is closed). read_line returns a result that says "worked" or "failed". expect means: if it failed, stop the program with this message. Real error handling is Part 5.', bn: 'পড়া ব্যর্থ হতে পারে (কালেভদ্রে, যেমন input বন্ধ হয়ে গেলে)। read_line একটা ফল ফেরত দেয়, যা বলে "হয়েছে" বা "হয়নি"। expect মানে: না হলে এই বার্তা দিয়ে program থামাও। আসল error সামলানো Part 5-এ।' } },
+    { line: 9, tone: 'warn', title: { en: 'Notice the extra line', bn: 'বাড়তি লাইনটা খেয়াল করুন' }, note: { en: 'The output has a blank line after 42. The Enter key is part of what was typed: input is really "42\\n" (\\n means "new line"). This is why we will need .trim().', bn: 'Output-এ 42-এর পরে একটা ফাঁকা লাইন। Enter চাপাটাও টাইপের অংশ: input আসলে "42\\n" (\\n মানে "নতুন লাইন")। এ কারণেই .trim() লাগবে।' }, print: 'You typed: 42\n\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="parse" en="Step 2: turn text into a number" bn="ধাপ ২: লেখাকে সংখ্যায় বদলানো" />
+
+<En>
+
+The player typed the *text* `"42\n"`, not the *number* 42. You cannot compare text with a number (Rust will not mix types, lesson 4). So:
+
+1. `.trim()` removes spaces and the newline from both ends: `"42"`.
+2. `.parse()` tries to read the text as a number. Which kind of number? We say so with the type annotation `let guess: u32`.
+
+Parsing can **fail**: the player might type `abc`. `parse` therefore returns one of two things: `Ok(n)` with the number, or `Err(...)` with the reason. We handle both with `match`:
+
+</En>
+<Bn>
+
+খেলোয়াড় টাইপ করেছে *লেখা* `"42\n"`, *সংখ্যা* 42 নয়। লেখার সাথে সংখ্যার তুলনা হয় না (Rust type মেশায় না, lesson 4)। তাই:
+
+1. `.trim()` দুই প্রান্তের ফাঁকা জায়গা আর নতুন লাইন সরিয়ে দেয়: `"42"`।
+2. `.parse()` লেখাটাকে সংখ্যা হিসেবে পড়ার চেষ্টা করে। কোন ধরনের সংখ্যা? সেটা বলি type annotation `let guess: u32` দিয়ে।
+
+Parse **ব্যর্থ** হতে পারে: খেলোয়াড় হয়তো `abc` টাইপ করল। তাই `parse` দুটোর একটা ফেরত দেয়: সংখ্যাসহ `Ok(n)`, অথবা কারণসহ `Err(...)`। দুটোই সামলাই `match` দিয়ে:
+
+</Bn>
+
+```rust
+let guess: u32 = match input.trim().parse() {
+    Ok(n) => n,               // it worked: guess is the number n
+    Err(_) => {
+        println!("Please type a whole number.");
+        continue;             // skip to the next round of the loop
+    }
+};
+```
+
+<Note kind="model">
+<En>
+
+Read `match` as **"a sorting machine"**: the value drops in at the top, and goes down exactly one chute (an **arm**) whose shape fits. `Ok(n)` fits a success and names the number `n`; `Err(_)` fits a failure (`_` means "I don't need the details"). Rust checks that you handled **every** possible shape, so you cannot forget the failure case. You will master `match` in lesson 15 and `Result` in lesson 16.
+
+</En>
+<Bn>
+
+`match`-কে পড়ুন **"একটা বাছাই যন্ত্র"** হিসেবে: value ওপর দিয়ে পড়ে, আর ঠিক একটা নালা (**arm**) দিয়ে নামে, যার গড়ন মিলে যায়। `Ok(n)` মেলে সফলতার সাথে, আর সংখ্যাটার নাম দেয় `n`; `Err(_)` মেলে ব্যর্থতার সাথে (`_` মানে "খুঁটিনাটি লাগবে না")। Rust যাচাই করে যে আপনি **প্রতিটা** সম্ভাব্য গড়ন সামলেছেন, তাই ব্যর্থতার ঘটনা ভুলে যাওয়ার উপায় নেই। `match` আয়ত্ত করবেন lesson 15-এ, আর `Result` lesson 16-এ।
+
+</Bn>
+</Note>
+
+<En>
+
+Notice the clever reuse: `continue` belongs to the loop around it, and `Ok(n) => n` makes the `match` an expression whose value goes into `guess`. Everything you learned about expressions in lesson 5 is at work here.
+
+</En>
+<Bn>
+
+চতুর পুনর্ব্যবহারটা খেয়াল করুন: `continue` চারপাশের loop-এর, আর `Ok(n) => n` পুরো `match`-কে একটা expression বানায়, যার value যায় `guess`-এ। Lesson 5-এ expression নিয়ে যা যা শিখেছেন, সবই এখানে কাজ করছে।
+
+</Bn>
+
+<H2 id="crate" en="Step 3: add a crate for random numbers" bn="ধাপ ৩: random সংখ্যার জন্য crate যোগ" />
+
+<En>
+
+Rust's standard library is deliberately small. Random numbers come from a **crate** (a package of Rust code) called `rand`, published on [crates.io](https://crates.io), Rust's public library registry. Add it with Cargo:
+
+</En>
+<Bn>
+
+Rust-এর standard library ইচ্ছে করেই ছোট রাখা। Random সংখ্যা আসে `rand` নামের একটা **crate** (Rust code-এর একটা package) থেকে, যা প্রকাশিত আছে [crates.io](https://crates.io)-তে, Rust-এর সবার জন্য খোলা library-ভান্ডারে। Cargo দিয়ে যোগ করুন:
+
+</Bn>
+
+```bash
+cargo add rand@0.9
+```
+
+<En>
+
+Your `Cargo.toml` now has a line under `[dependencies]`: `rand = "0.9"`. The next `cargo build` downloads `rand` and the crates it depends on, compiles them once, and remembers the exact versions in a new file, `Cargo.lock`, so everyone who builds your project gets the same code. (Version rules and `Cargo.lock` are covered in lesson 24.)
+
+We pin version 0.9 here because crates sometimes change how they are used between versions, and this lesson's code is written for 0.9.
+
+</En>
+<Bn>
+
+এখন আপনার `Cargo.toml`-এর `[dependencies]`-এর নিচে একটা লাইন: `rand = "0.9"`। পরের `cargo build` `rand` আর তার দরকারি অন্য crate-গুলো নামায়, একবার compile করে, আর ঠিক কোন version এল তা নতুন একটা file `Cargo.lock`-এ মনে রাখে, যাতে আপনার project যে-ই build করুক, একই code পায়। (Version-এর নিয়ম আর `Cargo.lock` আসছে lesson 24-এ।)
+
+এখানে version 0.9 বেঁধে দিচ্ছি, কারণ এক version থেকে আরেক version-এ crate ব্যবহারের ধরন মাঝে মাঝে বদলায়, আর এই lesson-এর code 0.9-এর জন্য লেখা।
+
+</Bn>
+
+```rust
+use rand::Rng; // brings the random-number methods into view
+
+let secret: u32 = rand::rng().random_range(1..=100);
+```
+
+<En>
+
+`rand::rng()` gives you a random number generator, and `.random_range(1..=100)` picks a number in that range: the same `..=` you used in `for` loops. `use rand::Rng;` is needed because `random_range` is a method from the `Rng` **trait**; traits are lesson 28. If you forget that line, the compiler's `help:` will tell you to add it.
+
+</En>
+<Bn>
+
+`rand::rng()` একটা random সংখ্যা তৈরির যন্ত্র দেয়, আর `.random_range(1..=100)` সেই range থেকে একটা সংখ্যা বাছে: `for` loop-এ ব্যবহার করা সেই একই `..=`। `use rand::Rng;` লাগে কারণ `random_range` হলো `Rng` **trait**-এর একটা method; trait হলো lesson 28। লাইনটা ভুলে গেলে compiler-এর `help:` বলে দেবে যোগ করতে।
+
+</Bn>
+
+<H2 id="game" en="Step 4: the whole game" bn="ধাপ ৪: পুরো game" />
+
+<En>
+
+Now combine everything with a `loop`. Replace `src/main.rs` with this and play with `cargo run`:
+
+</En>
+<Bn>
+
+এবার `loop` দিয়ে সব মিলিয়ে দিন। `src/main.rs`-এর জায়গায় এটা লিখে `cargo run` দিয়ে খেলুন:
+
+</Bn>
+
+<Figure caption={{ en: 'One game, played step by step. The secret here is 37.', bn: 'একটা খেলা, ধাপে ধাপে। এখানে গোপন সংখ্যা 37।' }} hint={{ en: 'The output panel shows what the player typed, too.', bn: 'Output panel-এ খেলোয়াড়ের টাইপও দেখা যাচ্ছে।' }}>
+<CodeTrace
+  code={gameCrate}
+  file="src/main.rs"
+  steps={[
+    { line: 6, note: { en: 'The game picks a secret: 37. The player cannot see it.', bn: 'Game একটা গোপন সংখ্যা বাছল: 37। খেলোয়াড় দেখতে পায় না।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37', state: 'new' }] }], print: 'Guess the number between 1 and 100!\n' },
+    { line: 7, note: { en: 'tries starts at 0 and is mut, because it counts up.', bn: 'tries শুরু 0 থেকে, আর mut, কারণ এটা গুনে গুনে বাড়ে।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '0', mut: true, state: 'new' }] }] },
+    { line: [11, 12, 13, 14], title: { en: 'Round 1: "50"', bn: 'প্রথম পাক: "50"' }, note: { en: 'A fresh empty String each round; the player types 50.', bn: 'প্রতি পাকে একটা নতুন খালি String; খেলোয়াড় টাইপ করল 50।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '0', mut: true }, { name: 'input', type: 'String', value: '"50\\n"', mut: true, state: 'new' }] }], print: 'Your guess:\n50\n' },
+    { line: [16, 17], note: { en: 'trim gives "50", parse succeeds: Ok(50). So guess = 50. Note how guess is a new u32 variable, while input stays text.', bn: 'trim দিল "50", parse সফল: Ok(50)। তাই guess = 50। খেয়াল করুন, guess একটা নতুন u32 variable, আর input লেখাই থেকে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '0', mut: true }, { name: 'input', type: 'String', value: '"50\\n"', mut: true }, { name: 'guess', type: 'u32', value: '50', state: 'new' }] }] },
+    { line: 23, note: { en: 'A valid guess: tries becomes 1.', bn: 'বৈধ আন্দাজ: tries হলো 1।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '1', mut: true, state: 'changed' }, { name: 'input', type: 'String', value: '"50\\n"', mut: true }, { name: 'guess', type: 'u32', value: '50' }] }] },
+    { line: [27, 28], note: { en: '50 < 37? No. 50 > 37? Yes: "Too big!". The loop goes round again; input and guess from this round are dropped.', bn: '50 < 37? না। 50 > 37? হ্যাঁ: "Too big!"। Loop আবার ঘোরে; এই পাকের input আর guess drop হয়ে যায়।' }, print: 'Too big!\n' },
+    { line: [11, 12, 13, 14, 16, 18, 19, 20], tone: 'warn', title: { en: 'Round 2: "abc"', bn: 'দ্বিতীয় পাক: "abc"' }, note: { en: 'The player types abc. parse fails: Err(...). The Err arm prints a message and continue jumps back to the top of the loop. tries is not increased.', bn: 'খেলোয়াড় টাইপ করল abc। parse ব্যর্থ: Err(...)। Err arm একটা বার্তা দেয়, আর continue loop-এর শুরুতে ফেরত পাঠায়। tries বাড়ে না।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '1', mut: true }, { name: 'input', type: 'String', value: '"abc\\n"', mut: true, state: 'new' }] }], print: 'Your guess:\nabc\nPlease type a whole number.\n' },
+    { line: [16, 17, 23, 25, 26], title: { en: 'Round 3: "25"', bn: 'তৃতীয় পাক: "25"' }, note: { en: 'guess = 25, tries = 2. 25 < 37: "Too small!".', bn: 'guess = 25, tries = 2। 25 < 37: "Too small!"।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '2', mut: true, state: 'changed' }, { name: 'input', type: 'String', value: '"25\\n"', mut: true }, { name: 'guess', type: 'u32', value: '25', state: 'new' }] }], print: 'Your guess:\n25\nToo small!\n' },
+    { line: [29, 30, 31], tone: 'ok', title: { en: 'Round 4: "37"', bn: 'চতুর্থ পাক: "37"' }, note: { en: 'guess = 37, tries = 3. Not smaller, not bigger, so the else branch: the player wins, and break ends the loop and the program.', bn: 'guess = 37, tries = 3। ছোটও না, বড়ও না, তাই else শাখা: খেলোয়াড় জিতল, আর break loop আর program দুটোই শেষ করল।' }, stack: [{ fn: 'main', vars: [{ name: 'secret', type: 'u32', value: '37' }, { name: 'tries', type: 'i32', value: '3', mut: true, state: 'changed' }, { name: 'input', type: 'String', value: '"37\\n"', mut: true }, { name: 'guess', type: 'u32', value: '37', state: 'new' }] }], print: 'Your guess:\n37\nYou got it in 3 tries!\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip" title={{ en: 'A strategy that always wins in 7 tries', bn: 'যে কৌশলে ৭ বারের মধ্যে জেতা নিশ্চিত' }}>
+<En>
+
+Always guess the middle of what is left: 50, then 25 or 75, and so on. Each guess cuts the possibilities in half, and 100 → 50 → 25 → 13 → 7 → 4 → 2 → 1 takes at most 7 halvings. This idea is called **binary search**, and it is one of the most useful algorithms in programming.
+
+</En>
+<Bn>
+
+সবসময় যতটুকু বাকি তার মাঝখানটা আন্দাজ করুন: 50, তারপর 25 বা 75, এভাবে। প্রতিটা আন্দাজ সম্ভাবনা অর্ধেক করে দেয়, আর 100 → 50 → 25 → 13 → 7 → 4 → 2 → 1, অর্থাৎ বড়জোর ৭ বার অর্ধেক। এই ভাবনার নাম **binary search**, programming-এর সবচেয়ে কাজের algorithm-গুলোর একটা।
+
+</Bn>
+</Note>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake" title={{ en: 'Forgetting .trim()', bn: '.trim() ভুলে যাওয়া' }}>
+<En>
+
+Without `.trim()`, `"42\n".parse::<u32>()` fails, because `\n` is not a digit. Every guess would be "Please type a whole number." When parsing input that "looks right" fails, suspect invisible characters.
+
+</En>
+<Bn>
+
+`.trim()` ছাড়া `"42\n".parse::<u32>()` ব্যর্থ হয়, কারণ `\n` কোনো অঙ্ক নয়। তখন প্রতিটা আন্দাজেই আসবে "Please type a whole number."। দেখতে ঠিক লাগা input parse করতে গিয়ে ব্যর্থ হলে অদৃশ্য অক্ষর সন্দেহ করুন।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'Creating the String outside the loop', bn: 'Loop-এর বাইরে String বানানো' }}>
+<En>
+
+`read_line` **adds** to the String; it does not replace what is there. If you create `input` once before the loop, the second guess makes it `"50\n25\n"`, which never parses. Create a fresh `String::new()` inside the loop (or call `input.clear()` each round).
+
+</En>
+<Bn>
+
+`read_line` String-এর শেষে **জুড়ে দেয়**; আগেরটা মুছে নতুন বসায় না। Loop-এর আগে একবারই `input` বানালে দ্বিতীয় আন্দাজে সেটা হবে `"50\n25\n"`, যা কখনো parse হবে না। Loop-এর ভেতরে প্রতিবার নতুন `String::new()` বানান (অথবা প্রতি পাকে `input.clear()` ডাকুন)।
+
+</Bn>
+</Note>
+
+<Note kind="mistake" title={{ en: 'A negative guess', bn: 'Negative আন্দাজ' }}>
+<En>
+
+Typing `-5` gives "Please type a whole number." That is correct: `u32` cannot be negative, so `parse` fails. The type you chose is doing validation for you.
+
+</En>
+<Bn>
+
+`-5` টাইপ করলে আসে "Please type a whole number."। এটাই ঠিক: `u32` negative হতে পারে না, তাই `parse` ব্যর্থ। আপনার বাছাই করা type নিজেই যাচাইয়ের কাজ করে দিচ্ছে।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Make it yours" bn="নিজের মতো করে নিন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Reject guesses outside 1 to 100: print "Between 1 and 100, please." and do not count the try.
+
+</En>
+<Bn>
+
+১ থেকে ১০০-র বাইরের আন্দাজ বাতিল করুন: "Between 1 and 100, please." print করুন, আর চেষ্টা গুনবেন না।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+Right after the `match`, before `tries += 1;`, add:
+
+</En>
+<Bn>
+
+`match`-এর ঠিক পরে, `tries += 1;`-এর আগে যোগ করুন:
+
+</Bn>
+
+```rust
+if guess < 1 || guess > 100 {
+    println!("Between 1 and 100, please.");
+    continue;
+}
+```
+
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Give the player only **7 tries**. If they run out, print `Out of tries! It was 37.` (with the real secret) and end the game. Use a `for` loop over `1..=7` instead of `loop`, or keep `loop` and check `tries`.
+
+</En>
+<Bn>
+
+খেলোয়াড়কে মাত্র **৭ বার** সুযোগ দিন। ফুরিয়ে গেলে print করুন `Out of tries! It was 37.` (আসল গোপন সংখ্যাসহ) আর game শেষ করুন। `loop`-এর বদলে `1..=7`-এর ওপর `for` loop ব্যবহার করুন, অথবা `loop` রেখে `tries` যাচাই করুন।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+With `loop`: after the "Too small!" or "Too big!" message, check whether the player has used up their tries. Put this after the whole `if`/`else` chain:
+
+</En>
+<Bn>
+
+`loop` দিয়ে: "Too small!" বা "Too big!" বার্তার পরে দেখুন খেলোয়াড়ের সুযোগ শেষ কি না। পুরো `if`/`else` শেকলের পরে এটা বসান:
+
+</Bn>
+
+```rust
+if tries == 7 {
+    println!("Out of tries! It was {secret}.");
+    break;
+}
+```
+
+<En>
+
+A win already `break`s before reaching this check, so it only fires after a wrong seventh guess.
+
+</En>
+<Bn>
+
+জিতলে তার আগেই `break` হয়ে যায়, তাই এই যাচাই চলে শুধু সপ্তম ভুল আন্দাজের পরে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+After a win, ask `Play again? (y/n)`. If the player types `y`, start a new game with a new secret; otherwise say goodbye. Hint: wrap the whole game in an outer `loop`, and compare the trimmed answer with `== "y"`.
+
+</En>
+<Bn>
+
+জেতার পর জিজ্ঞেস করুন `Play again? (y/n)`। খেলোয়াড় `y` টাইপ করলে নতুন গোপন সংখ্যা দিয়ে নতুন খেলা শুরু করুন; নইলে বিদায় জানান। ইঙ্গিত: পুরো game-টা একটা বাইরের `loop`-এ মুড়ে দিন, আর trim করা উত্তর `== "y"` দিয়ে তুলনা করুন।
+
+</Bn>
+<Reveal kind="hint">
+<En>
+
+Inside the outer loop: pick the secret, set `tries = 0`, run the inner guessing loop (its `break` leaves only the inner loop), then read the answer. `if answer.trim() != "y" { break; }` leaves the outer loop. Labels (`'game:`) also work if you prefer to be explicit.
+
+</En>
+<Bn>
+
+বাইরের loop-এর ভেতরে: গোপন সংখ্যা বাছুন, `tries = 0` করুন, ভেতরের আন্দাজের loop চালান (তার `break` শুধু ভেতরের loop ছাড়ে), তারপর উত্তর পড়ুন। `if answer.trim() != "y" { break; }` বাইরের loop থেকে বের করে। স্পষ্ট রাখতে চাইলে label (`'game:`)-ও চলে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'The player types 42 and presses Enter. What exactly is in input?', bn: 'খেলোয়াড় 42 টাইপ করে Enter চাপল। input-এ ঠিক কী আছে?' }}
+  options={['42', '"42"', '"42\\n"']}
+  answer={2}
+  why={{ en: 'read_line keeps the newline from the Enter key. That is why we call .trim() before .parse().', bn: 'read_line Enter-এর নতুন লাইনটাও রেখে দেয়। তাই .parse()-এর আগে .trim() ডাকি।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why does let guess: u32 = ... need the : u32?', bn: 'let guess: u32 = ...-এ : u32 লাগে কেন?' }}
+  options={[
+    { en: 'parse can produce many number types, and it needs to know which one', bn: 'parse অনেক ধরনের সংখ্যা বানাতে পারে, কোনটা বানাবে তা জানা দরকার' },
+    { en: 'All variables need a type written out', bn: 'সব variable-এর type লিখে দিতে হয়' },
+    { en: 'It makes the program faster', bn: 'এতে program দ্রুত হয়' },
+  ]}
+  answer={0}
+  why={{ en: 'parse is generic: it can produce i32, u8, f64 and more. The annotation tells it which one (lesson 4, "type annotations needed").', bn: 'parse generic: i32, u8, f64 আরও অনেক কিছু বানাতে পারে। Annotation বলে দেয় কোনটা (lesson 4, "type annotations needed")।' }}
+/>
+
+<Quiz
+  q={{ en: 'In the Err(_) arm, what does continue do?', bn: 'Err(_) arm-এ continue কী করে?' }}
+  options={[
+    { en: 'Ends the program', bn: 'Program শেষ করে' },
+    { en: 'Jumps to the next round of the surrounding loop, skipping the rest of this one', bn: 'চারপাশের loop-এর পরের পাকে চলে যায়, এই পাকের বাকিটা বাদ দিয়ে' },
+    { en: 'Tries to parse again', bn: 'আবার parse করার চেষ্টা করে' },
+  ]}
+  answer={1}
+  why={{ en: 'continue belongs to the loop. The rest of the round, including tries += 1, is skipped, and the player is asked again.', bn: 'continue loop-এর জিনিস। পাকের বাকিটা, tries += 1 সহ, বাদ যায়, আর খেলোয়াড়কে আবার জিজ্ঞেস করা হয়।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Plan in plain words first; the code then mirrors the plan.
+- `io::stdin().read_line(&mut s)` appends a line, **including the newline**, to a `String`. Use a fresh `String` each time and `.trim()` before parsing.
+- `.parse()` can fail, so it returns `Ok(value)` or `Err(reason)`; `match` handles both, and Rust makes sure you do.
+- Crates come from crates.io; `cargo add name@version` adds one, and `Cargo.lock` remembers exact versions.
+- You built a real interactive program from the pieces of Parts 1 and 2.
+
+</En>
+<Bn>
+
+- আগে সহজ কথায় পরিকল্পনা; তারপর code সেই পরিকল্পনার প্রতিচ্ছবি।
+- `io::stdin().read_line(&mut s)` একটা লাইন, **নতুন লাইনসহ**, `String`-এর শেষে জোড়ে। প্রতিবার নতুন `String` নিন, আর parse-এর আগে `.trim()`।
+- `.parse()` ব্যর্থ হতে পারে, তাই ফেরত দেয় `Ok(value)` বা `Err(reason)`; `match` দুটোই সামলায়, আর Rust নিশ্চিত করে যে আপনি সামলেছেন।
+- Crate আসে crates.io থেকে; `cargo add name@version` একটা যোগ করে, আর `Cargo.lock` ঠিক কোন version তা মনে রাখে।
+- Part 1 আর 2-এর টুকরো দিয়ে আপনি একটা আসল interactive program বানিয়ে ফেললেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**You finished Part 2!** **Next, Part 3, the heart of Rust:** where values actually live in memory (stack and heap), and the ownership rules that let Rust be safe without a garbage collector. You have already seen hints: why `String` behaves differently from `u32`, and what `&mut` might mean. Now it all comes together.
+
+</En>
+<Bn>
+
+**Part 2 শেষ!** **এরপর Part 3, Rust-এর হৃদয়:** value আসলে memory-র কোথায় থাকে (stack আর heap), আর ownership-এর সেই নিয়মগুলো, যার জোরে Rust garbage collector ছাড়াই নিরাপদ। এর মধ্যেই ইঙ্গিত পেয়েছেন: `String` কেন `u32`-এর চেয়ে আলাদা আচরণ করে, আর `&mut`-এর মানে কী হতে পারে। এবার সব এক জায়গায় মিলবে।
+
+</Bn>
