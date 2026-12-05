@@ -2,20 +2,23 @@
 // Animated step-by-step flow. Reusable for any process: a pipeline, an
 // algorithm, a request's journey. Steps light up one by one, the line between
 // them carries a moving dot, and the note box explains the current step.
+// Every text can be a string or { en, bn }.
 //
 //   <StepFlow lanes={[
 //     { label: 'Offline', steps: [
-//       { title: 'Load', sub: 'PDF, web', note: 'কেন এই ধাপ…' },
+//       { title: 'Load', sub: { en: 'PDF, web', bn: 'PDF, ওয়েব' }, note: { en: 'Why…', bn: 'কেন…' } },
 //       { title: 'Chunk', note: '…', tone: 'ok' },
 //     ]},
 //   ]} />
 //
 // Or pass `steps={[...]}` for a single row. Tones: signal (default), ok, warn, danger, muted.
 import FigControls from './FigControls.astro';
+import Tx from './Tx.astro';
+import { bnDigits, type Text } from './i18n';
 
 type Tone = 'signal' | 'ok' | 'warn' | 'danger' | 'muted';
-type Step = { title: string; sub?: string; note?: string; tone?: Tone };
-type Lane = { label?: string; steps: Step[] };
+type Step = { title: Text; sub?: Text; note?: Text; tone?: Tone };
+type Lane = { label?: Text; steps: Step[] };
 
 interface Props {
   lanes?: Lane[];
@@ -25,28 +28,26 @@ interface Props {
   autoplay?: boolean;
   /** Stack steps vertically even on wide screens (good for 7+ steps). */
   vertical?: boolean;
-  lang?: 'bn' | 'en';
-  intro?: string;
+  intro?: Text;
 }
-const { lanes: lanesProp, steps, interval = 2300, autoplay = true, vertical = false, lang = 'bn', intro } = Astro.props;
+const { lanes: lanesProp, steps, interval = 2300, autoplay = true, vertical = false, intro } = Astro.props;
 const lanes: Lane[] = lanesProp ?? [{ steps: steps ?? [] }];
-const bn = '০১২৩৪৫৬৭৮৯';
-const num = (n: number) => (lang === 'bn' ? String(n).replace(/\d/g, (d) => bn[+d]) : String(n));
+const first = lanes[0]?.steps[0];
 let n = 0;
 ---
 <div class:list={['sflow', { 'sflow-vertical': vertical }]} data-sflow data-interval={interval} data-autoplay={String(autoplay)}>
   {lanes.map((lane) => (
     <div class="sflow-lane">
-      {lane.label && <p class="sflow-lane-label">{lane.label}</p>}
+      {lane.label && <p class="sflow-lane-label"><Tx t={lane.label} short /></p>}
       <ol class="sflow-steps" style={`--cols:${lane.steps.length}`}>
         {lane.steps.map((s) => {
           n += 1;
           return (
-            <li class="sflow-step" data-tone={s.tone ?? 'signal'} data-title={s.title} data-note={s.note ?? s.sub ?? ''}>
+            <li class="sflow-step" data-tone={s.tone ?? 'signal'} data-title={JSON.stringify(s.title)} data-note={JSON.stringify(s.note ?? s.sub ?? '')}>
               <button type="button">
-                <span class="sflow-n">{num(n)}</span>
-                <span class="sflow-title">{s.title}</span>
-                {s.sub && <span class="sflow-sub">{s.sub}</span>}
+                <span class="sflow-n"><Tx t={{ en: String(n), bn: bnDigits(n) }} short /></span>
+                <span class="sflow-title"><Tx t={s.title} short /></span>
+                {s.sub && <span class="sflow-sub"><Tx t={s.sub} short /></span>}
               </button>
             </li>
           );
@@ -55,14 +56,15 @@ let n = 0;
     </div>
   ))}
   <div class="fig-note" aria-live="polite">
-    <strong data-note-title>{intro ? '' : lanes[0]?.steps[0]?.title}</strong>
-    <span data-note-text>{intro ?? lanes[0]?.steps[0]?.note}</span>
+    <strong data-note-title>{!intro && first && <Tx t={first.title} short />}</strong>
+    <span data-note-text>{intro ? <Tx t={intro} /> : first?.note && <Tx t={first.note} />}</span>
   </div>
-  <FigControls lang={lang} />
+  <FigControls />
 </div>
 
 <script>
   import { stepper } from './player';
+  import { setTx } from './i18n';
 
   document.querySelectorAll<HTMLElement>('[data-sflow]').forEach((root) => {
     const steps = [...root.querySelectorAll<HTMLElement>('.sflow-step')];
@@ -80,8 +82,8 @@ let n = 0;
           s.classList.toggle('is-active', j === i);
           s.querySelector('button')!.setAttribute('aria-current', j === i ? 'step' : 'false');
         });
-        title.textContent = steps[i].dataset.title ?? '';
-        text.textContent = steps[i].dataset.note ?? '';
+        setTx(title, JSON.parse(steps[i].dataset.title!), true);
+        setTx(text, JSON.parse(steps[i].dataset.note!));
       },
     });
     steps.forEach((s, j) => s.querySelector('button')!.addEventListener('click', () => { p.stop(); p.show(j); }));

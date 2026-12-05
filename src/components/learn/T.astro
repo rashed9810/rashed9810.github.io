@@ -1,0 +1,6 @@
+---
+// Inline bilingual text inside a sentence or a <summary>:  <T en="…" bn="…" />
+interface Props { en: string; bn: string }
+const { en, bn } = Astro.props;
+---
+<span class="tx"><span class="l-en" lang="en">{en}</span><span class="l-bn" lang="bn">{bn}</span></span>

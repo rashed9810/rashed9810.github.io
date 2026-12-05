@@ -3,6 +3,7 @@
 // target, drop down a layer when no neighbour is closer, finish on the dense
 // bottom layer. Like highway → main road → lane.
 import FigControls from '../FigControls.astro';
+import Tx from '../Tx.astro';
 
 type N = { id: string; x: number; y: number; level: number };
 const nodes: N[] = [
@@ -30,24 +31,28 @@ l0.forEach((n, i) => {
 
 // The search, step by step. `cur` is "layer-node"; `edge` lights a hop; `drop` a move down.
 const steps = [
-  { cur: '2-a', note: 'শুরু: সবচেয়ে উপরের স্তরে (Layer 2) একটা নির্দিষ্ট entry point থেকে। এখানে node খুব কম — হাইওয়ের মতো।' },
-  { cur: '2-b', edge: '2-a-b', note: 'বড় লাফ: পাশের node-গুলোর মধ্যে যেটা লক্ষ্যের (★) সবচেয়ে কাছে, সেখানে যাও।' },
-  { cur: '2-c', edge: '2-b-c', note: 'আরেক লাফে আরও কাছে। পরের node (ডানদিকের) লক্ষ্য থেকে দূরে, তাই এই স্তরে আর এগোনোর নেই।' },
-  { cur: '1-c', drop: 'c-2', note: 'নিচে নামো: একই node, কিন্তু Layer 1-এ রাস্তা বেশি — বড় রাস্তা।' },
-  { cur: '1-g', edge: '1-c-g', note: 'Layer 1-এ পাশের node দেখে আরও কাছে গেলাম। এর চেয়ে কাছের প্রতিবেশী নেই।' },
-  { cur: '0-g', drop: 'g-1', note: 'আবার নামো: Layer 0-এ সব vector আছে — ঘন গলির মতো।' },
-  { cur: '0-m', edge: '0-g-m', found: true, note: 'গলিতে খুঁজে পেলাম সবচেয়ে কাছের vector! মাত্র কয়েকটা তুলনায় — সবগুলোর সাথে মেলাতে হয়নি। লাখো vector-এ এই পার্থক্যই HNSW-কে দ্রুত করে।' },
+  { cur: '2-a', note: { en: 'Start: at a fixed entry point on the top layer (Layer 2). Very few nodes live here, like a highway with only a few exits.', bn: 'শুরু: সবচেয়ে উপরের layer-এ (Layer 2) একটা নির্দিষ্ট entry point থেকে। এখানে node খুব কম, অনেকটা highway-র মতো।' } },
+  { cur: '2-b', edge: '2-a-b', note: { en: 'Big jump: of the neighbours, move to the one closest to the target (★).', bn: 'বড় লাফ: আশেপাশের node-গুলোর মধ্যে যেটা target-এর (★) সবচেয়ে কাছে, সেখানে চলে যাও।' } },
+  { cur: '2-c', edge: '2-b-c', note: { en: 'Another jump, even closer. The next node is further from the target, so there is nothing more to gain on this layer.', bn: 'আরেক লাফে আরও কাছে। পরের node-টা target থেকে দূরে, তাই এই layer-এ আর এগিয়ে লাভ নেই।' } },
+  { cur: '1-c', drop: 'c-2', note: { en: 'Drop down: same node, but Layer 1 has more connections, like main roads.', bn: 'নিচে নামো: একই node, কিন্তু Layer 1-এ connection বেশি — অনেকটা বড় রাস্তার মতো।' } },
+  { cur: '1-g', edge: '1-c-g', note: { en: 'On Layer 1 a neighbour gets us closer. No neighbour beats it, so we stop here.', bn: 'Layer 1-এ একটা neighbour আরও কাছে নিয়ে গেল। এর চেয়ে কাছের কেউ নেই, তাই এখানেই থামি।' } },
+  { cur: '0-g', drop: 'g-1', note: { en: 'Drop again: Layer 0 holds every vector, like the small lanes of a neighbourhood.', bn: 'আবার নামো: Layer 0-এ সব vector আছে, পাড়ার ছোট গলির মতো।' } },
+  { cur: '0-m', edge: '0-g-m', found: true, note: { en: 'Found the nearest vector in the lanes, after only a handful of comparisons instead of checking every vector. With millions of vectors, that difference is what makes HNSW fast.', bn: 'গলিতে খুঁজে পেলাম সবচেয়ে কাছের vector, মাত্র কয়েকটা comparison-এ — সবগুলোর সাথে মেলাতে হয়নি। লাখো vector-এ এই পার্থক্যটাই HNSW-কে fast করে।' } },
 ];
 // Extra hop edge used by the last step if missing from the generated L0 edges.
 if (!edges[0].some(([p, q]) => (p === 'g' && q === 'm') || (p === 'm' && q === 'g'))) edges[0].push(['g', 'm']);
-const labels = ['Layer 0 · সব vector (গলি)', 'Layer 1 · কিছু vector (বড় রাস্তা)', 'Layer 2 · অল্প vector (হাইওয়ে)'];
+const labels = [
+  { en: 'Layer 0 · every vector (lanes)', bn: 'Layer 0 · সব vector (গলি)' },
+  { en: 'Layer 1 · some vectors (main roads)', bn: 'Layer 1 · কিছু vector (বড় রাস্তা)' },
+  { en: 'Layer 2 · a few vectors (highway)', bn: 'Layer 2 · অল্প vector (highway)' },
+];
 ---
 <div class="hn" data-hn data-steps={JSON.stringify(steps)}>
-  <svg class="hn-svg" viewBox={`0 0 ${W} ${TOP * 2 + 3 * BAND + 2 * GAP}`} role="img" aria-label="HNSW-এর তিন স্তরে খোঁজা">
+  <svg class="hn-svg" viewBox={`0 0 ${W} ${TOP * 2 + 3 * BAND + 2 * GAP}`} role="img" aria-label="Searching the three layers of an HNSW graph">
     {[2, 1, 0].map((layer) => (
       <g>
         <rect class="hn-band" x="4" y={bandTop(layer)} width={W - 8} height={BAND} rx="12" />
-        <text class="hn-lab" x="16" y={bandTop(layer) + 16}>{labels[layer]}</text>
+        <text class="hn-lab" x="16" y={bandTop(layer) + 16}><Tx t={labels[layer]} svg /></text>
         {edges[layer].map(([p, q]) => (
           <line class="hn-edge" data-edge={`${layer}-${p}-${q}`} x1={at(p).x} y1={ny(at(p), layer)} x2={at(q).x} y2={ny(at(q), layer)} />
         ))}
@@ -68,14 +73,14 @@ const labels = ['Layer 0 · সব vector (গলি)', 'Layer 1 · কিছু
       <path d="M0-8 2.3-2.5 8-2.5 3.4 1 5.1 6.5 0 3.1-5.1 6.5-3.4 1-8-2.5-2.3-2.5Z" />
     </g>
   </svg>
-  <div class="fig-note" aria-live="polite"><span data-note>{steps[0].note}</span> <span class="hn-count" data-count></span></div>
+  <div class="fig-note" aria-live="polite"><span data-note><Tx t={steps[0].note} /></span> <span class="hn-count" data-count></span></div>
   <FigControls />
 </div>
 
 <script>
   import { stepper } from '../player';
-  type Step = { cur: string; edge?: string; drop?: string; found?: boolean; note: string };
-  const bn = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[+d]);
+  import { setTx, bnDigits, type Text } from '../i18n';
+  type Step = { cur: string; edge?: string; drop?: string; found?: boolean; note: Text };
 
   document.querySelectorAll<HTMLElement>('[data-hn]').forEach((root) => {
     const steps: Step[] = JSON.parse(root.dataset.steps!);
@@ -106,8 +111,11 @@ const labels = ['Layer 0 · সব vector (গলি)', 'Layer 1 · কিছু
           if (s.found && j === i) root.querySelector(`[data-node="${s.cur}"]`)?.classList.add('is-found');
         });
         root.querySelector('[data-node="2-a"]')?.classList.add(i === 0 ? 'is-cur' : 'is-seen');
-        note.textContent = steps[i].note;
-        count.textContent = `তুলনা হয়েছে ≈ ${bn(compared + 1)}টা · সবগুলোর সাথে মেলালে ${bn(total)}টা`;
+        setTx(note, steps[i].note);
+        setTx(count, {
+          en: `Comparisons so far ≈ ${compared + 1} · checking every vector: ${total}`,
+          bn: `Comparison হয়েছে ≈ ${bnDigits(compared + 1)}টা · সবগুলোর সাথে মেলালে ${bnDigits(total)}টা`,
+        }, true);
       },
     });
   });

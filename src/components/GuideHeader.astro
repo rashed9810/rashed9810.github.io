@@ -1,14 +1,18 @@
 ---
 // Slim top bar for pages outside the home page (the guides).
 import Icon from './Icon.astro';
+import LangSwitch from './learn/LangSwitch.astro';
 import { site } from '../data/site';
+interface Props { langSwitch?: boolean }
+const { langSwitch = false } = Astro.props;
 ---
 <header id="top" class="sticky top-0 z-50 border-b border-rule bg-night/85 backdrop-blur-md">
   <nav class="wrap flex h-14 items-center justify-between gap-4" aria-label="Main">
-    <a href="/" class="font-serif text-lg font-semibold tracking-tight text-ink">{site.shortName}</a>
-    <div class="flex items-center gap-1 text-[0.95rem]">
-      <a href="/learn/" class="rounded-full px-3 py-1.5 text-muted transition-colors hover:text-ink">All guides</a>
-      <a href="/#learn" class="btn !min-h-9 !py-1.5 !text-sm"><Icon name="arrow-left" size={15} /> Home</a>
+    <a href="/" class:list={['font-serif text-lg font-semibold tracking-tight text-ink', { 'hidden sm:inline': langSwitch }]}>{site.shortName}</a>
+    <div class="ml-auto flex items-center gap-1 text-[0.95rem]">
+      {langSwitch && <LangSwitch />}
+      <a href="/learn/" class:list={['rounded-full px-3 py-1.5 text-muted transition-colors hover:text-ink', { 'hidden md:inline-block': langSwitch }]}>All guides</a>
+      <a href="/#learn" class:list={['btn !min-h-9 !py-1.5 !text-sm', { '!px-2.5 sm:!px-4': langSwitch }]} aria-label="Home"><Icon name="arrow-left" size={15} /> <span class:list={{ 'hidden sm:inline': langSwitch }}>Home</span></a>
     </div>
   </nav>
 </header>

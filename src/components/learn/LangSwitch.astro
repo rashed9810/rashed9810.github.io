@@ -1,0 +1,60 @@
+---
+// English / বাংলা / Both switch for bilingual guides. The choice is stored per
+// reader and applied to <html data-lang>; Base.astro sets it before paint.
+---
+<div class="lang-switch" role="radiogroup" aria-label="Language / ভাষা" data-lang-switch>
+  <button type="button" role="radio" data-set-lang="en" aria-checked="true">English</button>
+  <button type="button" role="radio" data-set-lang="bn" aria-checked="false" lang="bn">বাংলা</button>
+  <button type="button" role="radio" data-set-lang="both" aria-checked="false">Both <span lang="bn">· দুটোই</span></button>
+</div>
+
+<script>
+  import { STORAGE_KEY, getLang, type Lang } from './i18n';
+
+  const sync = () => {
+    const l = getLang();
+    document.querySelectorAll<HTMLButtonElement>('[data-set-lang]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.setLang === l)));
+  };
+  document.querySelectorAll<HTMLButtonElement>('[data-set-lang]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const l = b.dataset.setLang as Lang;
+      // Keep the reader's place: remember what is at the top of the screen.
+      const anchor = [...document.querySelectorAll<HTMLElement>('.guide h2, .guide h3, .fig')].find((el) => el.getBoundingClientRect().top > 60);
+      const before = anchor?.getBoundingClientRect().top ?? 0;
+      document.documentElement.dataset.lang = l;
+      try { localStorage.setItem(STORAGE_KEY, l); } catch {}
+      document.dispatchEvent(new CustomEvent('guide-lang', { detail: l }));
+      sync();
+      if (anchor) window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+    }),
+  );
+  sync();
+</script>
+
+<style>
+  .lang-switch {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--color-rule-strong);
+    background: rgb(255 255 255 / 0.03);
+  }
+  .lang-switch button {
+    min-height: 2rem;
+    padding: 0.2rem 0.8rem;
+    border-radius: 999px;
+    font-size: 0.86rem;
+    font-weight: 560;
+    color: var(--color-muted);
+    cursor: pointer;
+    transition: background-color 0.2s, color 0.2s;
+    white-space: nowrap;
+  }
+  .lang-switch button:hover { color: var(--color-ink); }
+  .lang-switch button[aria-checked='true'] { color: #06202a; background: var(--color-signal); }
+  @media (max-width: 480px) {
+    .lang-switch button { padding-inline: 0.6rem; }
+    .lang-switch button span { display: none; }
+  }
+</style>

@@ -1,60 +1,87 @@
 ---
 // Interactive yes/no decision tree. The reader answers one question at a
-// time and lands on a recommendation; "পুরো গাছ" shows every branch at once.
+// time and lands on a recommendation; "Show the whole tree" lists every
+// branch at once. Text can be a string or { en, bn }.
 //
 //   <DecisionTree start="size" nodes={{
-//     size: { q: 'ডেটা কি ছোট?', yes: 'prompt', no: 'rag' },
-//     prompt: { answer: 'সব prompt-এ দিন', tone: 'ok', detail: '…' },
+//     size: { q: { en: 'Is the data small?', bn: 'ডেটা কি ছোট?' }, yes: 'prompt', no: 'rag' },
+//     prompt: { answer: 'Put it all in the prompt', tone: 'ok', detail: '…' },
 //     rag: { answer: 'RAG', tone: 'signal' },
 //   }} />
-type Ask = { q: string; yes: string; no: string; yesLabel?: string; noLabel?: string };
-type Leaf = { answer: string; detail?: string; tone?: 'ok' | 'signal' | 'warn' | 'danger' };
-type Node = Ask | Leaf;
-interface Props { nodes: Record<string, Node>; start: string; lang?: 'bn' | 'en' }
-const { nodes, start, lang = 'bn' } = Astro.props;
-const t = lang === 'bn'
-  ? { yes: 'হ্যাঁ', no: 'না', restart: 'আবার শুরু', all: 'পুরো গাছ একসাথে দেখো', result: 'পরামর্শ' }
-  : { yes: 'Yes', no: 'No', restart: 'Start again', all: 'Show the whole tree', result: 'Recommendation' };
+import Tx from './Tx.astro';
+import type { Text } from './i18n';
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const tree = (id: string, depth = 0): string => {
-  const n = nodes[id];
-  if (!n || depth > 12) return '';
-  if ('answer' in n) return `<div class="dt-leaf" data-tone="${n.tone ?? 'signal'}"><strong>${esc(n.answer)}</strong>${n.detail ? `<span>${esc(n.detail)}</span>` : ''}</div>`;
-  return `<div class="dt-q">${esc(n.q)}</div><ul><li><span class="dt-edge">${esc(n.yesLabel ?? t.yes)}</span>${tree(n.yes, depth + 1)}</li><li><span class="dt-edge">${esc(n.noLabel ?? t.no)}</span>${tree(n.no, depth + 1)}</li></ul>`;
+type Ask = { q: Text; yes: string; no: string; yesLabel?: Text; noLabel?: Text };
+type Leaf = { answer: Text; detail?: Text; tone?: 'ok' | 'signal' | 'warn' | 'danger' };
+type Node = Ask | Leaf;
+interface Props { nodes: Record<string, Node>; start: string }
+const { nodes, start } = Astro.props;
+const t = {
+  yes: { en: 'Yes', bn: 'হ্যাঁ' },
+  no: { en: 'No', bn: 'না' },
+  restart: { en: 'Start again', bn: 'আবার শুরু' },
+  all: { en: 'Show the whole tree', bn: 'পুরো গাছ একসাথে দেখো' },
+  result: { en: 'Recommendation', bn: 'পরামর্শ' },
 };
 ---
-<div class="dt" data-dt data-nodes={JSON.stringify(nodes)} data-start={start} data-yes={t.yes} data-no={t.no} data-result={t.result}>
+<div class="dt" data-dt data-nodes={JSON.stringify(nodes)} data-start={start} data-labels={JSON.stringify(t)}>
   <div class="dt-live" hidden>
     <ol class="dt-trail" aria-label="Answers so far"></ol>
     <div class="dt-card" aria-live="polite"></div>
-    <button type="button" class="fig-btn dt-restart" hidden>↺ {t.restart}</button>
+    <button type="button" class="fig-btn dt-restart" hidden>↺ <Tx t={t.restart} short /></button>
   </div>
   <details class="dt-all" open>
-    <summary>{t.all}</summary>
-    <div class="dt-tree" set:html={tree(start)} />
+    <summary><Tx t={t.all} short /></summary>
+    <div class="dt-tree"></div>
   </details>
 </div>
 
 <script>
-  type Node = { q?: string; yes?: string; no?: string; yesLabel?: string; noLabel?: string; answer?: string; detail?: string; tone?: string };
+  import { txNode, type Text } from './i18n';
+  type Node = { q?: Text; yes?: string; no?: string; yesLabel?: Text; noLabel?: Text; answer?: Text; detail?: Text; tone?: string };
+
+  const el = (tag: string, cls: string, t?: Text, short = false) => {
+    const e = document.createElement(tag);
+    e.className = cls;
+    if (t !== undefined) e.append(txNode(t, short));
+    return e;
+  };
 
   document.querySelectorAll<HTMLElement>('[data-dt]').forEach((root) => {
     const nodes: Record<string, Node> = JSON.parse(root.dataset.nodes!);
+    const L = JSON.parse(root.dataset.labels!) as Record<string, Text>;
     const live = root.querySelector<HTMLElement>('.dt-live')!;
     const trail = root.querySelector<HTMLElement>('.dt-trail')!;
     const card = root.querySelector<HTMLElement>('.dt-card')!;
     const restart = root.querySelector<HTMLButtonElement>('.dt-restart')!;
     const all = root.querySelector<HTMLDetailsElement>('.dt-all')!;
+
+    // Whole tree, for reference.
+    const tree = (id: string, depth = 0): DocumentFragment => {
+      const f = document.createDocumentFragment();
+      const n = nodes[id];
+      if (!n || depth > 12) return f;
+      if (n.answer) {
+        const leaf = el('div', 'dt-leaf');
+        leaf.dataset.tone = n.tone ?? 'signal';
+        leaf.append(el('strong', '', n.answer));
+        if (n.detail) leaf.append(el('span', '', n.detail));
+        f.append(leaf);
+        return f;
+      }
+      f.append(el('div', 'dt-q', n.q));
+      const ul = document.createElement('ul');
+      for (const [label, next] of [[n.yesLabel ?? L.yes, n.yes!], [n.noLabel ?? L.no, n.no!]] as [Text, string][]) {
+        const li = document.createElement('li');
+        li.append(el('span', 'dt-edge', label, true), tree(next, depth + 1));
+        ul.append(li);
+      }
+      f.append(ul);
+      return f;
+    };
+    root.querySelector('.dt-tree')!.append(tree(root.dataset.start!));
     live.hidden = false;
     all.open = false;
-
-    const el = (tag: string, cls: string, text?: string) => {
-      const e = document.createElement(tag);
-      e.className = cls;
-      if (text) e.textContent = text;
-      return e;
-    };
 
     const show = (id: string) => {
       const n = nodes[id];
@@ -65,7 +92,7 @@ const tree = (id: string, depth = 0): string => {
       if (n.answer) {
         const leaf = el('div', 'dt-result');
         leaf.dataset.tone = n.tone ?? 'signal';
-        leaf.append(el('span', 'dt-result-label', root.dataset.result), el('strong', '', n.answer));
+        leaf.append(el('span', 'dt-result-label', L.result, true), el('strong', '', n.answer));
         if (n.detail) leaf.append(el('p', '', n.detail));
         card.append(leaf);
         restart.hidden = false;
@@ -74,12 +101,12 @@ const tree = (id: string, depth = 0): string => {
       restart.hidden = trail.children.length === 0;
       card.append(el('p', 'dt-question', n.q));
       const row = el('div', 'dt-choices');
-      for (const [label, next] of [[n.yesLabel ?? root.dataset.yes!, n.yes!], [n.noLabel ?? root.dataset.no!, n.no!]]) {
-        const b = el('button', 'fig-btn dt-choice', label) as HTMLButtonElement;
+      for (const [label, next] of [[n.yesLabel ?? L.yes, n.yes!], [n.noLabel ?? L.no, n.no!]] as [Text, string][]) {
+        const b = el('button', 'fig-btn dt-choice', label, true) as HTMLButtonElement;
         b.type = 'button';
         b.addEventListener('click', () => {
           const li = el('li', '');
-          li.append(el('span', '', n.q!), el('b', '', label));
+          li.append(el('span', '', n.q), el('b', '', label, true));
           trail.append(li);
           show(next);
           (card.querySelector('button') as HTMLButtonElement | null)?.focus({ preventScroll: true });

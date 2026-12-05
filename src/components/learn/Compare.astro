@@ -1,12 +1,14 @@
 ---
 // Side-by-side comparison: two (or three) approaches, each with a short
-// animated flow and the points that matter. Good for "X vs Y" ideas.
+// animated flow and the points that matter. Text can be a string or { en, bn }.
 //
 //   <Compare sides={[
-//     { title: 'Closed-book', tone: 'bad', flow: ['প্রশ্ন', 'মুখস্থ', 'উত্তর?'], points: ['…'] },
-//     { title: 'Open-book (RAG)', tone: 'good', flow: ['প্রশ্ন', 'বই খোঁজা', 'পড়া', 'উত্তর + সূত্র'] },
+//     { title: 'Closed-book', tone: 'bad', flow: ['Question', 'Memory', 'Answer?'], points: ['…'] },
+//     { title: 'Open-book (RAG)', tone: 'good', flow: ['Question', 'Search', 'Read', 'Answer + source'] },
 //   ]} />
-type Side = { title: string; tag?: string; tone?: 'bad' | 'good' | 'neutral'; flow?: string[]; points?: string[] };
+import Tx from './Tx.astro';
+import type { Text } from './i18n';
+type Side = { title: Text; tag?: Text; tone?: 'bad' | 'good' | 'neutral'; flow?: Text[]; points?: Text[] };
 interface Props { sides: Side[] }
 const { sides } = Astro.props;
 const mark = { bad: '✕', good: '✓', neutral: '•' };
@@ -16,16 +18,16 @@ const mark = { bad: '✕', good: '✓', neutral: '•' };
     <div class="cmp-side" data-tone={s.tone ?? 'neutral'}>
       <p class="cmp-head">
         <span class="cmp-mark" aria-hidden="true">{mark[s.tone ?? 'neutral']}</span>
-        <span class="cmp-title">{s.title}</span>
-        {s.tag && <span class="cmp-tag">{s.tag}</span>}
+        <span class="cmp-title"><Tx t={s.title} short /></span>
+        {s.tag && <span class="cmp-tag"><Tx t={s.tag} short /></span>}
       </p>
       {s.flow && (
         <ol class="cmp-flow">
-          {s.flow.map((f, i) => <li style={`--k:${i}`}>{f}</li>)}
+          {s.flow.map((f, i) => <li style={`--k:${i}`}><Tx t={f} short /></li>)}
         </ol>
       )}
       {s.points && (
-        <ul class="cmp-points">{s.points.map((p) => <li>{p}</li>)}</ul>
+        <ul class="cmp-points">{s.points.map((p) => <li><Tx t={p} /></li>)}</ul>
       )}
     </div>
   ))}
