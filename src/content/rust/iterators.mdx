@@ -1,0 +1,537 @@
+---
+title: 'Iterators: map, filter, collect'
+titleBn: 'Iterator: map, filter, collect'
+summary: 'Most loops follow a few patterns: transform each item, keep some, add them up, find one. Iterators name those patterns. Learn how next() works, why iterators are lazy, the adapters (map, filter, enumerate, zip…) and consumers (sum, count, collect, find…), and why the result is as fast as a hand-written loop.'
+summaryBn: 'বেশিরভাগ loop কয়েকটা ধরন মেনে চলে: প্রতিটা জিনিস বদলাও, কিছু রাখো, যোগ করো, একটা খুঁজে বের করো। Iterator এই ধরনগুলোর নাম দেয়। next() কীভাবে কাজ করে, iterator কেন অলস, adapter (map, filter, enumerate, zip…) আর consumer (sum, count, collect, find…), আর ফলাফল কেন হাতে লেখা loop-এর মতোই দ্রুত, শিখবেন।'
+description: 'Rust iterators explained for beginners in English and Bangla: the Iterator trait and next(), iter vs iter_mut vs into_iter, laziness, adapters map, filter, enumerate, zip, take, skip, rev, chain, filter_map, consumers sum, count, min, max, any, all, find, position, fold and collect, with pipeline animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const nextCode = `fn main() {
+    let marks = vec![72, 45, 91];
+    let mut it = marks.iter();
+    println!("{:?}", it.next());
+    println!("{:?}", it.next());
+    println!("{:?}", it.next());
+    println!("{:?}", it.next());
+}`;
+
+export const pipeCode = `fn main() {
+    let marks = vec![72, 30, 91, 38];
+    let total: i32 = marks
+        .iter()
+        .filter(|&&m| m >= 33)
+        .map(|m| m + 5)
+        .sum();
+    println!("{total}");
+}`;
+
+export const quizChain = `fn main() {
+    let v: Vec<i32> = (1..=6)
+        .filter(|n| n % 2 == 1)
+        .map(|n| n * 10)
+        .collect();
+    println!("{:?}", v);
+}`;
+
+export const quizLazy = `fn main() {
+    let v = vec![1, 2, 3];
+    let doubled = v.iter().map(|x| {
+        print!("m{x} ");
+        x * 2
+    });
+    print!("start ");
+    let total: i32 = doubled.sum();
+    println!("= {total}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- What an **iterator** is: something that hands out items one at a time with `next()`
+- `iter()`, `iter_mut()` and `into_iter()`: borrow, borrow mutably, or take ownership
+- Why iterators are **lazy**: nothing happens until something consumes them
+- **Adapters** that build a pipeline: `map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `rev`, `chain`, `filter_map`
+- **Consumers** that produce a result: `sum`, `count`, `min`, `max`, `any`, `all`, `find`, `position`, `fold`, `collect`
+- Why iterator code is as fast as a hand-written loop
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Iterator** কী: এমন কিছু, যা `next()` দিয়ে একটা একটা করে জিনিস দেয়
+- `iter()`, `iter_mut()` আর `into_iter()`: borrow, mutable borrow, নাকি ownership নেওয়া
+- Iterator কেন **অলস**: কেউ খেয়ে না ফেলা পর্যন্ত কিছুই ঘটে না
+- Pipeline বানানো **adapter**: `map`, `filter`, `enumerate`, `zip`, `take`, `skip`, `rev`, `chain`, `filter_map`
+- ফল তৈরি করা **consumer**: `sum`, `count`, `min`, `max`, `any`, `all`, `find`, `position`, `fold`, `collect`
+- Iterator code কেন হাতে লেখা loop-এর মতোই দ্রুত
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+Every `for` loop you have written already used an iterator behind the scenes: `for m in &marks` calls `marks.iter()` and then `next()` again and again. Lesson 21 gave you closures; iterators are where closures shine, because each step of a pipeline takes a small closure saying what to do.
+
+</En>
+<Bn>
+
+আপনার লেখা প্রতিটা `for` loop আড়ালে একটা iterator ব্যবহার করেছে: `for m in &marks` ডাকে `marks.iter()`, তারপর বারবার `next()`। Lesson 21 আপনাকে closure দিয়েছে; closure সবচেয়ে বেশি ঝলমল করে iterator-এ, কারণ pipeline-এর প্রতিটা ধাপ একটা ছোট্ট closure নেয়, যা বলে কী করতে হবে।
+
+</Bn>
+</Note>
+
+<H2 id="next" en="next(): one item at a time" bn="next(): একবারে একটা জিনিস" />
+
+<En>
+
+An iterator is any value with a `next()` method that returns **`Some(item)`** while there are items left and **`None`** when it is finished. That is the whole idea. A `for` loop is just "call `next()` until it says `None`".
+
+</En>
+<Bn>
+
+Iterator হলো `next()` method-ওয়ালা যেকোনো value, যা জিনিস বাকি থাকা পর্যন্ত দেয় **`Some(item)`**, আর শেষ হলে **`None`**। পুরো ধারণা এটুকুই। একটা `for` loop মানে শুধু "`None` না বলা পর্যন্ত `next()` ডাকতে থাকো"।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+An iterator is a **ticket dispenser at a bank**. Each press of the button (`next()`) gives you the next ticket (`Some(item)`). When the roll runs out, pressing gives nothing (`None`). The dispenser remembers where it is, which is why the iterator variable must be `mut`.
+
+</En>
+<Bn>
+
+Iterator হলো **ব্যাংকের টোকেন দেওয়ার যন্ত্র**। প্রতিবার বোতাম চাপলে (`next()`) পরের টোকেনটা পান (`Some(item)`)। রোল ফুরিয়ে গেলে চাপলে কিছুই আসে না (`None`)। যন্ত্রটা মনে রাখে কোথায় আছে, এই কারণেই iterator variable-কে `mut` হতে হয়।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Each next() moves the iterator one step and returns a reference to the item, until None.', bn: 'প্রতিটা next() iterator-কে এক ধাপ এগিয়ে জিনিসটার একটা reference দেয়, None পর্যন্ত।' }}>
+<CodeTrace
+  code={nextCode}
+  steps={[
+    { line: [2, 3], note: { en: 'iter() makes an iterator that borrows marks. It starts before the first item.', bn: 'iter() এমন একটা iterator বানায়, যা marks borrow করে। এটা শুরু হয় প্রথম জিনিসের আগে থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 3', to: 'h1', state: 'borrowed' }, { name: 'it', type: 'Iter<i32>', value: 'at 0', mut: true, ref: 'marks', state: 'new' }] }], heap: [{ id: 'h1', cells: ['72', '45', '91'], state: 'new' }] },
+    { line: 4, note: { en: 'Some(&72), and it moves to position 1.', bn: 'Some(&72), আর এটা ১ নম্বর অবস্থানে সরে যায়।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 3', to: 'h1', state: 'borrowed' }, { name: 'it', type: 'Iter<i32>', value: 'at 1', mut: true, ref: 'marks', state: 'changed' }] }], print: 'Some(72)\n' },
+    { line: 5, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 3', to: 'h1', state: 'borrowed' }, { name: 'it', type: 'Iter<i32>', value: 'at 2', mut: true, ref: 'marks', state: 'changed' }] }], print: 'Some(45)\n', note: { en: 'Next item.', bn: 'পরের জিনিস।' } },
+    { line: 6, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 3', to: 'h1', state: 'borrowed' }, { name: 'it', type: 'Iter<i32>', value: 'at end', mut: true, ref: 'marks', state: 'changed' }] }], print: 'Some(91)\n', note: { en: 'The last item.', bn: 'শেষ জিনিস।' } },
+    { line: 7, tone: 'ok', note: { en: 'Nothing left: None. A for loop stops right here.', bn: 'আর কিছু নেই: None। একটা for loop ঠিক এখানেই থামে।' }, print: 'None\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Three ways to get an iterator from a collection, matching the three loops from lesson 18:
+
+| Call | Items are | Same as |
+|---|---|---|
+| `v.iter()` | `&T` (borrowed) | `for x in &v` |
+| `v.iter_mut()` | `&mut T` | `for x in &mut v` |
+| `v.into_iter()` | `T` (owned; `v` is consumed) | `for x in v` |
+
+Ranges like `1..=10` are iterators too, and so are `s.chars()`, `s.split_whitespace()` and `map.keys()`.
+
+</En>
+<Bn>
+
+একটা collection থেকে iterator পাওয়ার তিনটে উপায়, lesson 18-এর তিনটে loop-এর সাথে মিলিয়ে:
+
+| Call | জিনিসগুলো | একই রকম |
+|---|---|---|
+| `v.iter()` | `&T` (borrow করা) | `for x in &v` |
+| `v.iter_mut()` | `&mut T` | `for x in &mut v` |
+| `v.into_iter()` | `T` (owned; `v` খরচ হয়ে যায়) | `for x in v` |
+
+`1..=10`-এর মতো range-ও iterator, তেমনি `s.chars()`, `s.split_whitespace()` আর `map.keys()`-ও।
+
+</Bn>
+
+<H2 id="pipeline" en="Pipelines: adapters and consumers" bn="Pipeline: adapter আর consumer" />
+
+<En>
+
+The power comes from **chaining**. An **adapter** takes an iterator and returns a new iterator that changes the items somehow. A **consumer** pulls all the items through and produces a final result.
+
+</En>
+<Bn>
+
+ক্ষমতা আসে **জোড়া লাগানো** থেকে। একটা **adapter** একটা iterator নিয়ে নতুন একটা iterator ফেরত দেয়, যা জিনিসগুলো কোনোভাবে বদলায়। একটা **consumer** সব জিনিস টেনে বের করে একটা চূড়ান্ত ফল বানায়।
+
+</Bn>
+
+<Figure caption={{ en: 'A pipeline: items flow left to right, one at a time.', bn: 'একটা pipeline: জিনিস বাঁ থেকে ডানে যায়, একবারে একটা।' }}>
+  <StepFlow steps={[
+    { title: { en: 'Source', bn: 'উৎস' }, sub: 'marks.iter()', note: { en: 'Produces items: &72, &30, &91, &38.', bn: 'জিনিস তৈরি করে: &72, &30, &91, &38।' } },
+    { title: { en: 'Adapter', bn: 'Adapter' }, sub: '.filter(|&&m| m >= 33)', note: { en: 'Lets through only passing marks. 30 is dropped.', bn: 'শুধু পাস করা নম্বর যেতে দেয়। 30 বাদ।' } },
+    { title: { en: 'Adapter', bn: 'Adapter' }, sub: '.map(|m| m + 5)', note: { en: 'Adds 5 grace marks to each.', bn: 'প্রত্যেককে ৫ নম্বর grace দেয়।' } },
+    { title: { en: 'Consumer', bn: 'Consumer' }, sub: '.sum()', tone: 'ok', note: { en: 'Pulls every item through the pipe and adds them up.', bn: 'প্রতিটা জিনিস pipe দিয়ে টেনে এনে যোগ করে।' } },
+  ]} />
+</Figure>
+
+<En>
+
+Watch the order in which things really happen. The consumer **pulls**; each item travels through the whole pipe before the next one starts. No temporary Vec is ever built in between.
+
+</En>
+<Bn>
+
+আসলে কোন ক্রমে কাজ হয়, দেখুন। Consumer **টানে**; প্রতিটা জিনিস পুরো pipe পেরিয়ে যায়, তারপর পরেরটা শুরু হয়। মাঝখানে কখনো কোনো অস্থায়ী Vec তৈরি হয় না।
+
+</Bn>
+
+<Figure caption={{ en: 'sum asks for items one by one. Each item passes filter, then map, then is added.', bn: 'sum একটা একটা করে জিনিস চায়। প্রতিটা জিনিস filter, তারপর map পেরিয়ে যোগ হয়।' }} hint={{ en: 'Follow one mark at a time.', bn: 'একবারে একটা নম্বর অনুসরণ করুন।' }}>
+<CodeTrace
+  code={pipeCode}
+  steps={[
+    { line: [3, 4, 5, 6], title: { en: 'Building, not running', bn: 'বানানো, চালানো নয়' }, note: { en: 'iter, filter and map only wrap each other. No mark has been looked at yet.', bn: 'iter, filter আর map শুধু একে অপরকে মুড়ে নেয়। এখনো কোনো নম্বর দেখাই হয়নি।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 4', to: 'h1', state: 'borrowed' }] }], heap: [{ id: 'h1', cells: ['72', '30', '91', '38'], state: 'new' }] },
+    { line: [7, 5, 6], title: '72', tone: 'ok', note: { en: 'sum pulls. 72 passes the filter, map makes it 77, sum adds it: running total 77.', bn: 'sum টানে। 72 filter পেরোয়, map বানায় 77, sum যোগ করে: চলতি যোগফল 77।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 4', to: 'h1', state: 'borrowed' }, { name: '(sum so far)', type: 'i32', value: '77', state: 'changed' }] }] },
+    { line: [7, 5], title: '30', tone: 'warn', note: { en: '30 fails the filter, so map never sees it. filter immediately asks for the next one.', bn: '30 filter-এ আটকায়, তাই map কখনো তাকে দেখেই না। filter সাথে সাথে পরেরটা চায়।' } },
+    { line: [7, 5, 6], title: '91', tone: 'ok', note: { en: '91 → 96. Total 173.', bn: '91 → 96। যোগফল 173।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 4', to: 'h1', state: 'borrowed' }, { name: '(sum so far)', type: 'i32', value: '173', state: 'changed' }] }] },
+    { line: [7, 5, 6], title: '38', tone: 'ok', note: { en: '38 → 43. Total 216. Then the source returns None and sum finishes.', bn: '38 → 43। যোগফল 216। তারপর উৎস দেয় None, আর sum শেষ করে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 4', to: 'h1' }, { name: 'total', type: 'i32', value: '216', state: 'new' }] }] },
+    { line: 8, print: '216\n', note: { en: 'Done.', bn: 'শেষ।' } },
+  ]}
+/>
+</Figure>
+
+<Note kind="mistake" title={{ en: 'Building a pipeline and never consuming it', bn: 'Pipeline বানিয়ে কখনো খেয়ে না ফেলা' }}>
+<En>
+
+```rust
+v.iter().map(|x| { println!("{x}"); x * 2 }); // prints nothing!
+```
+
+Adapters are **lazy**. Without a consumer, nothing runs, and the compiler warns: `unused Map that must be used`, with the note *"iterators are lazy and do nothing unless consumed"*. If you only want side effects, use a `for` loop.
+
+</En>
+<Bn>
+
+```rust
+v.iter().map(|x| { println!("{x}"); x * 2 }); // কিছুই print করে না!
+```
+
+Adapter **অলস**। Consumer না থাকলে কিছুই চলে না, আর compiler সতর্ক করে: `unused Map that must be used`, সাথে note *"iterators are lazy and do nothing unless consumed"*। শুধু পার্শ্ব-প্রভাব (যেমন print) চাইলে `for` loop ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="toolbox" en="The toolbox" bn="হাতিয়ারের বাক্স" />
+
+<En>
+
+**Adapters** (return a new iterator):
+
+| Adapter | Does | Example on `[3, 1, 4]` |
+|---|---|---|
+| `map(f)` | transform each item | `map(\|x\| x * 10)` → 30, 10, 40 |
+| `filter(p)` | keep items where `p` is true | `filter(\|&&x\| x > 2)` → 3, 4 |
+| `enumerate()` | pair each item with its index | (0, 3), (1, 1), (2, 4) |
+| `zip(other)` | walk two iterators side by side | with `"abc".chars()`: (3,'a'), (1,'b'), (4,'c') |
+| `take(n)` / `skip(n)` | first `n` / all but the first `n` | `take(2)` → 3, 1 |
+| `rev()` | backwards | 4, 1, 3 |
+| `chain(other)` | one after the other | `(1..=3).chain(7..=8)` → 1, 2, 3, 7, 8 |
+| `filter_map(f)` | map, keeping only the `Some` results | `filter_map(\|s\| s.parse().ok())` |
+
+**Consumers** (produce a result):
+
+| Consumer | Returns |
+|---|---|
+| `sum()`, `count()` | a number |
+| `min()`, `max()` | an `Option` (empty → `None`) |
+| `any(p)`, `all(p)` | a `bool` |
+| `find(p)`, `position(p)` | an `Option` with the first match / its index |
+| `fold(start, f)` | combine everything into one value, your way |
+| `collect()` | a collection: `Vec`, `String`, `HashMap`… |
+
+</En>
+<Bn>
+
+**Adapter** (নতুন একটা iterator দেয়):
+
+| Adapter | কী করে | `[3, 1, 4]`-এর ওপর উদাহরণ |
+|---|---|---|
+| `map(f)` | প্রতিটা জিনিস রূপান্তর | `map(\|x\| x * 10)` → 30, 10, 40 |
+| `filter(p)` | যেগুলোতে `p` সত্য সেগুলো রাখে | `filter(\|&&x\| x > 2)` → 3, 4 |
+| `enumerate()` | প্রতিটা জিনিসের সাথে index জোড়ে | (0, 3), (1, 1), (2, 4) |
+| `zip(other)` | দুটো iterator পাশাপাশি চালায় | `"abc".chars()`-এর সাথে: (3,'a'), (1,'b'), (4,'c') |
+| `take(n)` / `skip(n)` | প্রথম `n`টা / প্রথম `n`টা বাদে সব | `take(2)` → 3, 1 |
+| `rev()` | উল্টো দিক থেকে | 4, 1, 3 |
+| `chain(other)` | একটার পর আরেকটা | `(1..=3).chain(7..=8)` → 1, 2, 3, 7, 8 |
+| `filter_map(f)` | map করে, শুধু `Some` ফলগুলো রাখে | `filter_map(\|s\| s.parse().ok())` |
+
+**Consumer** (ফল তৈরি করে):
+
+| Consumer | যা দেয় |
+|---|---|
+| `sum()`, `count()` | একটা সংখ্যা |
+| `min()`, `max()` | একটা `Option` (খালি → `None`) |
+| `any(p)`, `all(p)` | একটা `bool` |
+| `find(p)`, `position(p)` | প্রথম মিল / তার index, `Option`-এ |
+| `fold(start, f)` | সবকিছু মিলিয়ে একটা value, আপনার নিয়মে |
+| `collect()` | একটা collection: `Vec`, `String`, `HashMap`… |
+
+</Bn>
+
+<H2 id="collect" en="collect: choose what to build" bn="collect: কী বানাবেন বেছে নিন" />
+
+<En>
+
+`collect` can build many kinds of collections, so you tell it which, with a type on the variable or the "turbofish" `::<>`:
+
+```rust
+let v: Vec<i32> = (1..=3).collect();                          // [1, 2, 3]
+let s: String = vec!['h', 'i'].into_iter().collect();         // "hi"
+let up = names.iter().map(|n| n.to_uppercase()).collect::<Vec<_>>(); // Vec<String>
+```
+
+One clever trick: collecting an iterator of `Result`s into a `Result<Vec<_>, _>` gives **`Ok(vec)`** if every item was `Ok`, or the **first `Err`**:
+
+```rust
+let all: Result<Vec<i32>, _> = ["1", "2", "x"].iter().map(|s| s.parse::<i32>()).collect();
+// Err(ParseIntError { kind: InvalidDigit })
+```
+
+</En>
+<Bn>
+
+`collect` অনেক রকম collection বানাতে পারে, তাই কোনটা, সেটা বলে দিন, variable-এ type দিয়ে বা "turbofish" `::<>` দিয়ে:
+
+```rust
+let v: Vec<i32> = (1..=3).collect();                          // [1, 2, 3]
+let s: String = vec!['h', 'i'].into_iter().collect();         // "hi"
+let up = names.iter().map(|n| n.to_uppercase()).collect::<Vec<_>>(); // Vec<String>
+```
+
+একটা চতুর কৌশল: `Result`-এর একটা iterator-কে `Result<Vec<_>, _>`-এ collect করলে, প্রতিটা `Ok` হলে পাবেন **`Ok(vec)`**, নইলে **প্রথম `Err`**-টা:
+
+```rust
+let all: Result<Vec<i32>, _> = ["1", "2", "x"].iter().map(|s| s.parse::<i32>()).collect();
+// Err(ParseIntError { kind: InvalidDigit })
+```
+
+</Bn>
+
+<H2 id="fast" en="Loop or iterator? And is it slow?" bn="Loop নাকি iterator? আর এটা কি ধীর?" />
+
+<Figure caption={{ en: 'The same job written two ways.', bn: 'একই কাজ, দুইভাবে লেখা।' }}>
+  <Compare sides={[
+    {
+      title: { en: 'Hand-written loop', bn: 'হাতে লেখা loop' },
+      tone: 'neutral',
+      flow: ['let mut total = 0;', 'for m in &marks {', '  if *m >= 33 { total += m + 5; }', '}'],
+      points: [
+        { en: 'Fine, and sometimes clearer for complex logic', bn: 'ঠিক আছে, জটিল যুক্তিতে কখনো আরও পরিষ্কার' },
+        { en: 'A mutable variable to track', bn: 'নজর রাখতে হয় একটা mutable variable-এ' },
+      ],
+    },
+    {
+      title: { en: 'Iterator chain', bn: 'Iterator শিকল' },
+      tone: 'good',
+      flow: ['marks.iter()', '.filter(|&&m| m >= 33)', '.map(|m| m + 5)', '.sum()'],
+      points: [
+        { en: 'Each step says exactly what it does', bn: 'প্রতিটা ধাপ ঠিক কী করে, সেটা বলে' },
+        { en: 'No mutable state, no index mistakes', bn: 'কোনো mutable অবস্থা নেই, index-এর ভুল নেই' },
+        { en: 'Compiles to the same machine code', bn: 'একই machine code-এ compile হয়' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<En>
+
+Iterators are a **zero-cost abstraction**: the compiler inlines the closures and fuses the steps, so the chain above becomes the same tight loop you would write by hand, often with bounds checks removed. Use whichever reads better. Lesson 49 shows how to measure.
+
+</En>
+<Bn>
+
+Iterator হলো একটা **zero-cost abstraction**: compiler closure-গুলো ভেতরে বসিয়ে দেয় আর ধাপগুলো জুড়ে ফেলে, তাই ওপরের শিকলটা হাতে লেখা loop-এর মতোই আঁটসাঁট loop হয়ে যায়, প্রায়ই bounds check বাদ দিয়েও। যেটা পড়তে ভালো, সেটাই ব্যবহার করুন। কীভাবে মাপবেন, দেখাবে lesson 49।
+
+</Bn>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Using one iterator chain each: (a) the sum of the squares of 1 to 10, (b) how many words in `"rust is fast and safe"` are longer than 3 letters, (c) the largest number in `[4, 9, 2]`.
+
+</En>
+<Bn>
+
+প্রতিটা একটা করে iterator শিকল দিয়ে: (ক) ১ থেকে ১০-এর বর্গের যোগফল, (খ) `"rust is fast and safe"`-এর কতগুলো শব্দ ৩ অক্ষরের চেয়ে লম্বা, (গ) `[4, 9, 2]`-এর সবচেয়ে বড় সংখ্যা।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let a: i32 = (1..=10).map(|n| n * n).sum();
+    let b = "rust is fast and safe".split_whitespace().filter(|w| w.len() > 3).count();
+    let c = [4, 9, 2].iter().max();
+    println!("{a} {b} {:?}", c); // 385 3 Some(9)
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Given `let names = ["Rina", "Karim", "Joya"];` and `let marks = [81, 92, 77];`, use `zip` and `collect` to build a `HashMap<&str, i32>`, then use `iter().max_by_key(…)` on it to find the top student.
+
+</En>
+<Bn>
+
+`let names = ["Rina", "Karim", "Joya"];` আর `let marks = [81, 92, 77];` দেওয়া আছে। `zip` আর `collect` দিয়ে একটা `HashMap<&str, i32>` বানান, তারপর তার ওপর `iter().max_by_key(…)` দিয়ে সেরা ছাত্র খুঁজুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let names = ["Rina", "Karim", "Joya"];
+    let marks = [81, 92, 77];
+    let book: HashMap<&str, i32> = names.into_iter().zip(marks).collect();
+    let top = book.iter().max_by_key(|(_, m)| **m);
+    println!("{:?}", top); // Some(("Karim", 92))
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Rewrite this loop as a single chain. It keeps the numbers from the input that parse, are positive, and prints the doubled values joined with commas.
+
+</En>
+<Bn>
+
+এই loop-টা একটা মাত্র শিকলে আবার লিখুন। এটা ইনপুটের সেই সংখ্যাগুলো রাখে, যেগুলো parse হয় আর ধনাত্মক, আর দ্বিগুণ value-গুলো কমা দিয়ে জুড়ে print করে।
+
+</Bn>
+
+```rust
+fn main() {
+    let input = "4, x, -2, 10, 7";
+    let mut out = Vec::new();
+    for part in input.split(',') {
+        if let Ok(n) = part.trim().parse::<i32>() {
+            if n > 0 {
+                out.push((n * 2).to_string());
+            }
+        }
+    }
+    println!("{}", out.join(", ")); // 8, 20, 14
+}
+```
+
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let input = "4, x, -2, 10, 7";
+    let out: Vec<String> = input
+        .split(',')
+        .filter_map(|p| p.trim().parse::<i32>().ok())
+        .filter(|&n| n > 0)
+        .map(|n| (n * 2).to_string())
+        .collect();
+    println!("{}", out.join(", ")); // 8, 20, 14
+}
+```
+
+<En>
+
+`filter_map` with `.ok()` does the "parse, and skip the failures" step in one go.
+
+</En>
+<Bn>
+
+`.ok()`-সহ `filter_map` এক চালেই "parse করো, আর ব্যর্থগুলো বাদ দাও" ধাপটা সেরে ফেলে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizChain}
+  options={['[10, 30, 50]', '[20, 40, 60]', '[10, 20, 30, 40, 50, 60]']}
+  answer={0}
+  why={{ en: 'filter keeps the odd numbers 1, 3, 5; map multiplies each by 10.', bn: 'filter বিজোড় সংখ্যা 1, 3, 5 রাখে; map প্রত্যেককে 10 দিয়ে গুণ করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizLazy}
+  options={['start m1 m2 m3 = 12', 'm1 m2 m3 start = 12', 'start = 12']}
+  answer={0}
+  why={{ en: 'map is lazy: building doubled runs nothing, so "start" is printed first. Then sum pulls the three items through, running the closure for each.', bn: 'map অলস: doubled বানানোর সময় কিছুই চলে না, তাই আগে print হয় "start"। তারপর sum তিনটে জিনিস টেনে নেয়, প্রত্যেকটার জন্য closure চলে।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does v.iter().max() return for an empty Vec<i32>?', bn: 'খালি একটা Vec<i32>-এর জন্য v.iter().max() কী দেয়?' }}
+  options={['0', 'None', 'It panics']}
+  answer={1}
+  why={{ en: 'An empty list has no maximum, so max returns an Option. That is Option (lesson 14) protecting you again.', bn: 'খালি list-এর কোনো সর্বোচ্চ নেই, তাই max দেয় একটা Option। আবারও Option (lesson 14) আপনাকে রক্ষা করছে।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- An iterator hands out items with `next()`: `Some(item)`… then `None`. `for` loops use one.
+- `iter()` borrows, `iter_mut()` borrows mutably, `into_iter()` takes ownership.
+- **Adapters** (`map`, `filter`, `enumerate`, `zip`, `take`, `rev`, `chain`, `filter_map`) build a lazy pipeline; **consumers** (`sum`, `count`, `max`, `any`, `find`, `fold`, `collect`) run it.
+- Nothing happens until a consumer pulls; items flow through one at a time, with no temporary collections.
+- `collect` needs to know the target type; collecting `Result`s gives `Ok(all)` or the first `Err`.
+- Iterator chains are as fast as hand-written loops.
+
+**Part 6 complete.** You can now store, look up and transform data the way real Rust code does.
+
+</En>
+<Bn>
+
+- Iterator `next()` দিয়ে জিনিস দেয়: `Some(item)`… তারপর `None`। `for` loop এটাই ব্যবহার করে।
+- `iter()` borrow করে, `iter_mut()` mutable ভাবে borrow করে, `into_iter()` ownership নেয়।
+- **Adapter** (`map`, `filter`, `enumerate`, `zip`, `take`, `rev`, `chain`, `filter_map`) অলস একটা pipeline বানায়; **consumer** (`sum`, `count`, `max`, `any`, `find`, `fold`, `collect`) সেটা চালায়।
+- Consumer না টানা পর্যন্ত কিছুই হয় না; জিনিস যায় একটা একটা করে, কোনো অস্থায়ী collection ছাড়াই।
+- `collect`-কে লক্ষ্য type জানাতে হয়; `Result` collect করলে পাবেন `Ok(সব)` বা প্রথম `Err`।
+- Iterator শিকল হাতে লেখা loop-এর মতোই দ্রুত।
+
+**Part 6 শেষ।** আসল Rust code যেভাবে করে, সেভাবেই এখন data রাখতে, খুঁজতে আর রূপান্তর করতে পারেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 7 begins with modules and crates: how to split a growing program into files and folders, and how to use code other people have published.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 7 শুরু হচ্ছে module আর crate দিয়ে: বাড়তে থাকা program-কে কীভাবে file আর folder-এ ভাগ করবেন, আর অন্যদের প্রকাশ করা code কীভাবে ব্যবহার করবেন।
+
+</Bn>

@@ -1,0 +1,480 @@
+---
+title: 'HashMap: looking things up by key'
+titleBn: 'HashMap: key দিয়ে খুঁজে বের করা'
+summary: 'A Vec finds items by position. A HashMap finds them by key: a name, a word, an ID. Learn to insert, look up, update and remove, the entry API that makes counting easy, how ownership works for keys and values, and when to use BTreeMap instead.'
+summaryBn: 'Vec জিনিস খোঁজে অবস্থান দিয়ে। HashMap খোঁজে key দিয়ে: একটা নাম, একটা শব্দ, একটা ID। Insert, খোঁজা, হালনাগাদ আর সরানো শিখবেন, গোনাকে সহজ করে দেওয়া entry API, key আর value-র ownership কীভাবে কাজ করে, আর কখন তার বদলে BTreeMap।'
+description: 'Rust HashMap explained for beginners in English and Bangla: what hashing is, insert, get, contains_key, remove, iteration order, the entry API with or_insert for word counting (including Bangla text), ownership of keys, and BTreeMap for sorted output, with animations, exercises and a quiz.'
+minutes: 30
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const basicCode = `use std::collections::HashMap;
+
+fn main() {
+    let mut marks: HashMap<String, u32> = HashMap::new();
+    marks.insert(String::from("Rina"), 85);
+    marks.insert(String::from("Karim"), 72);
+    println!("{:?}", marks.get("Rina"));
+    println!("{:?}", marks.get("Zara"));
+    let old = marks.insert(String::from("Rina"), 90);
+    println!("{:?} -> {}", old, marks["Rina"]);
+}`;
+
+export const countCode = `use std::collections::HashMap;
+
+fn main() {
+    let text = "the cat saw the dog";
+    let mut counts: HashMap<&str, u32> = HashMap::new();
+    for word in text.split_whitespace() {
+        let n = counts.entry(word).or_insert(0);
+        *n += 1;
+    }
+    println!("the = {}", counts["the"]);
+}`;
+
+export const quizEntry = `use std::collections::HashMap;
+
+fn main() {
+    let mut m = HashMap::new();
+    for c in "banana".chars() {
+        *m.entry(c).or_insert(0) += 1;
+    }
+    println!("{} {} {}", m[&'a'], m[&'n'], m[&'b']);
+}`;
+
+export const quizInsert = `use std::collections::HashMap;
+
+fn main() {
+    let mut m = HashMap::new();
+    m.insert("x", 1);
+    let a = m.insert("x", 5);
+    let b = m.insert("y", 7);
+    println!("{:?} {:?} {}", a, b, m.len());
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **HashMap** is: a collection of **key → value** pairs, with fast lookup by key
+- The basic operations: `insert`, `get`, `contains_key`, `remove`, and `map[key]`
+- Why `get` returns an `Option`
+- The **entry API**: `entry(key).or_insert(default)`, perfect for counting
+- How ownership works for keys and values
+- Why the order is random, and when to use **`BTreeMap`** instead
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **HashMap** কী: **key → value** জোড়ার একটা collection, key দিয়ে দ্রুত খোঁজা যায়
+- মূল কাজগুলো: `insert`, `get`, `contains_key`, `remove`, আর `map[key]`
+- `get` কেন একটা `Option` দেয়
+- **Entry API**: `entry(key).or_insert(default)`, গোনার জন্য দারুণ
+- Key আর value-র ক্ষেত্রে ownership কীভাবে কাজ করে
+- ক্রম কেন এলোমেলো, আর কখন তার বদলে **`BTreeMap`**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+To find a student's mark in a `Vec` (lesson 18), you would have to walk the whole list comparing names: slow for a big class. A map jumps straight to the answer. It uses everything you know: `Option` (lesson 14) for "maybe not there", ownership (lesson 9) for who owns the keys, and `&str` vs `String` (lesson 19).
+
+</En>
+<Bn>
+
+একটা `Vec`-এ (lesson 18) কোনো ছাত্রের নম্বর খুঁজতে হলে নাম মিলিয়ে মিলিয়ে পুরো list হাঁটতে হতো: বড় ক্লাসে ধীর। Map সোজা উত্তরে লাফিয়ে যায়। এতে আপনার জানা সবকিছুই লাগে: "হয়তো নেই"-এর জন্য `Option` (lesson 14), key-এর owner কে তার জন্য ownership (lesson 9), আর `&str` বনাম `String` (lesson 19)।
+
+</Bn>
+</Note>
+
+<H2 id="what" en="Keys, values and hashing" bn="Key, value আর hashing" />
+
+<En>
+
+A `HashMap<K, V>` stores pairs: a **key** of type `K` and a **value** of type `V`. Each key appears **at most once**. Give it a key, and it gives you the value.
+
+How is it fast? A **hash function** turns the key into a number, and that number decides which "bucket" in a big array holds the pair. To look up `"Rina"`, the map hashes `"Rina"`, goes straight to that bucket, and checks the few pairs there. No matter how many students, a lookup takes about the same short time.
+
+</En>
+<Bn>
+
+একটা `HashMap<K, V>` জোড়া জমা রাখে: `K` type-এর একটা **key** আর `V` type-এর একটা **value**। প্রতিটা key থাকে **বড়জোর একবার**। Key দিলে value পাবেন।
+
+দ্রুত কেন? একটা **hash function** key-কে একটা সংখ্যায় রূপান্তর করে, আর সেই সংখ্যা ঠিক করে বিশাল একটা array-র কোন "ঝুড়িতে" জোড়াটা থাকবে। `"Rina"` খুঁজতে map `"Rina"`-কে hash করে, সোজা ওই ঝুড়িতে যায়, আর সেখানকার অল্প কয়েকটা জোড়া দেখে। ছাত্র যতই হোক, খুঁজতে প্রায় একই অল্প সময় লাগে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A HashMap is a **wall of post-office boxes**. To find Rina's box, you don't open every box. A rule (the hash) turns her name into a box number, say 47, and you go straight there. The rule always gives the same number for the same name, which is why each name can only have one box.
+
+</En>
+<Bn>
+
+HashMap হলো **ডাকঘরের দেয়ালজোড়া post box**। রিনার box খুঁজতে প্রতিটা box খোলেন না। একটা নিয়ম (hash) তার নামকে একটা box নম্বরে রূপান্তর করে, ধরুন 47, আর আপনি সোজা সেখানে যান। একই নামের জন্য নিয়মটা সবসময় একই নম্বর দেয়, এই কারণেই প্রতিটা নামের box থাকতে পারে মাত্র একটা।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'Insert, look up, and replace. get returns an Option because the key may be missing.', bn: 'Insert, খোঁজা, আর বদলানো। Key না-ও থাকতে পারে, তাই get একটা Option দেয়।' }}>
+<CodeTrace
+  code={basicCode}
+  steps={[
+    { line: 4, note: { en: 'An empty map from String names to u32 marks. HashMap is not in the prelude, so it needs the use line.', bn: 'String নাম থেকে u32 নম্বরের একটা খালি map। HashMap prelude-এ নেই, তাই use লাইনটা লাগে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'HashMap<String, u32>', value: 'len 0', mut: true, state: 'new' }] }], heap: [] },
+    { line: [5, 6], title: { en: 'insert', bn: 'insert' }, note: { en: 'Two pairs go in. The map now owns the two key Strings.', bn: 'দুটো জোড়া ঢুকল। দুটো key String-এর owner এখন map।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'HashMap<String, u32>', value: 'len 2', mut: true, to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', label: { en: 'buckets', bn: 'ঝুড়ি' }, cells: ['', 'Karim → 72', '', 'Rina → 85', ''], state: 'new' }] },
+    { line: 7, tone: 'ok', note: { en: 'get("Rina") hashes the key, finds the bucket: Some(&85). You can look up with a &str even though the keys are Strings.', bn: 'get("Rina") key hash করে ঝুড়িটা খুঁজে পায়: Some(&85)। Key String হলেও &str দিয়ে খোঁজা যায়।' }, print: 'Some(85)\n' },
+    { line: 8, tone: 'warn', note: { en: 'No Zara: None. No crash.', bn: 'Zara নেই: None। কোনো crash নেই।' }, print: 'None\n' },
+    { line: 9, title: { en: 'Same key again', bn: 'আবার একই key' }, note: { en: 'Inserting an existing key replaces the value and returns the old one: Some(85).', bn: 'বিদ্যমান key আবার insert করলে value বদলে যায়, আর পুরোনোটা ফেরত আসে: Some(85)।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'HashMap<String, u32>', value: 'len 2', mut: true, to: 'h1' }, { name: 'old', type: 'Option<u32>', value: 'Some(85)', state: 'new' }] }], heap: [{ id: 'h1', label: { en: 'buckets', bn: 'ঝুড়ি' }, cells: ['', 'Karim → 72', '', 'Rina → 90', ''], state: 'changed' }] },
+    { line: 10, note: { en: 'marks["Rina"] reads directly, like v[i]: it panics if the key is missing.', bn: 'marks["Rina"] সরাসরি পড়ে, v[i]-এর মতো: key না থাকলে panic করে।' }, print: 'Some(85) -> 90\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Other everyday methods: `contains_key(k)` (a `bool`), `remove(k)` (returns the removed value as an `Option`), `len()`, `is_empty()`, and looping with `for (name, mark) in &marks { … }`.
+
+</En>
+<Bn>
+
+রোজকার আরও কিছু method: `contains_key(k)` (একটা `bool`), `remove(k)` (সরানো value-টা `Option` হিসেবে ফেরত দেয়), `len()`, `is_empty()`, আর `for (name, mark) in &marks { … }` দিয়ে loop।
+
+</Bn>
+
+<H2 id="entry" en="The entry API: update or insert" bn="Entry API: হালনাগাদ, নয়তো insert" />
+
+<En>
+
+A very common job: "if the key is there, update its value; if not, start it at some default". Counting words is the classic. The **entry API** does it in one line:
+
+```rust
+*counts.entry(word).or_insert(0) += 1;
+```
+
+Read it as: "find the entry for `word`; if it is empty, put 0 there; give me a mutable reference to the value; add 1 to it".
+
+</En>
+<Bn>
+
+খুব সাধারণ একটা কাজ: "key থাকলে তার value হালনাগাদ করো; না থাকলে একটা default দিয়ে শুরু করো"। শব্দ গোনা হলো ক্লাসিক উদাহরণ। **Entry API** এটা এক লাইনে করে:
+
+```rust
+*counts.entry(word).or_insert(0) += 1;
+```
+
+পড়ুন এভাবে: "`word`-এর entry খুঁজে দাও; খালি থাকলে সেখানে 0 বসাও; value-টার একটা mutable reference দাও; তাতে 1 যোগ করো"।
+
+</Bn>
+
+<Figure caption={{ en: 'Counting words: the first "the" creates an entry at 0 and adds 1; the second finds it and adds 1 again.', bn: 'শব্দ গোনা: প্রথম "the" 0 দিয়ে entry বানিয়ে 1 যোগ করে; দ্বিতীয়টা সেটা খুঁজে পেয়ে আবার 1 যোগ করে।' }}>
+<CodeTrace
+  code={countCode}
+  steps={[
+    { line: [4, 5], note: { en: 'The keys are &str slices of text: no copying of words.', bn: 'Key হলো text-এর &str slice: শব্দগুলোর কোনো copy নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: '&str', value: '"the cat saw the dog"' }, { name: 'counts', type: 'HashMap<&str, u32>', value: 'len 0', mut: true, state: 'new' }] }], heap: [] },
+    { line: [6, 7, 8], title: '"the"', note: { en: 'Not there yet: or_insert(0) creates it, n points at the 0, and *n += 1 makes it 1.', bn: 'এখনো নেই: or_insert(0) সেটা বানায়, n দেখায় সেই 0-এর দিকে, আর *n += 1 সেটাকে 1 করে।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: '&str', value: '"the cat saw the dog"' }, { name: 'counts', type: 'HashMap<&str, u32>', value: 'len 1', mut: true, to: 'h1', state: 'borrowed' }, { name: 'n', type: '&mut u32', to: 'h1', tag: '&mut' }] }], heap: [{ id: 'h1', cells: ['the: 1'], state: 'new' }] },
+    { line: [6, 7, 8], title: '"cat", "saw"', note: { en: 'Two new words, each starting at 1.', bn: 'দুটো নতুন শব্দ, প্রত্যেকে শুরু 1 থেকে।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: '&str', value: '"the cat saw the dog"' }, { name: 'counts', type: 'HashMap<&str, u32>', value: 'len 3', mut: true, to: 'h1' }] }], heap: [{ id: 'h1', cells: ['the: 1', 'cat: 1', 'saw: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: { en: '"the" again', bn: 'আবার "the"' }, tone: 'ok', note: { en: 'The entry exists, so or_insert does nothing and returns the existing value: 1 becomes 2.', bn: 'Entry আছে, তাই or_insert কিছুই করে না, বিদ্যমান value-টাই দেয়: 1 হয় 2।' }, heap: [{ id: 'h1', cells: ['the: 2', 'cat: 1', 'saw: 1'], state: 'changed' }] },
+    { line: [6, 7, 8], title: '"dog"', note: { en: 'Last word.', bn: 'শেষ শব্দ।' }, stack: [{ fn: 'main', vars: [{ name: 'text', type: '&str', value: '"the cat saw the dog"' }, { name: 'counts', type: 'HashMap<&str, u32>', value: 'len 4', mut: true, to: 'h1' }] }], heap: [{ id: 'h1', cells: ['the: 2', 'cat: 1', 'saw: 1', 'dog: 1'], state: 'changed' }] },
+    { line: 10, print: 'the = 2\n', note: { en: 'Done.', bn: 'শেষ।' } },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Other entry helpers: `or_insert_with(|| …)` builds the default only when needed, `or_default()` uses the type's default (0 for numbers, empty for strings and Vecs), and `.and_modify(|v| …)` changes an existing value.
+
+</En>
+<Bn>
+
+Entry-র আরও সহায়ক: `or_insert_with(|| …)` default বানায় শুধু দরকার হলে, `or_default()` type-এর default ব্যবহার করে (সংখ্যার জন্য 0, string আর Vec-এর জন্য খালি), আর `.and_modify(|v| …)` বিদ্যমান value বদলায়।
+
+</Bn>
+
+<H2 id="ownership" en="Who owns the keys?" bn="Key-এর owner কে?" />
+
+<En>
+
+Inserting works like passing to a function: a `String` key or value is **moved into the map**, and a `Copy` type like `u32` is copied.
+
+```rust
+let name = String::from("Joya");
+m.insert(name, 1);
+println!("{name}"); // error[E0382]: borrow of moved value: `name`
+```
+
+The map owns it now, and will drop it when the map is dropped. If you need the name afterwards, insert `name.clone()`, or use `&str` keys borrowed from text that lives longer than the map (as the word counter did).
+
+</En>
+<Bn>
+
+Insert করা function-এ পাঠানোর মতোই: `String` key বা value **map-এ move হয়ে যায়**, আর `u32`-এর মতো `Copy` type copy হয়।
+
+```rust
+let name = String::from("Joya");
+m.insert(name, 1);
+println!("{name}"); // error[E0382]: borrow of moved value: `name`
+```
+
+এখন owner map, আর map drop হলে সেটাও drop হবে। পরে নামটা দরকার হলে `name.clone()` insert করুন, বা map-এর চেয়ে বেশি দিন বাঁচে এমন লেখা থেকে borrow করা `&str` key ব্যবহার করুন (শব্দ গোনার উদাহরণে যেমন হয়েছে)।
+
+</Bn>
+
+<H2 id="order" en="Random order, and BTreeMap" bn="এলোমেলো ক্রম, আর BTreeMap" />
+
+<En>
+
+Loop over a HashMap and the pairs come out in an order that looks random, and can differ between runs. That is by design: Rust's default hash function is randomised to protect servers from attacks that send many keys landing in the same bucket.
+
+When you need **sorted** keys, use **`BTreeMap`** from the same module. It has the same methods (`insert`, `get`, `entry`…) and always iterates in key order. It is a little slower for huge maps, but for printing reports it is perfect.
+
+</En>
+<Bn>
+
+HashMap-এর ওপর loop চালালে জোড়াগুলো এমন ক্রমে বেরোয়, যা এলোমেলো দেখায়, আর প্রতিবার চালালে আলাদা হতে পারে। এটা ইচ্ছাকৃত: Rust-এর default hash function এলোমেলো করা হয়, যাতে এমন আক্রমণ থেকে server রক্ষা পায়, যেখানে অনেক key পাঠানো হয় যারা একই ঝুড়িতে পড়ে।
+
+**সাজানো** key দরকার হলে একই module-এর **`BTreeMap`** ব্যবহার করুন। এর method একই (`insert`, `get`, `entry`…), আর সবসময় key-এর ক্রমে loop চলে। বিশাল map-এ একটু ধীর, কিন্তু report print করতে একদম উপযুক্ত।
+
+</Bn>
+
+<Figure caption={{ en: 'Three collections, three ways to find things.', bn: 'তিনটে collection, খোঁজার তিনটে উপায়।' }}>
+  <Compare sides={[
+    {
+      title: 'Vec<T>',
+      tone: 'neutral',
+      points: [
+        { en: 'Find by position: v[3]', bn: 'অবস্থান দিয়ে খোঁজা: v[3]' },
+        { en: 'Keeps your order', bn: 'আপনার দেওয়া ক্রম রাখে' },
+        { en: 'Searching by value walks the list', bn: 'Value দিয়ে খুঁজলে পুরো list হাঁটতে হয়' },
+      ],
+    },
+    {
+      title: 'HashMap<K, V>',
+      tone: 'good',
+      points: [
+        { en: 'Find by key: m["Rina"]', bn: 'Key দিয়ে খোঁজা: m["Rina"]' },
+        { en: 'Fastest lookups', bn: 'সবচেয়ে দ্রুত খোঁজা' },
+        { en: 'No useful order', bn: 'কাজের কোনো ক্রম নেই' },
+      ],
+    },
+    {
+      title: 'BTreeMap<K, V>',
+      tone: 'good',
+      points: [
+        { en: 'Find by key, like HashMap', bn: 'Key দিয়ে খোঁজা, HashMap-এর মতো' },
+        { en: 'Always sorted by key', bn: 'সবসময় key অনুযায়ী সাজানো' },
+        { en: 'Great for reports and ranges', bn: 'Report আর range-এর জন্য দারুণ' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Note kind="tip">
+<En>
+
+Printing a map of Bangla words with `{:?}` shows escapes such as `"খ\u{9be}ই"`, because Debug escapes combining marks to make them visible. To show text as a reader expects, loop and print each key with `{}`.
+
+</En>
+<Bn>
+
+বাংলা শব্দের map `{:?}` দিয়ে print করলে `"খ\u{9be}ই"`-এর মতো escape দেখায়, কারণ Debug জোড়া-লাগা চিহ্নগুলোকে দৃশ্যমান করতে escape করে। পাঠক যেমন আশা করে তেমন দেখাতে loop চালিয়ে প্রতিটা key `{}` দিয়ে print করুন।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Build a phone book `HashMap<&str, &str>` with three names. Look up one name that exists and one that does not, printing a friendly message for each with `match`.
+
+</En>
+<Bn>
+
+তিনটে নাম দিয়ে একটা ফোনবুক `HashMap<&str, &str>` বানান। আছে এমন একটা নাম আর নেই এমন একটা নাম খুঁজুন, আর `match` দিয়ে প্রত্যেকটার জন্য সুন্দর একটা বার্তা print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let mut book = HashMap::new();
+    book.insert("Rina", "01711-000001");
+    book.insert("Karim", "01811-000002");
+    book.insert("Joya", "01911-000003");
+    for who in ["Karim", "Zara"] {
+        match book.get(who) {
+            Some(num) => println!("{who}: {num}"),
+            None => println!("{who} is not in the book"),
+        }
+    }
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Count the words in `"আমি ভাত খাই আমি পানি খাই"` with a `BTreeMap`, and print each word and its count on its own line with `{}`.
+
+</En>
+<Bn>
+
+`"আমি ভাত খাই আমি পানি খাই"`-এর শব্দগুলো একটা `BTreeMap` দিয়ে গুনুন, আর প্রতিটা শব্দ ও তার সংখ্যা আলাদা লাইনে `{}` দিয়ে print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::collections::BTreeMap;
+
+fn main() {
+    let text = "আমি ভাত খাই আমি পানি খাই";
+    let mut counts = BTreeMap::new();
+    for w in text.split_whitespace() {
+        *counts.entry(w).or_insert(0) += 1;
+    }
+    for (w, n) in &counts {
+        println!("{w}: {n}");
+    }
+}
+```
+
+<En>
+
+The keys come out sorted by their Unicode code points, which for Bangla follows the alphabet order: আমি, খাই, পানি, ভাত.
+
+</En>
+<Bn>
+
+Key-গুলো বেরোয় তাদের Unicode code point অনুযায়ী সাজানো, যা বাংলার ক্ষেত্রে বর্ণমালার ক্রম মেনে চলে: আমি, খাই, পানি, ভাত।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Given a list of `(subject, mark)` pairs for one student, build a `HashMap<&str, Vec<u32>>` that groups marks by subject (hint: `entry(subject).or_default().push(mark)`), then print each subject's average, sorted by subject.
+
+</En>
+<Bn>
+
+একজন ছাত্রের `(subject, mark)` জোড়ার একটা list থেকে একটা `HashMap<&str, Vec<u32>>` বানান, যা বিষয় অনুযায়ী নম্বর জড়ো করে (hint: `entry(subject).or_default().push(mark)`), তারপর বিষয় অনুযায়ী সাজিয়ে প্রতিটা বিষয়ের গড় print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let results = [("Math", 80), ("Bangla", 75), ("Math", 90), ("English", 68), ("Bangla", 85)];
+    let mut by_subject: HashMap<&str, Vec<u32>> = HashMap::new();
+    for (subject, mark) in results {
+        by_subject.entry(subject).or_default().push(mark);
+    }
+    let mut subjects: Vec<&&str> = by_subject.keys().collect();
+    subjects.sort();
+    for s in subjects {
+        let marks = &by_subject[*s];
+        let avg = marks.iter().sum::<u32>() as f64 / marks.len() as f64;
+        println!("{s}: {avg}");
+    }
+    // Bangla: 80
+    // English: 68
+    // Math: 85
+}
+```
+
+<En>
+
+A `BTreeMap` would have saved the sorting step: try switching to it.
+
+</En>
+<Bn>
+
+`BTreeMap` থাকলে sort-এর ধাপটা লাগতই না: বদলে চেষ্টা করুন।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizEntry}
+  options={['3 2 1', '1 1 1', '3 3 1']}
+  answer={0}
+  why={{ en: '"banana" has three a, two n and one b. Each char is a key; or_insert(0) starts new ones at 0.', bn: '"banana"-তে a তিনটে, n দুটো, b একটা। প্রতিটা char একটা key; নতুনগুলো or_insert(0) দিয়ে 0 থেকে শুরু।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizInsert}
+  options={['Some(1) None 2', 'None None 2', 'Some(5) Some(7) 3']}
+  answer={0}
+  why={{ en: 'insert returns the old value: "x" had 1, so Some(1); "y" was new, so None. Two keys in total.', bn: 'insert পুরোনো value ফেরত দেয়: "x"-এ ছিল 1, তাই Some(1); "y" নতুন, তাই None। মোট key দুটো।' }}
+/>
+
+<Quiz
+  q={{ en: 'You need a report with student names in alphabetical order. Which map?', bn: 'ছাত্রদের নাম বর্ণানুক্রমে সাজানো একটা report লাগবে। কোন map?' }}
+  options={['HashMap', 'BTreeMap', 'Either; both keep insertion order']}
+  answer={1}
+  why={{ en: 'BTreeMap always iterates in sorted key order. HashMap\'s order is unpredictable, and neither keeps insertion order.', bn: 'BTreeMap সবসময় key-এর সাজানো ক্রমে চলে। HashMap-এর ক্রম অনিশ্চিত, আর কোনোটাই insert করার ক্রম রাখে না।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `HashMap<K, V>` maps each unique key to a value, with fast lookups via hashing. Import it with `use std::collections::HashMap;`.
+- `insert` adds or replaces (returning the old value); `get` returns an `Option`; `map[key]` panics if missing.
+- `*map.entry(k).or_insert(0) += 1` is the counting idiom; also `or_default`, `and_modify`.
+- Owned keys and values are **moved into** the map.
+- HashMap order is random; use `BTreeMap` for sorted output.
+
+</En>
+<Bn>
+
+- `HashMap<K, V>` প্রতিটা অনন্য key-কে একটা value-র সাথে জোড়ে, hashing-এর মাধ্যমে দ্রুত খোঁজা যায়। আনুন `use std::collections::HashMap;` দিয়ে।
+- `insert` যোগ করে বা বদলায় (পুরোনো value ফেরত দিয়ে); `get` দেয় একটা `Option`; key না থাকলে `map[key]` panic করে।
+- গোনার চেনা ধরন `*map.entry(k).or_insert(0) += 1`; সাথে `or_default`, `and_modify`।
+- Owned key আর value map-এ **move হয়ে যায়**।
+- HashMap-এর ক্রম এলোমেলো; সাজানো output-এর জন্য `BTreeMap`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** closures, small functions you can write inline, store in variables and pass around. They are the key to the iterators in lesson 22.
+
+</En>
+<Bn>
+
+**পরের lesson:** closure, ছোট্ট function, যা inline লেখা যায়, variable-এ রাখা যায়, আর এদিক-ওদিক পাঠানো যায়। Lesson 22-এর iterator-এর চাবিকাঠি এরাই।
+
+</Bn>

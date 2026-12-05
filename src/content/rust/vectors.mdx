@@ -1,0 +1,523 @@
+---
+title: 'Vectors: growable lists'
+titleBn: 'Vector: বাড়তে পারা list'
+summary: 'Vec<T> is the collection you will use most: a list on the heap that grows as you push. Learn to create, add, read, change and remove items, the safe get versus the panicking [], three ways to loop, and how ownership works for a Vec of Strings.'
+summaryBn: 'Vec<T> হলো সবচেয়ে বেশি ব্যবহৃত collection: heap-এ থাকা একটা list, যা push করলেই বাড়ে। জিনিস বানানো, যোগ, পড়া, বদলানো আর সরানো শিখবেন, নিরাপদ get বনাম panic করা [], loop চালানোর তিনটে উপায়, আর String-এর Vec-এ ownership কীভাবে কাজ করে।'
+description: 'Rust Vec<T> explained for beginners in English and Bangla: vec!, push, pop, len and capacity, indexing vs get, insert, remove, sort, retain, iterating by reference, mutable reference and value, and ownership of elements, with memory animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import Compare from '../../components/learn/Compare.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const growCode = `fn main() {
+    let mut marks: Vec<i32> = Vec::new();
+    marks.push(80);
+    marks.push(72);
+    marks.push(91);
+    marks.push(65);
+    marks.push(88);
+    println!("{} items, room for {}", marks.len(), marks.capacity());
+}`;
+
+export const loopCode = `fn main() {
+    let mut prices = vec![100, 250, 40];
+    for p in &prices {
+        print!("{p} ");
+    }
+    for p in &mut prices {
+        *p += 10;
+    }
+    let total: i32 = prices.iter().sum();
+    println!("| {:?} total {total}", prices);
+}`;
+
+export const quizGet = `fn main() {
+    let v = vec![10, 20, 30];
+    let a = v.get(1).copied().unwrap_or(0);
+    let b = v.get(5).copied().unwrap_or(0);
+    println!("{}", a + b);
+}`;
+
+export const quizOps = `fn main() {
+    let mut v = vec![3, 1, 2];
+    v.push(5);
+    v.sort();
+    let last = v.pop();
+    println!("{:?} {:?}", v, last);
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **`Vec<T>`** is: a list of values of one type, stored on the heap, that can grow and shrink
+- How to create one (`Vec::new()`, `vec![…]`) and add items (`push`, `insert`, `extend`)
+- How to read items: `v[i]` (panics if out of range) versus `v.get(i)` (returns an `Option`)
+- How to change and remove items: `pop`, `remove`, `sort`, `retain`…
+- **Three ways to loop**: `for x in &v`, `for x in &mut v`, `for x in v`
+- How the ownership rules apply to the items inside
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **`Vec<T>`** কী: একই type-এর value-র একটা list, heap-এ রাখা, যা বাড়তে আর কমতে পারে
+- কীভাবে বানাবেন (`Vec::new()`, `vec![…]`) আর জিনিস যোগ করবেন (`push`, `insert`, `extend`)
+- কীভাবে পড়বেন: `v[i]` (সীমার বাইরে হলে panic) বনাম `v.get(i)` (একটা `Option` দেয়)
+- কীভাবে বদলাবেন আর সরাবেন: `pop`, `remove`, `sort`, `retain`…
+- **Loop চালানোর তিনটে উপায়**: `for x in &v`, `for x in &mut v`, `for x in v`
+- ভেতরের জিনিসগুলোর ওপর ownership-এর নিয়ম কীভাবে খাটে
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+An array (lesson 4) has a fixed length that is part of its type, `[i32; 3]`, so it lives on the stack. A **Vec** is the growable version: like a `String` (lesson 8), it keeps a small handle on the stack (pointer, length, capacity) and the items on the heap. In fact, a `String` *is* a `Vec` of bytes underneath. You already used `vec![…]` and `push` in lesson 10.
+
+</En>
+<Bn>
+
+Array-র (lesson 4) দৈর্ঘ্য নির্দিষ্ট, আর সেটা type-এরই অংশ, `[i32; 3]`, তাই সে থাকে stack-এ। **Vec** হলো তার বাড়তে পারা রূপ: `String`-এর (lesson 8) মতোই stack-এ রাখে ছোট্ট একটা হাতল (pointer, length, capacity), আর জিনিসগুলো heap-এ। আসলে ভেতরে ভেতরে `String` *হলো* byte-এর একটা `Vec`। Lesson 10-এ `vec![…]` আর `push` আপনি ব্যবহার করেছেন।
+
+</Bn>
+</Note>
+
+<H2 id="grow" en="Creating a Vec and watching it grow" bn="Vec বানানো আর বড় হতে দেখা" />
+
+<En>
+
+`Vec::new()` makes an empty vector. It does not even allocate until you push the first item. Every Vec has a **length** (how many items it holds) and a **capacity** (how many fit before it must move to a bigger block). When it is full, it doubles its capacity, copies the items across and frees the old block, exactly like the String in lesson 8.
+
+</En>
+<Bn>
+
+`Vec::new()` একটা খালি vector বানায়। প্রথম জিনিস push না করা পর্যন্ত heap-এ জায়গাও নেয় না। প্রতিটা Vec-এর আছে **length** (কতগুলো জিনিস আছে) আর **capacity** (বড় খণ্ডে সরে যাওয়ার আগে কতগুলো আঁটে)। ভরে গেলে capacity দ্বিগুণ করে, জিনিসগুলো copy করে নিয়ে পুরোনো খণ্ড ছেড়ে দেয়, ঠিক lesson 8-এর String-এর মতো।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A Vec is a **row of lockers that you rent in blocks**. You rent 4 lockers when the first bag arrives. When the 5th bag comes and all 4 are full, you rent a new row of 8, move all the bags over, and hand back the old row. Moving is a bit of work, but it happens rarely, so on average each bag is cheap to add.
+
+</En>
+<Bn>
+
+Vec হলো **একসারি locker, যা আপনি খণ্ড ধরে ভাড়া নেন**। প্রথম ব্যাগ এলে ৪টা locker ভাড়া নিলেন। ৫ নম্বর ব্যাগ এল, ৪টাই ভরা, তখন ৮টার নতুন সারি ভাড়া নিয়ে সব ব্যাগ সেখানে সরালেন, আর পুরোনো সারি ফেরত দিলেন। সরানোয় একটু খাটুনি আছে, কিন্তু কদাচিৎ ঘটে, তাই গড়ে প্রতিটা ব্যাগ যোগ করা সস্তা।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'The handle on the stack stays 24 bytes. The heap block is replaced when the Vec outgrows it.', bn: 'Stack-এর হাতল ২৪ byte-ই থাকে। Vec ছাপিয়ে গেলে heap খণ্ডটা বদলে যায়।' }} hint={{ en: 'Watch len and cap.', bn: 'len আর cap দেখুন।' }}>
+<CodeTrace
+  code={growCode}
+  steps={[
+    { line: 2, note: { en: 'An empty Vec: length 0, capacity 0. No heap memory yet.', bn: 'খালি Vec: length 0, capacity 0। এখনো heap-এ কোনো memory নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 0 · cap 0', mut: true, state: 'new' }] }], heap: [] },
+    { line: 3, title: { en: 'First push', bn: 'প্রথম push' }, note: { en: 'The first push allocates room for 4 i32s and stores 80.', bn: 'প্রথম push ৪টা i32-এর জায়গা নিয়ে 80 রাখে।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 1 · cap 4', mut: true, to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', cells: ['80', '', '', ''], state: 'new' }] },
+    { line: [4, 5, 6], note: { en: 'The next three pushes fill the reserved slots. No new allocation.', bn: 'পরের তিনটে push সংরক্ষিত ঘরগুলো ভরে। নতুন কোনো allocation নেই।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 4 · cap 4', mut: true, to: 'h1', state: 'changed' }] }], heap: [{ id: 'h1', cells: ['80', '72', '91', '65'], state: 'changed' }] },
+    { line: 7, title: { en: 'Full, so it moves', bn: 'ভরা, তাই সরে যায়' }, tone: 'warn', note: { en: 'No room for 88. The Vec gets a block for 8, copies the 4 items, adds 88, and frees the old block.', bn: '88-এর জায়গা নেই। Vec ৮টার একটা খণ্ড নেয়, ৪টা জিনিস copy করে, 88 যোগ করে, আর পুরোনো খণ্ড ছেড়ে দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'marks', type: 'Vec<i32>', value: 'len 5 · cap 8', mut: true, to: 'h2', state: 'changed' }] }], heap: [{ id: 'h1', cells: ['80', '72', '91', '65'], state: 'dropped', label: { en: 'freed', bn: 'ছেড়ে দেওয়া' } }, { id: 'h2', cells: ['80', '72', '91', '65', '88', '', '', ''], state: 'new' }] },
+    { line: 8, tone: 'ok', note: { en: 'len and capacity are cheap to ask: they are just numbers in the handle.', bn: 'len আর capacity জানতে খরচ নেই: এগুলো হাতলের ভেতরের সংখ্যা মাত্র।' }, heap: [{ id: 'h2', cells: ['80', '72', '91', '65', '88', '', '', ''] }], print: '5 items, room for 8\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Usually you start with values already in hand, using the **`vec!` macro**: `let marks = vec![80, 72, 91];`. Rust infers the type `Vec<i32>`. For an empty Vec, tell Rust the item type: `let names: Vec<String> = Vec::new();`. If you know roughly how many items are coming, `Vec::with_capacity(n)` reserves the room once.
+
+</En>
+<Bn>
+
+সাধারণত হাতে আগে থেকেই value থাকে, তখন ব্যবহার করুন **`vec!` macro**: `let marks = vec![80, 72, 91];`। Rust নিজেই type বোঝে `Vec<i32>`। খালি Vec-এর জন্য Rust-কে জিনিসের type বলে দিন: `let names: Vec<String> = Vec::new();`। মোটামুটি কতগুলো জিনিস আসবে জানা থাকলে `Vec::with_capacity(n)` একবারেই জায়গা সংরক্ষণ করে রাখে।
+
+</Bn>
+
+<H2 id="read" en="Reading items: [ ] or get" bn="জিনিস পড়া: [ ] নাকি get" />
+
+<En>
+
+There are two ways to read item `i`, and choosing between them is the panic-or-Result decision from lesson 16:
+
+- **`v[i]`** gives the item directly, and **panics** if `i` is out of range. Use it when a bad index would be a bug.
+- **`v.get(i)`** returns an **`Option<&T>`**: `Some(&item)` or `None`. Use it when the index comes from outside (user input, a file).
+
+Two more handy ones: `v.first()` and `v.last()`, both returning `Option`.
+
+</En>
+<Bn>
+
+`i` নম্বর জিনিস পড়ার দুটো উপায়, আর এর মধ্যে বাছাই করা হলো lesson 16-এর সেই panic-নাকি-Result সিদ্ধান্ত:
+
+- **`v[i]`** সরাসরি জিনিসটা দেয়, আর `i` সীমার বাইরে হলে **panic** করে। ভুল index মানে bug হলে এটা ব্যবহার করুন।
+- **`v.get(i)`** দেয় একটা **`Option<&T>`**: `Some(&item)` অথবা `None`। Index বাইরে থেকে এলে (user-এর ইনপুট, file) এটা ব্যবহার করুন।
+
+আরও দুটো কাজের জিনিস: `v.first()` আর `v.last()`, দুটোই `Option` দেয়।
+
+</Bn>
+
+<Note kind="mistake" title={{ en: 'Moving a String out by index', bn: 'Index দিয়ে String move করে বের করা' }}>
+<En>
+
+```rust
+let names = vec![String::from("Rina")];
+let first = names[0]; // error[E0507]: cannot move out of index of `Vec<String>`
+```
+
+Taking a String *out* would leave a hole in the Vec. The compiler suggests the two fixes: borrow it (`&names[0]`) or `.clone()` it. To truly take items out, use `pop`, `remove` or `into_iter`.
+
+</En>
+<Bn>
+
+```rust
+let names = vec![String::from("Rina")];
+let first = names[0]; // error[E0507]: cannot move out of index of `Vec<String>`
+```
+
+একটা String *বের করে নিলে* Vec-এ একটা ফাঁকা ঘর থেকে যেত। Compiler দুটো সমাধান বলে: borrow করুন (`&names[0]`) অথবা `.clone()` করুন। সত্যিই জিনিস বের করে নিতে চাইলে `pop`, `remove` বা `into_iter` ব্যবহার করুন।
+
+</Bn>
+</Note>
+
+<H2 id="change" en="Changing a Vec" bn="Vec বদলানো" />
+
+<En>
+
+All of these need a `let mut` vector, because they borrow it with `&mut self` (lesson 13):
+
+| Method | Does | Example on `[5, 3, 9]` |
+|---|---|---|
+| `push(x)` | add at the end | `push(1)` → `[5, 3, 9, 1]` |
+| `pop()` | remove the last, returns `Option` | → `Some(9)`, leaves `[5, 3]` |
+| `insert(i, x)` | add at position `i`, shifting the rest | `insert(1, 4)` → `[5, 4, 3, 9]` |
+| `remove(i)` | take out item `i`, shifting the rest | `remove(0)` → `5`, leaves `[3, 9]` |
+| `sort()` | sort in place | → `[3, 5, 9]` |
+| `retain(\|x\| …)` | keep only items that pass a test | `retain(\|&x\| x > 4)` → `[5, 9]` |
+| `extend(…)` | add many items | `extend([7, 8])` → `[5, 3, 9, 7, 8]` |
+| `clear()` | remove everything (capacity stays) | → `[]` |
+
+`push` and `pop` work at the end, so they are fast. `insert` and `remove` near the front have to shift every later item, so on long vectors they are slow.
+
+</En>
+<Bn>
+
+এগুলোর সবকটার জন্য `let mut` vector লাগে, কারণ এরা `&mut self` দিয়ে borrow করে (lesson 13):
+
+| Method | কী করে | `[5, 3, 9]`-এর ওপর উদাহরণ |
+|---|---|---|
+| `push(x)` | শেষে যোগ | `push(1)` → `[5, 3, 9, 1]` |
+| `pop()` | শেষেরটা সরায়, `Option` দেয় | → `Some(9)`, থাকে `[5, 3]` |
+| `insert(i, x)` | `i` অবস্থানে যোগ, বাকিদের সরিয়ে | `insert(1, 4)` → `[5, 4, 3, 9]` |
+| `remove(i)` | `i` নম্বর জিনিস বের করে, বাকিদের সরিয়ে | `remove(0)` → `5`, থাকে `[3, 9]` |
+| `sort()` | জায়গাতেই সাজায় | → `[3, 5, 9]` |
+| `retain(\|x\| …)` | শুধু পরীক্ষায় পাস করা জিনিস রাখে | `retain(\|&x\| x > 4)` → `[5, 9]` |
+| `extend(…)` | অনেকগুলো জিনিস যোগ | `extend([7, 8])` → `[5, 3, 9, 7, 8]` |
+| `clear()` | সব সরায় (capacity থেকে যায়) | → `[]` |
+
+`push` আর `pop` কাজ করে শেষ প্রান্তে, তাই দ্রুত। সামনের দিকে `insert` আর `remove` করলে পরের প্রতিটা জিনিস সরাতে হয়, তাই লম্বা vector-এ এরা ধীর।
+
+</Bn>
+
+<H2 id="loops" en="Three ways to loop" bn="Loop চালানোর তিনটে উপায়" />
+
+<En>
+
+This is ownership from Part 3 once more. A `for` loop over a Vec can borrow it, borrow it mutably, or consume it:
+
+</En>
+<Bn>
+
+এটা আবারও Part 3-এর ownership। একটা Vec-এর ওপর `for` loop তাকে borrow করতে পারে, mutable ভাবে borrow করতে পারে, অথবা খেয়ে ফেলতে পারে:
+
+</Bn>
+
+<Figure caption={{ en: 'Same Vec, three ways to walk through it.', bn: 'একই Vec, তার ভেতর দিয়ে যাওয়ার তিনটে উপায়।' }}>
+  <Compare sides={[
+    {
+      title: 'for x in &v',
+      tone: 'good',
+      flow: [{ en: 'x: &T', bn: 'x: &T' }, { en: 'read only', bn: 'শুধু পড়া' }],
+      points: [
+        { en: 'The most common. v is still usable afterwards.', bn: 'সবচেয়ে প্রচলিত। পরেও v ব্যবহার করা যায়।' },
+      ],
+    },
+    {
+      title: 'for x in &mut v',
+      tone: 'neutral',
+      flow: [{ en: 'x: &mut T', bn: 'x: &mut T' }, { en: 'change with *x', bn: '*x দিয়ে বদল' }],
+      points: [
+        { en: 'Change every item in place. v must be mut.', bn: 'প্রতিটা জিনিস জায়গাতেই বদলান। v-কে mut হতে হবে।' },
+      ],
+    },
+    {
+      title: 'for x in v',
+      tone: 'bad',
+      flow: [{ en: 'x: T', bn: 'x: T' }, { en: 'v is moved', bn: 'v move হয়ে যায়' }],
+      points: [
+        { en: 'Takes each item by value. v cannot be used afterwards.', bn: 'প্রতিটা জিনিস value হিসেবে নেয়। পরে আর v ব্যবহার করা যায় না।' },
+      ],
+    },
+  ]} />
+</Figure>
+
+<Figure caption={{ en: 'A shared borrow to read, then a mutable borrow to add 10 to every price.', bn: 'পড়ার জন্য একটা shared borrow, তারপর প্রতিটা দামে ১০ যোগ করতে একটা mutable borrow।' }}>
+<CodeTrace
+  code={loopCode}
+  steps={[
+    { line: 2, note: { en: 'Three prices on the heap.', bn: 'Heap-এ তিনটে দাম।' }, stack: [{ fn: 'main', vars: [{ name: 'prices', type: 'Vec<i32>', value: 'len 3', mut: true, to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['100', '250', '40'], state: 'new' }] },
+    { line: [3, 4, 5], title: 'for p in &prices', note: { en: 'p is a &i32 pointing at each item in turn. Printing a reference prints the value.', bn: 'p হলো একটা &i32, যা পালা করে প্রতিটা জিনিসের দিকে দেখায়। Reference print করলে value-টাই print হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'prices', type: 'Vec<i32>', value: 'len 3', mut: true, to: 'h1', state: 'borrowed' }, { name: 'p', type: '&i32', to: 'h1', tag: '&' }] }], print: '100 250 40 ' },
+    { line: [6, 7, 8], title: 'for p in &mut prices', tone: 'warn', note: { en: 'p is a &mut i32. *p means "the item p points at", so *p += 10 changes the Vec itself.', bn: 'p হলো একটা &mut i32। *p মানে "p যে জিনিসের দিকে দেখায়", তাই *p += 10 Vec-টাকেই বদলায়।' }, stack: [{ fn: 'main', vars: [{ name: 'prices', type: 'Vec<i32>', value: 'len 3', mut: true, to: 'h1', state: 'borrowed' }, { name: 'p', type: '&mut i32', to: 'h1', tag: '&mut' }] }], heap: [{ id: 'h1', cells: ['110', '260', '50'], state: 'changed' }] },
+    { line: 9, note: { en: '.iter() borrows each item and .sum() adds them up: an iterator, coming properly in lesson 22.', bn: '.iter() প্রতিটা জিনিস borrow করে আর .sum() যোগ করে: একটা iterator, ঠিকমতো আসছে lesson 22-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'prices', type: 'Vec<i32>', value: 'len 3', mut: true, to: 'h1' }, { name: 'total', type: 'i32', value: '420', state: 'new' }] }] },
+    { line: 10, tone: 'ok', note: { en: 'prices is still ours: both loops only borrowed it.', bn: 'prices এখনো আমাদেরই: দুটো loop শুধু borrow করেছিল।' }, print: '| [110, 260, 50] total 420\n' },
+  ]}
+/>
+</Figure>
+
+<En>
+
+Write `for n in names` (without `&`) on a `Vec<String>`, then use `names` again, and the compiler explains exactly what happened and how to fix it:
+
+```text
+error[E0382]: borrow of moved value: `names`
+3 |     for n in names { println!("{n}"); }
+  |              ----- `names` moved due to this implicit call to `.into_iter()`
+4 |     println!("{}", names.len());
+  |                    ^^^^^ value borrowed here after move
+help: consider iterating over a slice of the `Vec<String>`'s content
+      to avoid moving into the `for` loop
+  |
+3 |     for n in &names { println!("{n}"); }
+  |              +
+```
+
+</En>
+<Bn>
+
+একটা `Vec<String>`-এর ওপর `for n in names` (`&` ছাড়া) লিখে তারপর আবার `names` ব্যবহার করলে compiler ঠিক কী হয়েছে আর কীভাবে ঠিক করবেন বুঝিয়ে দেয়:
+
+```text
+error[E0382]: borrow of moved value: `names`
+3 |     for n in names { println!("{n}"); }
+  |              ----- `names` moved due to this implicit call to `.into_iter()`
+4 |     println!("{}", names.len());
+  |                    ^^^^^ value borrowed here after move
+help: consider iterating over a slice of the `Vec<String>`'s content
+      to avoid moving into the `for` loop
+  |
+3 |     for n in &names { println!("{n}"); }
+  |              +
+```
+
+</Bn>
+
+<Note kind="tip">
+<En>
+
+A function that only reads a list should take **`&[T]`**, not `&Vec<T>` (lesson 11). A `&Vec<i32>` turns into a `&[i32]` automatically, and the function will also accept arrays and slices.
+
+</En>
+<Bn>
+
+শুধু একটা list পড়ে এমন function-এর নেওয়া উচিত **`&[T]`**, `&Vec<T>` নয় (lesson 11)। `&Vec<i32>` নিজে থেকেই `&[i32]` হয়ে যায়, আর function-টা array আর slice-ও নিতে পারবে।
+
+</Bn>
+</Note>
+
+<H2 id="types" en="One type per Vec" bn="প্রতিটা Vec-এ একটাই type" />
+
+<En>
+
+Every item in a `Vec<T>` has the same type `T`, so each takes the same space and item `i` can be found instantly. What if you need a list of mixed things, say text messages and images? Use an **enum** (lesson 14): a `Vec<Message>` where each item is one variant. That keeps one type while allowing different shapes. Lesson 29 shows another way, trait objects.
+
+</En>
+<Bn>
+
+`Vec<T>`-এর প্রতিটা জিনিসের type একই, `T`, তাই প্রত্যেকে একই জায়গা নেয়, আর `i` নম্বর জিনিস মুহূর্তে খুঁজে পাওয়া যায়। মিশ্র জিনিসের list লাগলে, ধরুন লেখা বার্তা আর ছবি? একটা **enum** ব্যবহার করুন (lesson 14): একটা `Vec<Message>`, যার প্রতিটা জিনিস একটা variant। Type একটাই থাকে, আকার আলাদা হতে পারে। আরেকটা উপায়, trait object, দেখাবে lesson 29।
+
+</Bn>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Start with `vec![4, 8, 15, 16, 23, 42]`. Print the first item, the last item, the item at index 10 using `get`, and the length.
+
+</En>
+<Bn>
+
+`vec![4, 8, 15, 16, 23, 42]` দিয়ে শুরু করুন। প্রথম জিনিস, শেষ জিনিস, `get` দিয়ে index 10-এর জিনিস, আর length print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let v = vec![4, 8, 15, 16, 23, 42];
+    println!("{:?} {:?} {:?} {}", v.first(), v.last(), v.get(10), v.len());
+    // Some(4) Some(42) None 6
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Write `fn average(marks: &[f64]) -> Option<f64>` that returns `None` for an empty list. Then build a Vec of 5 marks, remove the lowest one (sort, then `remove(0)`), and print the average of the rest.
+
+</En>
+<Bn>
+
+`fn average(marks: &[f64]) -> Option<f64>` লিখুন, যা খালি list-এর জন্য `None` দেয়। তারপর ৫টা নম্বরের একটা Vec বানিয়ে সবচেয়ে কমটা সরান (sort করে `remove(0)`), আর বাকিগুলোর গড় print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn average(marks: &[f64]) -> Option<f64> {
+    if marks.is_empty() {
+        return None;
+    }
+    let mut sum = 0.0;
+    for m in marks {
+        sum += m;
+    }
+    Some(sum / marks.len() as f64)
+}
+
+fn main() {
+    let mut marks: Vec<f64> = vec![72.0, 55.0, 91.0, 80.0, 64.0];
+    marks.sort_by(|a, b| a.total_cmp(b));
+    let lowest = marks.remove(0);
+    println!("dropped {lowest}, average {:?}", average(&marks)); // dropped 55, average Some(76.75)
+    println!("{:?}", average(&[]));                               // None
+}
+```
+
+<En>
+
+Floats cannot use plain `sort()`, because `NaN` ("not a number") cannot be compared. `sort_by(|a, b| a.total_cmp(b))` gives a total order. `as f64` converts the length (a `usize`) into a float.
+
+</En>
+<Bn>
+
+Float-এ সাধারণ `sort()` চলে না, কারণ `NaN` ("not a number") তুলনা করা যায় না। `sort_by(|a, b| a.total_cmp(b))` একটা পূর্ণ ক্রম দেয়। `as f64` length-কে (একটা `usize`) float-এ রূপান্তর করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Given a `Vec<String>` of names, remove every name shorter than 4 letters with `retain`, then give every remaining name an `!` at the end using `for n in &mut names`. Print the result.
+
+</En>
+<Bn>
+
+নামের একটা `Vec<String>` দেওয়া আছে। `retain` দিয়ে ৪ অক্ষরের চেয়ে ছোট প্রতিটা নাম সরান, তারপর `for n in &mut names` দিয়ে বাকি প্রতিটা নামের শেষে একটা `!` দিন। ফল print করুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let mut names = vec![
+        String::from("Rina"),
+        String::from("Al"),
+        String::from("Karim"),
+        String::from("Joy"),
+    ];
+    names.retain(|n| n.len() >= 4);
+    for n in &mut names {
+        n.push('!');
+    }
+    println!("{:?}", names); // ["Rina!", "Karim!"]
+}
+```
+
+<En>
+
+Here `n.len()` counts bytes, which equals letters only for English text. Lesson 19 shows how to count letters in Bangla.
+
+</En>
+<Bn>
+
+এখানে `n.len()` byte গোনে, যা শুধু ইংরেজি লেখায় অক্ষরের সংখ্যার সমান। বাংলায় অক্ষর কীভাবে গুনবেন, দেখাবে lesson 19।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizGet}
+  options={['20', 'It panics', '50']}
+  answer={0}
+  why={{ en: 'get(1) is Some(&20). get(5) is None, so unwrap_or gives 0. .copied() turns Option<&i32> into Option<i32>.', bn: 'get(1) হলো Some(&20)। get(5) হলো None, তাই unwrap_or দেয় 0। .copied() Option<&i32>-কে Option<i32> বানায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizOps}
+  options={['[1, 2, 3] Some(5)', '[1, 2, 3, 5] None', '[3, 1, 2] Some(5)']}
+  answer={0}
+  why={{ en: 'After push: [3, 1, 2, 5]. After sort: [1, 2, 3, 5]. pop removes and returns the last: Some(5).', bn: 'push-এর পর: [3, 1, 2, 5]। sort-এর পর: [1, 2, 3, 5]। pop শেষেরটা সরিয়ে ফেরত দেয়: Some(5)।' }}
+/>
+
+<Quiz
+  q={{ en: 'You want to print every name in a Vec<String> and use the Vec afterwards. Which loop?', bn: 'একটা Vec<String>-এর প্রতিটা নাম print করে পরেও Vec-টা ব্যবহার করতে চান। কোন loop?' }}
+  options={['for n in names', 'for n in &names', 'for n in &mut names']}
+  answer={1}
+  why={{ en: 'A shared borrow is enough to read, and it leaves ownership with names. Without & the Vec would be moved into the loop.', bn: 'পড়ার জন্য shared borrow-ই যথেষ্ট, আর ownership থেকে যায় names-এর কাছে। & ছাড়া Vec move হয়ে loop-এ চলে যেত।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- `Vec<T>`: a growable list of one type; handle on the stack, items on the heap. It doubles its capacity when full.
+- Create with `vec![…]` or `Vec::new()`; add with `push`, `insert`, `extend`; remove with `pop`, `remove`, `retain`, `clear`.
+- `v[i]` panics when out of range; `v.get(i)` returns an `Option`.
+- Loop with `&v` (read), `&mut v` (change via `*x`), or `v` (consume).
+- Items are owned by the Vec: borrow them (`&v[i]`) or take them out with `pop`/`remove`, not by indexing.
+- Functions that read a list take `&[T]`.
+
+</En>
+<Bn>
+
+- `Vec<T>`: একই type-এর বাড়তে পারা list; হাতল stack-এ, জিনিস heap-এ। ভরে গেলে capacity দ্বিগুণ করে।
+- বানান `vec![…]` বা `Vec::new()` দিয়ে; যোগ করুন `push`, `insert`, `extend` দিয়ে; সরান `pop`, `remove`, `retain`, `clear` দিয়ে।
+- সীমার বাইরে `v[i]` panic করে; `v.get(i)` দেয় একটা `Option`।
+- Loop চালান `&v` (পড়া), `&mut v` (`*x` দিয়ে বদল), বা `v` (খেয়ে ফেলা) দিয়ে।
+- জিনিসগুলোর owner Vec: borrow করুন (`&v[i]`), বা `pop`/`remove` দিয়ে বের করুন, index দিয়ে নয়।
+- List পড়া function নেয় `&[T]`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** strings and UTF-8. You will finally see why "বাংলা" is 15 bytes but 5 letters, and how to work with Bangla text correctly.
+
+</En>
+<Bn>
+
+**পরের lesson:** string আর UTF-8। অবশেষে দেখবেন "বাংলা" কেন ১৫ byte কিন্তু ৫টা অক্ষর, আর বাংলা লেখা নিয়ে কীভাবে ঠিকঠাক কাজ করবেন।
+
+</Bn>

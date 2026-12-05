@@ -1,0 +1,479 @@
+---
+title: 'Closures: functions you can carry around'
+titleBn: 'Closure: সাথে নিয়ে ঘোরা যায় এমন function'
+summary: 'A closure is a small function without a name that you can store in a variable and pass to other functions, and it can use the variables around it. Learn the syntax, how closures capture by reference, by mutable reference or by move, the Fn, FnMut and FnOnce kinds, and how to pass and return closures.'
+summaryBn: 'Closure হলো নামহীন ছোট্ট একটা function, যা variable-এ রাখা যায় আর অন্য function-এ পাঠানো যায়, আর চারপাশের variable ব্যবহার করতে পারে। Syntax, closure কীভাবে reference, mutable reference বা move দিয়ে capture করে, Fn, FnMut আর FnOnce, আর closure কীভাবে পাঠাবেন ও ফেরত দেবেন, শিখবেন।'
+description: 'Rust closures explained for beginners in English and Bangla: |x| syntax, type inference, capturing the environment by reference, mutable reference and move, Fn, FnMut and FnOnce, passing closures with impl Fn, returning closures, and common uses like sort_by_key and retain, with animations, exercises and a quiz.'
+minutes: 35
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import StepFlow from '../../components/learn/StepFlow.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const captureCode = `fn main() {
+    let bonus = 5;
+    let add_bonus = |m: i32| m + bonus;
+    println!("{}", add_bonus(80));
+    let mut count = 0;
+    let mut tick = || count += 1;
+    tick();
+    tick();
+    println!("{count}");
+}`;
+
+export const moveCode = `fn make_greeter(name: String) -> impl Fn() {
+    move || println!("Hello, {name}!")
+}
+
+fn main() {
+    let g = make_greeter(String::from("Rina"));
+    g();
+    g();
+}`;
+
+export const quizCount = `fn main() {
+    let mut total = 0;
+    let mut add = |x: i32| total += x;
+    add(3);
+    add(4);
+    println!("{total}");
+}`;
+
+export const quizSort = `fn main() {
+    let mut words = vec!["pear", "fig", "banana"];
+    words.sort_by_key(|w| w.len());
+    println!("{:?}", words);
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **closure** is, and the `|args| body` syntax
+- How closures **capture** variables from where they are written
+- The three ways to capture: borrow, mutable borrow, and `move`
+- The three closure kinds: **`Fn`**, **`FnMut`**, **`FnOnce`**, and how Rust picks
+- How to **pass** a closure to a function (`impl Fn(i32) -> i32`) and **return** one
+- Where you will use closures every day: `sort_by_key`, `retain`, `unwrap_or_else`, and iterators
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Closure** কী, আর `|args| body` syntax
+- Closure যেখানে লেখা হয়, সেখানকার variable কীভাবে **capture** করে
+- Capture করার তিনটে উপায়: borrow, mutable borrow, আর `move`
+- Closure-এর তিনটে ধরন: **`Fn`**, **`FnMut`**, **`FnOnce`**, আর Rust কীভাবে বাছে
+- একটা function-এ closure কীভাবে **পাঠাবেন** (`impl Fn(i32) -> i32`) আর কীভাবে **ফেরত** দেবেন
+- রোজ কোথায় closure ব্যবহার করবেন: `sort_by_key`, `retain`, `unwrap_or_else`, আর iterator
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+You have already written closures without the name: `|e| e.to_string()` in lesson 17's `map_err`, `|x| x > 4` in lesson 18's `retain`, and `|a, b| a.total_cmp(b)` for sorting floats. They are the same functions you learned in lesson 5, just shorter, nameless, and able to see the variables around them. And capturing is ownership and borrowing (Part 3) one more time.
+
+</En>
+<Bn>
+
+নাম না জেনেই আপনি closure লিখেছেন: lesson 17-এর `map_err`-এ `|e| e.to_string()`, lesson 18-এর `retain`-এ `|x| x > 4`, আর float sort করতে `|a, b| a.total_cmp(b)`। এরা lesson 5-এ শেখা সেই function-ই, শুধু ছোট, নামহীন, আর চারপাশের variable দেখতে পায়। আর capture করা আবারও সেই ownership আর borrowing (Part 3)।
+
+</Bn>
+</Note>
+
+<H2 id="syntax" en="The syntax" bn="Syntax" />
+
+<En>
+
+Compare a function and a closure that do the same thing:
+
+```rust
+fn add_one_fn(x: i32) -> i32 { x + 1 }   // a function
+let add_one = |x: i32| -> i32 { x + 1 }; // a closure, fully written out
+let add_one = |x| x + 1;                 // the same closure, short form
+println!("{}", add_one(5));              // 6
+```
+
+The parameters go between **pipes** `| |`. Types are usually **inferred**, and if the body is one expression you can drop the `{ }`. A closure with no parameters is written `|| …`.
+
+</En>
+<Bn>
+
+একই কাজ করা একটা function আর একটা closure মিলিয়ে দেখুন:
+
+```rust
+fn add_one_fn(x: i32) -> i32 { x + 1 }   // একটা function
+let add_one = |x: i32| -> i32 { x + 1 }; // একটা closure, পুরোটা লেখা
+let add_one = |x| x + 1;                 // একই closure, ছোট রূপ
+println!("{}", add_one(5));              // 6
+```
+
+Parameter বসে দুটো **pipe** `| |`-এর মাঝে। Type সাধারণত **নিজে থেকে বোঝা যায়**, আর body একটা expression হলে `{ }` বাদ দিতে পারেন। Parameter ছাড়া closure লেখা হয় `|| …`।
+
+</Bn>
+
+<Note kind="mistake" title={{ en: 'One closure, one set of types', bn: 'একটা closure, এক সেট type' }}>
+<En>
+
+Inferred types are fixed by the **first** use. Call `let id = |x| x;` with `5`, then with a String, and you get `error[E0308]: mismatched types` with a note: "expected because the closure was earlier called with an argument of type `{integer}`". A closure is not generic; for that, write a generic function (lesson 27).
+
+</En>
+<Bn>
+
+নিজে থেকে বোঝা type ঠিক হয়ে যায় **প্রথম** ব্যবহারেই। `let id = |x| x;`-কে `5` দিয়ে, তারপর একটা String দিয়ে ডাকলে পাবেন `error[E0308]: mismatched types`, সাথে একটা note: "expected because the closure was earlier called with an argument of type `{integer}`"। Closure generic নয়; তার জন্য generic function লিখুন (lesson 27)।
+
+</Bn>
+</Note>
+
+<H2 id="capture" en="Capturing the environment" bn="চারপাশ capture করা" />
+
+<En>
+
+A normal `fn` cannot see the local variables of the function it is written in. A closure **can**. It *captures* them, and Rust picks the gentlest way that makes the body work:
+
+1. **By shared reference** (`&`), if the body only reads the variable.
+2. **By mutable reference** (`&mut`), if the body changes it. The closure itself must then be `let mut`, because calling it changes something.
+3. **By value** (moving it in), if the body needs to own it, or if you write **`move`** before the pipes.
+
+</En>
+<Bn>
+
+সাধারণ `fn` যে function-এর ভেতরে লেখা, তার local variable দেখতে পায় না। Closure **পায়**। সে এগুলো *capture* করে, আর body চালাতে যতটুকু লাগে, সেই সবচেয়ে কোমল উপায়টা Rust বেছে নেয়:
+
+1. **Shared reference দিয়ে** (`&`), body শুধু variable পড়লে।
+2. **Mutable reference দিয়ে** (`&mut`), body সেটা বদলালে। তখন closure-কেও `let mut` হতে হবে, কারণ ডাকলে কিছু বদলায়।
+3. **Value হিসেবে** (ভেতরে move করে), body-র ownership লাগলে, বা pipe-এর আগে **`move`** লিখলে।
+
+</Bn>
+
+<Note kind="analogy">
+<En>
+
+A closure is a **lunchbox packed at home**. When you pack it (write the closure), you decide what goes in: a *photo* of the fridge contents (a shared borrow: you can look, but the food stays home), a *key* to the fridge (a mutable borrow: you can change what's inside, but only you, while you hold the key), or the *food itself* (move: it goes with you, and home no longer has it).
+
+</En>
+<Bn>
+
+Closure হলো **বাসা থেকে গুছিয়ে নেওয়া টিফিন বাক্স**। গোছানোর সময় (closure লেখার সময়) ঠিক করেন ভেতরে কী যাবে: fridge-এর ভেতরের একটা *ছবি* (shared borrow: দেখতে পারেন, কিন্তু খাবার বাসাতেই থাকে), fridge-এর *চাবি* (mutable borrow: ভেতরের জিনিস বদলাতে পারেন, তবে চাবি হাতে থাকা পর্যন্ত শুধু আপনিই), নাকি *খাবারটাই* (move: আপনার সাথে চলে যায়, বাসায় আর থাকে না)।
+
+</Bn>
+</Note>
+
+<Figure caption={{ en: 'add_bonus borrows bonus to read it. tick borrows count mutably while it is in use.', bn: 'add_bonus পড়ার জন্য bonus borrow করে। tick ব্যবহারে থাকা পর্যন্ত count-কে mutable ভাবে borrow করে রাখে।' }} hint={{ en: 'Watch the arrows from the closures.', bn: 'Closure থেকে বের হওয়া তীরগুলো দেখুন।' }}>
+<CodeTrace
+  code={captureCode}
+  steps={[
+    { line: [2, 3], title: { en: 'Capture by &', bn: '& দিয়ে capture' }, note: { en: 'The closure only reads bonus, so it stores a shared reference to it.', bn: 'Closure শুধু bonus পড়ে, তাই তার একটা shared reference রেখে দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'bonus', type: 'i32', value: '5', state: 'borrowed' }, { name: 'add_bonus', type: 'closure', ref: 'bonus', state: 'new', tag: '&bonus' }] }] },
+    { line: 4, note: { en: 'Calling it runs the body with m = 80: 80 + 5.', bn: 'ডাকলে m = 80 নিয়ে body চলে: 80 + 5।' }, print: '85\n' },
+    { line: [5, 6], title: { en: 'Capture by &mut', bn: '&mut দিয়ে capture' }, tone: 'warn', note: { en: 'tick changes count, so it holds a mutable borrow. tick itself must be let mut.', bn: 'tick, count বদলায়, তাই একটা mutable borrow ধরে রাখে। tick-কেও let mut হতে হয়।' }, stack: [{ fn: 'main', vars: [{ name: 'bonus', type: 'i32', value: '5' }, { name: 'add_bonus', type: 'closure', value: '(not used again)', state: 'dropped' }, { name: 'count', type: 'i32', value: '0', mut: true, state: 'borrowed' }, { name: 'tick', type: 'closure', ref: 'count', mut: true, state: 'new', tag: '&mut count' }] }] },
+    { line: [7, 8], note: { en: 'Each call adds 1 through the borrow.', bn: 'প্রতিটা call borrow-এর মাধ্যমে 1 যোগ করে।' }, stack: [{ fn: 'main', vars: [{ name: 'bonus', type: 'i32', value: '5' }, { name: 'count', type: 'i32', value: '2', mut: true, state: 'changed' }, { name: 'tick', type: 'closure', ref: 'count', mut: true, tag: '&mut count' }] }] },
+    { line: 9, tone: 'ok', note: { en: 'tick is not used after line 8, so its borrow has ended and count can be read. Calling tick() again after this line would be error E0502.', bn: '৮ নম্বর লাইনের পর tick আর ব্যবহার হয় না, তাই তার borrow শেষ, আর count পড়া যায়। এই লাইনের পর আবার tick() ডাকলে হতো error E0502।' }, stack: [{ fn: 'main', vars: [{ name: 'bonus', type: 'i32', value: '5' }, { name: 'count', type: 'i32', value: '2', mut: true }] }], print: '2\n' },
+  ]}
+/>
+</Figure>
+
+<H2 id="move" en="move closures" bn="move closure" />
+
+<En>
+
+Sometimes a closure must **outlive** the place it was made: returned from a function, or sent to another thread (lesson 36). Then borrowing would dangle, so you write **`move`**: the closure takes ownership of what it uses.
+
+</En>
+<Bn>
+
+কখনো closure-কে যেখানে বানানো হয়েছে, তার চেয়ে **বেশি দিন বাঁচতে** হয়: function থেকে ফেরত গেলে, বা অন্য thread-এ পাঠালে (lesson 36)। তখন borrow করলে সেটা ঝুলে যেত, তাই লিখুন **`move`**: closure যা ব্যবহার করে, তার ownership নিয়ে নেয়।
+
+</Bn>
+
+<Figure caption={{ en: 'The returned closure owns name, so it stays valid after make_greeter ends.', bn: 'ফেরত আসা closure, name-এর owner, তাই make_greeter শেষ হওয়ার পরও বৈধ থাকে।' }}>
+<CodeTrace
+  code={moveCode}
+  steps={[
+    { line: [6, 1], note: { en: 'make_greeter owns name.', bn: 'make_greeter হলো name-এর owner।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'make_greeter', vars: [{ name: 'name', type: 'String', value: '"Rina"', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'new' }] },
+    { line: 2, title: 'move', tone: 'warn', note: { en: 'move puts name inside the closure. Without move, the closure would borrow name, which is dropped when make_greeter returns: the compiler would refuse.', bn: 'move, name-কে closure-এর ভেতরে ঢুকিয়ে দেয়। move না থাকলে closure, name-কে borrow করত, যা make_greeter ফেরত গেলেই drop হয়: compiler রাজি হতো না।' }, stack: [{ fn: 'main', vars: [] }, { fn: 'make_greeter', vars: [{ name: 'name', type: 'String', value: 'moved', state: 'moved' }, { name: '(closure)', type: 'impl Fn()', value: 'owns name', to: 'h1', state: 'new' }] }] },
+    { line: 6, note: { en: 'The closure, with name inside, is moved out into g.', bn: 'ভেতরে name-সহ closure-টা move হয়ে g-তে আসে।' }, stack: [{ fn: 'main', vars: [{ name: 'g', type: 'impl Fn()', value: 'owns name', to: 'h1', state: 'new' }] }] },
+    { line: [7, 8], tone: 'ok', note: { en: 'It only reads its own name, so it is an Fn and can be called many times.', bn: 'এটা শুধু নিজের name পড়ে, তাই এটা একটা Fn, আর বহুবার ডাকা যায়।' }, print: 'Hello, Rina!\nHello, Rina!\n' },
+    { line: 9, note: { en: 'g is dropped at the end of main, and the String inside it with it.', bn: 'main-এর শেষে g drop হয়, আর তার ভেতরের String-ও।' }, stack: [], heap: [{ id: 'h1', cells: ['R', 'i', 'n', 'a'], state: 'dropped' }] },
+  ]}
+/>
+</Figure>
+
+<H2 id="traits" en="Fn, FnMut and FnOnce" bn="Fn, FnMut আর FnOnce" />
+
+<En>
+
+What a closure does with its captures decides **how often it can be called**. Rust describes this with three traits (lesson 28 covers traits; here, think of them as labels):
+
+</En>
+<Bn>
+
+Closure তার capture করা জিনিস দিয়ে কী করে, তার ওপর নির্ভর করে **কতবার ডাকা যাবে**। Rust এটা বর্ণনা করে তিনটে trait দিয়ে (trait আসছে lesson 28-এ; এখানে এদের label হিসেবে ভাবুন):
+
+</Bn>
+
+<Figure caption={{ en: 'Every Fn is also an FnMut, and every FnMut is also an FnOnce.', bn: 'প্রতিটা Fn একটা FnMut-ও, আর প্রতিটা FnMut একটা FnOnce-ও।' }}>
+  <StepFlow steps={[
+    { title: 'Fn', sub: '|x| x + bonus', tone: 'ok', note: { en: 'Only reads its captures. Can be called any number of times, even at the same time from several places.', bn: 'Capture করা জিনিস শুধু পড়ে। যতবার খুশি ডাকা যায়, একসাথে কয়েক জায়গা থেকেও।' } },
+    { title: 'FnMut', sub: '|| count += 1', note: { en: 'Changes its captures. Can be called many times, but needs exclusive access (let mut).', bn: 'Capture করা জিনিস বদলায়। বহুবার ডাকা যায়, কিন্তু একচেটিয়া access লাগে (let mut)।' } },
+    { title: 'FnOnce', sub: 'move || s', tone: 'warn', note: { en: 'Gives away (moves out) something it captured. Can be called only once; a second call is error E0382: use of moved value.', bn: 'Capture করা কিছু দিয়ে দেয় (বাইরে move করে)। মাত্র একবার ডাকা যায়; দ্বিতীয়বার ডাকলে error E0382: use of moved value।' } },
+  ]} />
+</Figure>
+
+<En>
+
+You rarely write these labels on a closure; Rust infers them. You write them when a **function accepts** a closure, to say how it will call it:
+
+```rust
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 {
+    f(x)
+}
+
+fn twice(mut f: impl FnMut()) {
+    f();
+    f();
+}
+
+println!("{}", apply(|m| m + 5, 10)); // 15
+twice(|| println!("hi"));             // hi, hi
+```
+
+`impl Fn(i32) -> i32` reads "any closure that takes an `i32` and returns an `i32`, and can be called by shared reference". A function that calls its closure many times asks for `Fn` or `FnMut`; one that calls it once (like `unwrap_or_else`) asks for `FnOnce`, the most accepting.
+
+Returning a closure uses the same syntax: `fn make_adder(n: i32) -> impl Fn(i32) -> i32 { move |x| x + n }`.
+
+</En>
+<Bn>
+
+Closure-এর গায়ে এই label খুব কমই লেখেন; Rust নিজেই বুঝে নেয়। লেখেন তখন, যখন একটা **function closure নেয়**, সে কীভাবে ডাকবে তা বলতে:
+
+```rust
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 {
+    f(x)
+}
+
+fn twice(mut f: impl FnMut()) {
+    f();
+    f();
+}
+
+println!("{}", apply(|m| m + 5, 10)); // 15
+twice(|| println!("hi"));             // hi, hi
+```
+
+`impl Fn(i32) -> i32` পড়ুন "যেকোনো closure, যা একটা `i32` নিয়ে একটা `i32` দেয়, আর shared reference দিয়ে ডাকা যায়"। যে function তার closure বহুবার ডাকে, সে চায় `Fn` বা `FnMut`; যে একবার ডাকে (যেমন `unwrap_or_else`), সে চায় `FnOnce`, যা সবচেয়ে বেশি রকম নেয়।
+
+Closure ফেরত দিতেও একই syntax: `fn make_adder(n: i32) -> impl Fn(i32) -> i32 { move |x| x + n }`।
+
+</Bn>
+
+<H2 id="uses" en="Where you will use closures" bn="কোথায় closure ব্যবহার করবেন" />
+
+<En>
+
+Closures let you hand **a small piece of behaviour** to a general-purpose method:
+
+```rust
+people.sort_by_key(|p| p.age);           // sort by a field
+names.retain(|n| !n.is_empty());         // keep only some items
+let port = config.get("port").copied().unwrap_or_else(|| 8080); // compute a default lazily
+let total: i32 = marks.iter().map(|m| m * 2).sum();             // iterators: next lesson
+```
+
+The method knows *how* to sort, filter or loop; your closure says *what* to look at. That split is the heart of the next lesson.
+
+</En>
+<Bn>
+
+Closure দিয়ে একটা সাধারণ-কাজের method-এর হাতে **ছোট্ট এক টুকরো আচরণ** তুলে দেওয়া যায়:
+
+```rust
+people.sort_by_key(|p| p.age);           // একটা field ধরে sort
+names.retain(|n| !n.is_empty());         // শুধু কিছু জিনিস রাখা
+let port = config.get("port").copied().unwrap_or_else(|| 8080); // দরকার হলে তবেই default হিসাব
+let total: i32 = marks.iter().map(|m| m * 2).sum();             // iterator: পরের lesson
+```
+
+Method জানে *কীভাবে* sort, filter বা loop করতে হয়; আপনার closure বলে *কী* দেখতে হবে। এই ভাগাভাগিই পরের lesson-এর প্রাণ।
+
+</Bn>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Write closures `square`, `is_even` and `greet` (which takes a `&str` and prints a greeting), and call each one.
+
+</En>
+<Bn>
+
+`square`, `is_even` আর `greet` (যা একটা `&str` নিয়ে শুভেচ্ছা print করে) closure লিখুন, আর প্রত্যেকটা ডাকুন।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn main() {
+    let square = |x: i64| x * x;
+    let is_even = |x: i64| x % 2 == 0;
+    let greet = |name: &str| println!("Assalamu alaikum, {name}");
+    println!("{} {}", square(12), is_even(7)); // 144 false
+    greet("Karim");
+}
+```
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Sort this list of `(name, marks)` pairs **by marks, highest first**, using `sort_by_key` and `std::cmp::Reverse`, then print the top name. `let mut class = vec![("Rina", 81), ("Karim", 92), ("Joya", 77)];`
+
+</En>
+<Bn>
+
+`sort_by_key` আর `std::cmp::Reverse` দিয়ে `(name, marks)` জোড়ার এই list-টা **নম্বর অনুযায়ী, বেশি থেকে কম** সাজান, তারপর সবার ওপরের নাম print করুন। `let mut class = vec![("Rina", 81), ("Karim", 92), ("Joya", 77)];`
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+use std::cmp::Reverse;
+
+fn main() {
+    let mut class = vec![("Rina", 81), ("Karim", 92), ("Joya", 77)];
+    class.sort_by_key(|&(_, marks)| Reverse(marks));
+    println!("{:?}", class);           // [("Karim", 92), ("Rina", 81), ("Joya", 77)]
+    println!("top: {}", class[0].0);   // top: Karim
+}
+```
+
+<En>
+
+`|&(_, marks)|` is a pattern in the closure's parameter: it unpacks each pair and ignores the name.
+
+</En>
+<Bn>
+
+`|&(_, marks)|` হলো closure-এর parameter-এ একটা pattern: প্রতিটা জোড়া খুলে নেয় আর নামটা উপেক্ষা করে।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Write `fn make_counter() -> impl FnMut() -> u32` that returns a closure which returns 1, then 2, then 3… each time it is called. Hint: `let mut n = 0; move || { n += 1; n }`.
+
+</En>
+<Bn>
+
+`fn make_counter() -> impl FnMut() -> u32` লিখুন, যা এমন একটা closure ফেরত দেয়, যেটা প্রতিবার ডাকলে দেয় 1, তারপর 2, তারপর 3… Hint: `let mut n = 0; move || { n += 1; n }`।
+
+</Bn>
+<Reveal kind="solution">
+
+```rust
+fn make_counter() -> impl FnMut() -> u32 {
+    let mut n = 0;
+    move || {
+        n += 1;
+        n
+    }
+}
+
+fn main() {
+    let mut next = make_counter();
+    let mut other = make_counter();
+    println!("{} {} {}", next(), next(), next()); // 1 2 3
+    println!("{}", other());                      // 1: each counter has its own n
+}
+```
+
+<En>
+
+`move` puts its own `n` inside each closure, and the closure changes it, so it is `FnMut`. Two counters never share a count.
+
+</En>
+<Bn>
+
+`move` প্রতিটা closure-এর ভেতরে তার নিজের একটা `n` রেখে দেয়, আর closure সেটা বদলায়, তাই এটা `FnMut`। দুটো counter কখনো একই গণনা ভাগ করে না।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizCount}
+  options={['7', '0', 'It does not compile']}
+  answer={0}
+  why={{ en: 'add captures total by mutable reference and adds 3, then 4. Its borrow ends after the last call, so total can be printed.', bn: 'add, total-কে mutable reference দিয়ে capture করে 3, তারপর 4 যোগ করে। শেষ call-এর পর তার borrow শেষ, তাই total print করা যায়।' }}
+/>
+
+<Quiz
+  q={{ en: 'What does this print?', bn: 'এটা কী print করবে?' }}
+  code={quizSort}
+  options={['["fig", "pear", "banana"]', '["banana", "fig", "pear"]', '["pear", "fig", "banana"]']}
+  answer={0}
+  why={{ en: 'The closure gives each word\'s length as its sort key: 3, 4, 6.', bn: 'Closure প্রতিটা শব্দের দৈর্ঘ্যকে sort-এর key হিসেবে দেয়: 3, 4, 6।' }}
+/>
+
+<Quiz
+  q={{ en: 'Why do you need move when returning a closure that uses a local String?', bn: 'Local একটা String ব্যবহার করা closure ফেরত দিতে move কেন লাগে?' }}
+  options={[
+    { en: 'To make it faster', bn: 'দ্রুত করতে' },
+    { en: 'Otherwise it would borrow a String that is dropped when the function returns', bn: 'নইলে সে এমন একটা String borrow করত, যা function ফেরত গেলেই drop হয়' },
+    { en: 'Closures cannot read Strings without move', bn: 'move ছাড়া closure String পড়তে পারে না' },
+  ]}
+  answer={1}
+  why={{ en: 'move transfers ownership into the closure, so what it uses lives as long as the closure does. No dangling borrow.', bn: 'move ownership closure-এর ভেতরে দিয়ে দেয়, তাই সে যা ব্যবহার করে তা closure যতদিন বাঁচে ততদিন বাঁচে। ঝুলন্ত borrow নেই।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- A closure is an anonymous function: `|x| x + 1`. Types are inferred and fixed by first use.
+- Closures **capture** surrounding variables by `&`, by `&mut`, or by value; `move` forces by value.
+- **Fn** only reads (call any number of times), **FnMut** changes (needs `mut`), **FnOnce** gives something away (call once).
+- Accept closures with `impl Fn(…) -> …`; return them with `-> impl Fn(…)` and a `move` closure.
+- Closures plug behaviour into general methods: `sort_by_key`, `retain`, `unwrap_or_else`, `map`.
+
+</En>
+<Bn>
+
+- Closure হলো নামহীন function: `|x| x + 1`। Type নিজে থেকে বোঝা যায়, আর প্রথম ব্যবহারেই ঠিক হয়ে যায়।
+- Closure চারপাশের variable **capture** করে `&`, `&mut`, বা value দিয়ে; `move` value দিয়ে নিতে বাধ্য করে।
+- **Fn** শুধু পড়ে (যতবার খুশি ডাকা যায়), **FnMut** বদলায় (`mut` লাগে), **FnOnce** কিছু দিয়ে দেয় (একবার ডাকা যায়)।
+- Closure নিন `impl Fn(…) -> …` দিয়ে; ফেরত দিন `-> impl Fn(…)` আর একটা `move` closure দিয়ে।
+- Closure সাধারণ-কাজের method-এ আচরণ জুড়ে দেয়: `sort_by_key`, `retain`, `unwrap_or_else`, `map`।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** iterators. You will chain `map`, `filter`, `sum` and `collect` into short, fast pipelines that replace most hand-written loops.
+
+</En>
+<Bn>
+
+**পরের lesson:** iterator। `map`, `filter`, `sum` আর `collect` জুড়ে ছোট, দ্রুত pipeline বানাবেন, যা হাতে লেখা বেশিরভাগ loop-এর জায়গা নেবে।
+
+</Bn>
