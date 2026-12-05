@@ -1,0 +1,723 @@
+---
+title: 'Shared state: Mutex, Arc, Send and Sync'
+titleBn: 'Shared state: Mutex, Arc, Send আর Sync'
+summary: 'Sometimes threads really must change the same data. Learn how Rust stops data races at compile time, how a Mutex lets one thread at a time change shared data, the Arc<Mutex<T>> pattern, atomics for simple counters, deadlocks and how to avoid them, and the two marker traits, Send and Sync, that make "fearless concurrency" work.'
+summaryBn: 'কখনো thread-গুলোকে সত্যিই একই data বদলাতে হয়। Rust কীভাবে compile time-এ data race থামায়, একটা Mutex কীভাবে একবারে একটা thread-কে ভাগের data বদলাতে দেয়, Arc<Mutex<T>> ধরন, সাধারণ counter-এর জন্য atomic, deadlock আর তা এড়ানোর উপায়, আর দুটো marker trait, Send ও Sync, যা "fearless concurrency"-কে বাস্তব করে, সব শিখবেন।'
+description: 'Rust shared-state concurrency for beginners in English and Bangla: data races and error E0499, Mutex and MutexGuard, lock() and automatic unlock, Arc<Mutex<T>>, atomics like AtomicU32, deadlocks and lock ordering, poisoning, RwLock, Send and Sync explained, and a worker pool with a shared receiver, with animations, exercises and a quiz.'
+minutes: 40
+updated: '2026-12-05'
+---
+
+import En from '../../components/learn/En.astro';
+import Bn from '../../components/learn/Bn.astro';
+import Figure from '../../components/learn/Figure.astro';
+import DecisionTree from '../../components/learn/DecisionTree.astro';
+import H2 from '../../components/learn/rust/H2.astro';
+import Note from '../../components/learn/rust/Note.astro';
+import CodeTrace from '../../components/learn/rust/CodeTrace.astro';
+import Quiz from '../../components/learn/rust/Quiz.astro';
+import Exercise from '../../components/learn/rust/Exercise.astro';
+import Reveal from '../../components/learn/rust/Reveal.astro';
+
+export const counterCode = `use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let count = Arc::new(Mutex::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..3 {
+        let count = Arc::clone(&count);
+        handles.push(thread::spawn(move || {
+            let mut n = count.lock().unwrap();
+            *n += 1;
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("count = {}", *count.lock().unwrap());
+}`;
+
+export const raceFail = `use std::thread;
+
+fn main() {
+    let mut count = 0;
+    thread::scope(|s| {
+        s.spawn(|| count += 1);
+        s.spawn(|| count += 1);
+    });
+    println!("{count}");
+}`;
+
+<En>
+
+**What you will learn**
+
+- What a **data race** is, and how Rust refuses to compile one (error **E0499**)
+- **`Mutex<T>`**: `lock()`, the **`MutexGuard`**, and automatic unlocking
+- The **`Arc<Mutex<T>>`** pattern for data many threads change
+- **Atomics** (`AtomicU32`) for simple counters and flags
+- **Deadlocks**, poisoning, and `RwLock`
+- The marker traits **`Send`** and **`Sync`**, and a **worker pool** with a shared job queue
+
+</En>
+<Bn>
+
+**এই lesson-এ যা শিখবেন**
+
+- **Data race** কী, আর Rust কীভাবে তা compile করতে অস্বীকার করে (error **E0499**)
+- **`Mutex<T>`**: `lock()`, **`MutexGuard`**, আর আপনাআপনি unlock
+- অনেক thread বদলায় এমন data-র জন্য **`Arc<Mutex<T>>`** ধরন
+- সাধারণ counter আর flag-এর জন্য **atomic** (`AtomicU32`)
+- **Deadlock**, poisoning, আর `RwLock`
+- Marker trait **`Send`** আর **`Sync`**, আর ভাগের job queue-সহ একটা **worker pool**
+
+</Bn>
+
+<Note kind="connect">
+<En>
+
+This lesson is the thread-safe version of Part 9. `Rc<RefCell<T>>` (lessons 33 and 34) gave you "many owners, and changes" in one thread. Across threads the same idea is **`Arc<Mutex<T>>`**: `Arc` instead of `Rc`, `Mutex` instead of `RefCell`. And the `MutexGuard` unlocks itself using `Drop` (lesson 35).
+
+</En>
+<Bn>
+
+এই lesson হলো Part 9-এর thread-নিরাপদ version। `Rc<RefCell<T>>` (lesson 33 আর 34) এক thread-এ দিয়েছিল "অনেক মালিক, আর পরিবর্তন"। Thread জুড়ে একই ধারণা হলো **`Arc<Mutex<T>>`**: `Rc`-এর বদলে `Arc`, `RefCell`-এর বদলে `Mutex`। আর `MutexGuard` নিজেকে unlock করে `Drop` দিয়ে (lesson 35)।
+
+</Bn>
+</Note>
+
+<H2 id="race" en="Data races, and how Rust stops them" bn="Data race, আর Rust কীভাবে থামায়" />
+
+<En>
+
+A **data race** happens when two threads use the same memory at the same time, at least one of them writes, and nothing coordinates them. `count += 1` is really three steps: read, add, write. Two threads can both read 0, both add 1, and both write 1: one increase is lost. Such bugs appear randomly, maybe once in a million runs, and are among the hardest bugs in programming.
+
+In Rust, this program does not even compile:
+
+```text
+error[E0499]: cannot borrow `count` as mutable more than once at a time
+ --> src/main.rs:7:17
+  |
+6 |         s.spawn(|| count += 1);
+  |                 -- first mutable borrow occurs here
+7 |         s.spawn(|| count += 1);
+  |                 ^^ second mutable borrow occurs here
+```
+
+It is the **same rule** you learned in lesson 10: one writer at a time. Rust did not need a special rule for threads; the borrowing rules already forbid data races. To let several threads change one value, we need a tool that makes them **take turns**.
+
+</En>
+<Bn>
+
+**Data race** ঘটে যখন দুটো thread একই সময়ে একই memory ব্যবহার করে, অন্তত একজন লেখে, আর কিছুই তাদের সমন্বয় করে না। `count += 1` আসলে তিনটে ধাপ: পড়ো, যোগ করো, লেখো। দুটো thread দুজনেই 0 পড়তে পারে, দুজনেই 1 যোগ করে, আর দুজনেই 1 লেখে: একটা বৃদ্ধি হারিয়ে যায়। এমন bug এলোমেলোভাবে দেখা দেয়, হয়তো লাখে একবার, আর programming-এর সবচেয়ে কঠিন bug-গুলোর মধ্যে পড়ে।
+
+Rust-এ এই program compile-ই হয় না:
+
+```text
+error[E0499]: cannot borrow `count` as mutable more than once at a time
+ --> src/main.rs:7:17
+  |
+6 |         s.spawn(|| count += 1);
+  |                 -- first mutable borrow occurs here
+7 |         s.spawn(|| count += 1);
+  |                 ^^ second mutable borrow occurs here
+```
+
+এটা সেই **একই নিয়ম**, যা lesson 10-এ শিখেছেন: একবারে একজন লেখক। Thread-এর জন্য Rust-এর আলাদা কোনো নিয়ম লাগেনি; borrowing-এর নিয়ম আগে থেকেই data race নিষেধ করে। কয়েকটা thread-কে একটা value বদলাতে দিতে এমন একটা হাতিয়ার লাগবে, যা তাদের **পালা করে** কাজ করায়।
+
+</Bn>
+
+<H2 id="mutex" en="Mutex: one at a time" bn="Mutex: একবারে একজন" />
+
+<Note kind="analogy">
+<En>
+
+A `Mutex` ("mutual exclusion") is the **single key to the exam paper cupboard**. A teacher who wants to change the papers must first take the key (`lock()`). While one teacher has it, everyone else waits in line. When the teacher is done and walks away, the key goes back on its hook automatically (the guard is dropped), and the next teacher in line gets it.
+
+</En>
+<Bn>
+
+একটা `Mutex` ("mutual exclusion") হলো **পরীক্ষার খাতার আলমারির একমাত্র চাবি**। যে শিক্ষক খাতা বদলাতে চান, তাঁকে আগে চাবি নিতে হয় (`lock()`)। একজনের কাছে চাবি থাকলে বাকি সবাই লাইনে অপেক্ষা করেন। শিক্ষক কাজ শেষ করে চলে গেলে চাবি আপনাআপনি তার হুকে ফিরে যায় (guard drop হয়), আর লাইনের পরের শিক্ষক তা পান।
+
+</Bn>
+</Note>
+
+<En>
+
+`Mutex<T>` wraps the data itself, so you **cannot** touch the data without locking. `m.lock()` waits until the lock is free, then returns a `MutexGuard<T>`, which works like `&mut T` (it implements `Deref` and `DerefMut`). When the guard is dropped, the lock is released:
+
+```rust
+use std::sync::Mutex;
+
+fn main() {
+    let m = Mutex::new(vec![85, 72]);
+    {
+        let mut v = m.lock().unwrap();
+        v.push(40);
+    }
+    println!("{:?}", m.lock().unwrap());
+}
+```
+
+This prints `[85, 72, 40]`. The inner block makes the guard `v` drop early, which unlocks the mutex so the `println!` can lock it again. `lock()` returns a `Result`: it is `Err` only if another thread **panicked while holding the lock** (the mutex is "poisoned", because the data might be half-changed). `.unwrap()` is the usual choice.
+
+</En>
+<Bn>
+
+`Mutex<T>` data-টাকেই মুড়ে রাখে, তাই lock না করে data ছোঁয়া **যায় না**। `m.lock()` lock খালি না হওয়া পর্যন্ত অপেক্ষা করে, তারপর একটা `MutexGuard<T>` ফেরত দেয়, যা `&mut T`-এর মতো কাজ করে (এটা `Deref` আর `DerefMut` implement করে)। Guard drop হলে lock ছেড়ে দেওয়া হয়:
+
+```rust
+use std::sync::Mutex;
+
+fn main() {
+    let m = Mutex::new(vec![85, 72]);
+    {
+        let mut v = m.lock().unwrap();
+        v.push(40);
+    }
+    println!("{:?}", m.lock().unwrap());
+}
+```
+
+এটা print করে `[85, 72, 40]`। ভেতরের block guard `v`-কে আগে drop করায়, তাতে mutex unlock হয়, যাতে `println!` আবার lock করতে পারে। `lock()` একটা `Result` ফেরত দেয়: এটা `Err` শুধু যদি অন্য কোনো thread **lock ধরে রাখা অবস্থায় panic করে থাকে** (mutex তখন "poisoned", কারণ data হয়তো আধা-বদলানো)। `.unwrap()` সাধারণ পছন্দ।
+
+</Bn>
+
+<H2 id="arcmutex" en="Arc<Mutex<T>>: shared and changeable across threads" bn="Arc<Mutex<T>>: thread জুড়ে ভাগের আর বদলানো যায়" />
+
+<Figure caption={{ en: 'Three threads take turns adding 1 to one counter.', bn: 'তিনটে thread পালা করে একটা counter-এ 1 যোগ করে।' }} hint={{ en: 'Watch the lock cell: only one thread holds it at a time.', bn: 'lock ঘরটা খেয়াল করুন: একবারে শুধু একটা thread এটা ধরে।' }}>
+<CodeTrace
+  code={counterCode}
+  steps={[
+    { line: 5, title: 'Arc<Mutex<i32>>', note: { en: 'Arc lets many threads own the counter; Mutex lets them change it one at a time.', bn: 'Arc অনেক thread-কে counter-এর মালিক হতে দেয়; Mutex তাদের একবারে একজন করে বদলাতে দেয়।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 1', 'lock: free', '0'], state: 'new' }] },
+    { line: [7, 8, 9, 12, 13], title: { en: 'Three threads, three Arc clones', bn: 'তিনটে thread, তিনটে Arc clone' }, note: { en: 'Each thread gets its own Arc (moved in). Together with main, four owners.', bn: 'প্রতিটা thread পায় নিজের Arc (move করে)। main-সহ চারজন মালিক।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1' }, { name: 'handles', type: 'Vec<JoinHandle>', value: 'len 3', state: 'new' }] }, { fn: 'thread 1', vars: [{ name: 'count', type: 'Arc<…>', value: 'ptr', to: 'h1', state: 'new' }] }, { fn: 'thread 2', vars: [{ name: 'count', type: 'Arc<…>', value: 'ptr', to: 'h1', state: 'new' }] }, { fn: 'thread 3', vars: [{ name: 'count', type: 'Arc<…>', value: 'ptr', to: 'h1', state: 'new' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 4', 'lock: free', '0'], state: 'changed' }] },
+    { line: [10, 11], title: { en: 'Thread 2 gets the lock', bn: 'Thread 2 lock পায়' }, note: { en: 'Whichever thread arrives first locks the mutex. The others block inside lock() and wait. n is a MutexGuard: *n += 1 changes the value inside.', bn: 'যে thread আগে পৌঁছায়, সে mutex lock করে। বাকিরা lock()-এর ভেতরে আটকে অপেক্ষা করে। n হলো একটা MutexGuard: *n += 1 ভেতরের value বদলায়।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1' }] }, { fn: 'thread 1', vars: [{ name: 'count', type: 'Arc<…>', value: 'waiting…', to: 'h1' }] }, { fn: 'thread 2', vars: [{ name: 'n', type: 'MutexGuard<i32>', value: '&mut', to: 'h1', state: 'new' }] }, { fn: 'thread 3', vars: [{ name: 'count', type: 'Arc<…>', value: 'waiting…', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 4', 'lock: thread 2', '1'], state: 'changed' }] },
+    { line: 12, title: { en: 'Guard dropped: unlock', bn: 'Guard drop: unlock' }, tone: 'ok', note: { en: 'The closure ends, n is dropped, and MutexGuard\'s Drop releases the lock. Thread 2 ends and its Arc is dropped too. The next waiting thread gets its turn.', bn: 'Closure শেষ, n drop হয়, আর MutexGuard-এর Drop lock ছেড়ে দেয়। Thread 2 শেষ হয় আর তার Arc-ও drop হয়। অপেক্ষায় থাকা পরের thread তার পালা পায়।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1' }] }, { fn: 'thread 1', vars: [{ name: 'n', type: 'MutexGuard<i32>', value: '&mut', to: 'h1', state: 'new' }] }, { fn: 'thread 3', vars: [{ name: 'count', type: 'Arc<…>', value: 'waiting…', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 3', 'lock: thread 1', '2'], state: 'changed' }] },
+    { line: [14, 15, 16], title: 'join', note: { en: 'Thread 3 takes the last turn. main waits for all three.', bn: 'শেষ পালা নেয় thread 3। main তিনটের জন্যই অপেক্ষা করে।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 1', 'lock: free', '3'], state: 'changed' }] },
+    { line: 17, tone: 'ok', note: { en: 'No increase was lost: always 3, on every run, on every computer.', bn: 'কোনো বৃদ্ধি হারায়নি: সবসময় 3, প্রতিবার চালালে, প্রতিটা computer-এ।' }, stack: [{ fn: 'main', vars: [{ name: 'count', type: 'Arc<Mutex<i32>>', value: 'ptr', to: 'h1' }] }], heap: [{ id: 'h1', label: 'Arc + Mutex', cells: ['owners 1', 'lock: free', '3'] }], print: 'count = 3\n' },
+  ]}
+/>
+</Figure>
+
+<Note kind="tip">
+<En>
+
+Keep the lock **as short as possible**. Do slow work (calculations, printing, file reading) **before** taking the lock or **after** releasing it, and hold the guard only for the actual change. While one thread holds the lock, all others that need it are just waiting.
+
+</En>
+<Bn>
+
+Lock **যতটা সম্ভব ছোট** রাখুন। ধীর কাজ (হিসাব, print, file পড়া) lock নেওয়ার **আগে** বা ছেড়ে দেওয়ার **পরে** করুন, আর guard ধরে রাখুন শুধু আসল পরিবর্তনের জন্য। একটা thread lock ধরে থাকলে যাদের সেটা দরকার, বাকি সবাই শুধু অপেক্ষা করে।
+
+</Bn>
+</Note>
+
+<H2 id="atomics" en="Atomics: lock-free counters" bn="Atomic: lock ছাড়া counter" />
+
+<En>
+
+For a single number or flag, a whole mutex is more than you need. **Atomic** types (`AtomicU32`, `AtomicUsize`, `AtomicBool`…) do read-add-write as **one indivisible step** using special CPU instructions, so no update can be lost and no lock is needed:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let visits = Arc::new(AtomicU32::new(0));
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let v = Arc::clone(&visits);
+            thread::spawn(move || {
+                for _ in 0..1000 {
+                    v.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("{}", visits.load(Ordering::Relaxed));
+}
+```
+
+Four threads add 1 a thousand times each, and it prints exactly `4000`. The `Ordering` argument controls how this operation is ordered relative to other memory operations; `Relaxed` is right for a simple independent counter. For anything more subtle, prefer a `Mutex`: it is much harder to get wrong.
+
+</En>
+<Bn>
+
+একটা মাত্র সংখ্যা বা flag-এর জন্য পুরো একটা mutex দরকারের চেয়ে বেশি। **Atomic** type (`AtomicU32`, `AtomicUsize`, `AtomicBool`…) বিশেষ CPU instruction দিয়ে পড়া-যোগ-লেখা করে **একটাই অবিভাজ্য ধাপে**, তাই কোনো পরিবর্তন হারাতে পারে না আর lock লাগে না:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let visits = Arc::new(AtomicU32::new(0));
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let v = Arc::clone(&visits);
+            thread::spawn(move || {
+                for _ in 0..1000 {
+                    v.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("{}", visits.load(Ordering::Relaxed));
+}
+```
+
+চারটে thread প্রত্যেকে এক হাজার বার 1 যোগ করে, আর এটা print করে ঠিক `4000`। `Ordering` argument ঠিক করে এই কাজটা অন্য memory-কাজের তুলনায় কোন ক্রমে ঘটবে; সাধারণ স্বাধীন counter-এর জন্য `Relaxed` ঠিক। আরও সূক্ষ্ম কিছুর জন্য `Mutex` নিন: তাতে ভুল করা অনেক কঠিন।
+
+</Bn>
+
+<H2 id="deadlock" en="Deadlocks, poisoning and RwLock" bn="Deadlock, poisoning আর RwLock" />
+
+<En>
+
+Rust prevents data races, but not every concurrency bug. A **deadlock** happens when threads wait for each other forever. Classic case: thread A locks `marks` then wants `names`; thread B locks `names` then wants `marks`. Each holds what the other needs, and both wait forever. The program just freezes, with no error.
+
+How to avoid it:
+
+- **Always lock in the same order** everywhere (for example, always `marks` before `names`).
+- **Hold locks briefly**, and never call unknown code while holding one.
+- Prefer **one mutex around a struct** holding both fields over two separate mutexes.
+- Remember that a guard lives until the end of its block: `let g = m.lock().unwrap();` followed later by another `m.lock()` in the **same** thread deadlocks immediately.
+
+Two related tools:
+
+- **Poisoning**: if a thread panics while holding a lock, later `lock()` calls return `Err`, warning that the data may be half-updated.
+- **`RwLock<T>`**: like `Mutex`, but allows **many readers or one writer** (exactly the borrowing rule) via `read()` and `write()`. Useful when reads are much more common than writes.
+
+</En>
+<Bn>
+
+Rust data race আটকায়, কিন্তু concurrency-র প্রতিটা bug নয়। **Deadlock** ঘটে যখন thread-গুলো চিরকাল একে অপরের জন্য অপেক্ষা করে। চিরচেনা উদাহরণ: thread A `marks` lock করে তারপর `names` চায়; thread B `names` lock করে তারপর `marks` চায়। প্রত্যেকে ধরে আছে, যা অন্যজনের দরকার, আর দুজনেই চিরকাল অপেক্ষা করে। Program শুধু জমে যায়, কোনো error ছাড়াই।
+
+এড়ানোর উপায়:
+
+- **সব জায়গায় একই ক্রমে lock করুন** (যেমন, সবসময় `names`-এর আগে `marks`)।
+- **Lock অল্পক্ষণ ধরুন**, আর lock ধরে থাকা অবস্থায় অচেনা code ডাকবেন না।
+- দুটো আলাদা mutex-এর বদলে দুটো field রাখা **একটা struct-এর চারপাশে একটা mutex** নিন।
+- মনে রাখুন, guard তার block-এর শেষ পর্যন্ত বাঁচে: `let g = m.lock().unwrap();`-এর পরে **একই** thread-এ আরেকটা `m.lock()` সঙ্গে সঙ্গে deadlock করে।
+
+কাছাকাছি দুটো হাতিয়ার:
+
+- **Poisoning**: lock ধরে থাকা অবস্থায় কোনো thread panic করলে পরের `lock()` call `Err` ফেরত দেয়, সতর্ক করে যে data হয়তো আধা-বদলানো।
+- **`RwLock<T>`**: `Mutex`-এর মতো, তবে `read()` আর `write()` দিয়ে **অনেক পাঠক অথবা একজন লেখক** দেয় (হুবহু borrowing-এর নিয়ম)। যখন পড়া লেখার চেয়ে অনেক বেশি হয়, তখন কাজের।
+
+</Bn>
+
+<H2 id="sendsync" en="Send and Sync: how Rust knows" bn="Send আর Sync: Rust কীভাবে জানে" />
+
+<En>
+
+How did the compiler know that `Rc` must not go to another thread (lesson 33), but `Arc` may? Two **marker traits**: traits with no methods, only a promise.
+
+- **`Send`**: a value of this type may be **moved** to another thread.
+- **`Sync`**: a **shared reference** `&T` may be used from several threads at once.
+
+The compiler implements them **automatically**: a struct is `Send` if all its fields are `Send`, and the same for `Sync`. `thread::spawn` requires its closure to be `Send`, which is how errors like "`Rc<String>` cannot be sent between threads safely" appear. Putting a `RefCell` inside an `Arc` fails for the other trait: "`RefCell<i32>` cannot be shared between threads safely … the trait `Sync` is not implemented".
+
+| Type | Send | Sync | Why |
+|---|---|---|---|
+| `i32`, `String`, `Vec<T>` | yes | yes | plain owned data |
+| `Rc<T>` | no | no | its counter is not atomic |
+| `RefCell<T>` | yes | no | its borrow counter is not atomic |
+| `Arc<T>` | if `T: Send + Sync` | if `T: Send + Sync` | atomic counter |
+| `Mutex<T>` | if `T: Send` | if `T: Send` | the lock makes sharing safe |
+
+This is what "fearless concurrency" means: you do not have to remember these rules, because the compiler checks every value that crosses a thread boundary.
+
+</En>
+<Bn>
+
+Compiler কীভাবে জানল যে `Rc` অন্য thread-এ যাওয়া চলবে না (lesson 33), কিন্তু `Arc` যেতে পারে? দুটো **marker trait**: method ছাড়া trait, শুধু একটা প্রতিশ্রুতি।
+
+- **`Send`**: এই type-এর value অন্য thread-এ **move** করা যায়।
+- **`Sync`**: একটা **ভাগের reference** `&T` একসাথে কয়েকটা thread থেকে ব্যবহার করা যায়।
+
+Compiler এগুলো **আপনাআপনি** implement করে: একটা struct `Send` হয়, যদি তার সব field `Send` হয়, আর `Sync`-এর জন্যও একই। `thread::spawn`-এর closure-কে `Send` হতে হয়, আর এভাবেই "`Rc<String>` cannot be sent between threads safely"-এর মতো error আসে। `Arc`-এর ভেতরে `RefCell` রাখলে অন্য trait-টার জন্য ব্যর্থ হয়: "`RefCell<i32>` cannot be shared between threads safely … the trait `Sync` is not implemented"।
+
+| Type | Send | Sync | কেন |
+|---|---|---|---|
+| `i32`, `String`, `Vec<T>` | হ্যাঁ | হ্যাঁ | সাধারণ নিজস্ব data |
+| `Rc<T>` | না | না | এর counter atomic নয় |
+| `RefCell<T>` | হ্যাঁ | না | এর borrow counter atomic নয় |
+| `Arc<T>` | `T: Send + Sync` হলে | `T: Send + Sync` হলে | atomic counter |
+| `Mutex<T>` | `T: Send` হলে | `T: Send` হলে | lock ভাগাভাগি নিরাপদ করে |
+
+"Fearless concurrency" মানে এটাই: এই নিয়মগুলো আপনাকে মনে রাখতে হয় না, কারণ thread-এর সীমানা পার হওয়া প্রতিটা value compiler যাচাই করে।
+
+</Bn>
+
+<Figure caption={{ en: 'Choosing a tool for data that several threads use.', bn: 'কয়েকটা thread ব্যবহার করে এমন data-র জন্য হাতিয়ার বাছাই।' }}>
+  <DecisionTree start="change" nodes={{
+    change: { q: { en: 'Do the threads need to change the shared data?', bn: 'Thread-গুলোর কি ভাগের data বদলাতে হবে?' }, yes: 'pass', no: 'read' },
+    read: { answer: { en: 'Arc<T> (or thread::scope with plain borrows)', bn: 'Arc<T> (বা সাধারণ ধারসহ thread::scope)' }, detail: { en: 'Read-only sharing needs no lock at all.', bn: 'শুধু-পড়া ভাগাভাগিতে কোনো lock-ই লাগে না।' }, tone: 'ok' },
+    pass: { q: { en: 'Could each thread just send its results instead of changing shared data?', bn: 'ভাগের data না বদলে প্রতিটা thread কি শুধু তার ফল পাঠাতে পারে?' }, yes: 'chan', no: 'simple' },
+    chan: { answer: { en: 'Channels (lesson 37)', bn: 'Channel (lesson 37)' }, detail: { en: 'Often the simplest: no locks, no deadlocks.', bn: 'প্রায়ই সবচেয়ে সহজ: lock নেই, deadlock নেই।' }, tone: 'ok' },
+    simple: { q: { en: 'Is it a single number or flag?', bn: 'এটা কি একটা মাত্র সংখ্যা বা flag?' }, yes: 'atomic', no: 'mutex' },
+    atomic: { answer: { en: 'Arc<AtomicU32> / AtomicBool', bn: 'Arc<AtomicU32> / AtomicBool' }, detail: { en: 'Lock-free and fast.', bn: 'Lock ছাড়া আর দ্রুত।' }, tone: 'ok' },
+    mutex: { answer: { en: 'Arc<Mutex<T>> (or Arc<RwLock<T>> if mostly read)', bn: 'Arc<Mutex<T>> (বা বেশিরভাগ পড়া হলে Arc<RwLock<T>>)' }, detail: { en: 'Keep each lock short, and lock in a fixed order.', bn: 'প্রতিটা lock ছোট রাখুন, আর নির্দিষ্ট ক্রমে lock করুন।' }, tone: 'ok' },
+  }} />
+</Figure>
+
+<H2 id="mistakes" en="Common mistakes" bn="সাধারণ ভুল" />
+
+<Note kind="mistake">
+<En>
+
+- **Holding a guard too long.** `let g = m.lock().unwrap();` keeps the lock until the end of the block. Put it in a small block, or call `drop(g)` when done.
+- **Locking twice in one thread.** A second `lock()` on the same mutex while the first guard is alive waits forever.
+- **Locking two mutexes in different orders in different threads.** Classic deadlock.
+- **Using `Rc` or `RefCell` across threads.** The compiler stops you (`Send`/`Sync`); switch to `Arc` and `Mutex`.
+- **Reaching for a mutex first.** Channels or plain `join` results are often simpler and cannot deadlock.
+
+</En>
+<Bn>
+
+- **Guard বেশিক্ষণ ধরে রাখা।** `let g = m.lock().unwrap();` block-এর শেষ পর্যন্ত lock রাখে। ছোট একটা block-এ রাখুন, বা কাজ শেষে `drop(g)` ডাকুন।
+- **এক thread-এ দুবার lock।** প্রথম guard জীবিত থাকতে একই mutex-এ দ্বিতীয় `lock()` চিরকাল অপেক্ষা করে।
+- **আলাদা thread-এ দুটো mutex আলাদা ক্রমে lock করা।** চিরচেনা deadlock।
+- **Thread জুড়ে `Rc` বা `RefCell` ব্যবহার।** Compiler থামায় (`Send`/`Sync`); `Arc` আর `Mutex`-এ বদলান।
+- **আগেই mutex ধরা।** Channel বা `join`-এর সাধারণ ফল প্রায়ই আরও সহজ, আর deadlock করতে পারে না।
+
+</Bn>
+</Note>
+
+<H2 id="practice" en="Practice" bn="অনুশীলন" />
+
+<Exercise n={1} level="warm-up">
+<En>
+
+Explain in your own words why this program does not compile, and which rule from lesson 10 it breaks. Then fix it with an `AtomicU32` so it prints `2`.
+
+```rust
+use std::thread;
+
+fn main() {
+    let mut count = 0;
+    thread::scope(|s| {
+        s.spawn(|| count += 1);
+        s.spawn(|| count += 1); // error: E0499
+    });
+    println!("{count}");
+}
+```
+
+</En>
+<Bn>
+
+নিজের ভাষায় ব্যাখ্যা করুন এই program কেন compile হয় না, আর lesson 10-এর কোন নিয়ম ভাঙে। তারপর একটা `AtomicU32` দিয়ে ঠিক করুন, যাতে print করে `2`।
+
+```rust
+use std::thread;
+
+fn main() {
+    let mut count = 0;
+    thread::scope(|s| {
+        s.spawn(|| count += 1);
+        s.spawn(|| count += 1); // error: E0499
+    });
+    println!("{count}");
+}
+```
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+Both closures need `&mut count` at the same time: two writers, which breaks "one writer at a time". That would be a data race. An atomic can be changed through a **shared** reference, so both threads may borrow it:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+
+fn main() {
+    let count = AtomicU32::new(0);
+    thread::scope(|s| {
+        s.spawn(|| count.fetch_add(1, Ordering::Relaxed));
+        s.spawn(|| count.fetch_add(1, Ordering::Relaxed));
+    });
+    println!("{}", count.load(Ordering::Relaxed));
+}
+```
+
+No `Arc` is needed here: scoped threads may borrow, and `AtomicU32` is `Sync`.
+
+</En>
+<Bn>
+
+দুটো closure-এরই একই সময়ে `&mut count` লাগে: দুজন লেখক, যা "একবারে একজন লেখক" ভাঙে। এটা হতো একটা data race। Atomic **ভাগের** reference দিয়েই বদলানো যায়, তাই দুটো thread-ই এটা ধার করতে পারে:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+
+fn main() {
+    let count = AtomicU32::new(0);
+    thread::scope(|s| {
+        s.spawn(|| count.fetch_add(1, Ordering::Relaxed));
+        s.spawn(|| count.fetch_add(1, Ordering::Relaxed));
+    });
+    println!("{}", count.load(Ordering::Relaxed));
+}
+```
+
+এখানে `Arc` লাগে না: scoped thread ধার করতে পারে, আর `AtomicU32` হলো `Sync`।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={2} level="practice">
+<En>
+
+Three threads each grade one mark (85, 20, 64) as `"pass"` (33 or more) or `"fail"`, and push a line like `"85: pass"` into one shared `Arc<Mutex<Vec<String>>>`. After joining, sort and print the list: `["20: fail", "64: pass", "85: pass"]`.
+
+</En>
+<Bn>
+
+তিনটে thread প্রত্যেকে একটা নম্বর (85, 20, 64) grade করে `"pass"` (33 বা তার বেশি) বা `"fail"` হিসেবে, আর `"85: pass"`-এর মতো একটা লাইন একটা ভাগের `Arc<Mutex<Vec<String>>>`-এ push করে। Join করার পরে তালিকাটা সাজিয়ে print করুন: `["20: fail", "64: pass", "85: pass"]`।
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::new();
+    for m in [85, 20, 64] {
+        let results = Arc::clone(&results);
+        handles.push(thread::spawn(move || {
+            let grade = if m >= 33 { "pass" } else { "fail" };
+            results.lock().unwrap().push(format!("{m}: {grade}"));
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    let mut list = results.lock().unwrap().clone();
+    list.sort();
+    println!("{list:?}");
+}
+```
+
+The grading happens **outside** the lock; the lock is held only for the single `push` (the guard is a temporary, dropped at the end of that line). The threads finish in any order, so we sort at the end. (A channel would work just as well here; try both.)
+
+</En>
+<Bn>
+
+```rust
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let mut handles = Vec::new();
+    for m in [85, 20, 64] {
+        let results = Arc::clone(&results);
+        handles.push(thread::spawn(move || {
+            let grade = if m >= 33 { "pass" } else { "fail" };
+            results.lock().unwrap().push(format!("{m}: {grade}"));
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    let mut list = results.lock().unwrap().clone();
+    list.sort();
+    println!("{list:?}");
+}
+```
+
+Grade দেওয়া হয় lock-এর **বাইরে**; lock ধরা থাকে শুধু একটা `push`-এর জন্য (guard একটা সাময়িক value, ওই লাইনের শেষে drop হয়)। Thread-গুলো যেকোনো ক্রমে শেষ হয়, তাই শেষে সাজাই। (এখানে channel-ও সমান ভালো কাজ করত; দুটোই চেষ্টা করুন।)
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<Exercise n={3} level="challenge">
+<En>
+
+Build a small **worker pool**: three worker threads share **one** job receiver, wrapped as `Arc<Mutex<Receiver<u32>>>`. Each worker loops: lock, `recv()` one job, unlock, compute `n * n`, and send `(worker_id, result)` on a results channel. `main` sends the jobs 1 to 6, closes the job channel, and prints `6 jobs done, sum of squares = 91`. Why must the lock be released **before** computing?
+
+</En>
+<Bn>
+
+ছোট একটা **worker pool** বানান: তিনটে worker thread **একটা** job receiver ভাগ করে, `Arc<Mutex<Receiver<u32>>>` হিসেবে মোড়া। প্রতিটা worker loop করে: lock, একটা job `recv()`, unlock, `n * n` হিসাব, আর একটা results channel-এ `(worker_id, result)` পাঠায়। `main` 1 থেকে 6 job পাঠায়, job channel বন্ধ করে, আর print করে `6 jobs done, sum of squares = 91`। হিসাবের **আগে** lock ছেড়ে দিতে হবে কেন?
+
+</Bn>
+<Reveal kind="solution">
+<En>
+
+```rust
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let (job_tx, job_rx) = mpsc::channel::<u32>();
+    let job_rx = Arc::new(Mutex::new(job_rx));
+    let (done_tx, done_rx) = mpsc::channel();
+
+    for id in 1..=3 {
+        let job_rx = Arc::clone(&job_rx);
+        let done_tx = done_tx.clone();
+        thread::spawn(move || {
+            loop {
+                let job = job_rx.lock().unwrap().recv();
+                match job {
+                    Ok(n) => done_tx.send((id, n * n)).unwrap(),
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    drop(done_tx);
+
+    for n in 1..=6 {
+        job_tx.send(n).unwrap();
+    }
+    drop(job_tx);
+
+    let results: Vec<(u32, u32)> = done_rx.iter().collect();
+    let total: u32 = results.iter().map(|(_, sq)| sq).sum();
+    println!("{} jobs done, sum of squares = {total}", results.len());
+}
+```
+
+`let job = job_rx.lock().unwrap().recv();` takes the lock, receives one job, and **drops the guard at the end of that statement**. If the lock were held during the work, only one worker could ever be busy, and the pool would be no faster than one thread. When the job channel closes, `recv()` returns `Err`, each worker breaks out of its loop, their `done_tx` clones drop, and `main`'s `collect` finishes. Which worker did which job changes from run to run; the total is always 91.
+
+</En>
+<Bn>
+
+```rust
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+fn main() {
+    let (job_tx, job_rx) = mpsc::channel::<u32>();
+    let job_rx = Arc::new(Mutex::new(job_rx));
+    let (done_tx, done_rx) = mpsc::channel();
+
+    for id in 1..=3 {
+        let job_rx = Arc::clone(&job_rx);
+        let done_tx = done_tx.clone();
+        thread::spawn(move || {
+            loop {
+                let job = job_rx.lock().unwrap().recv();
+                match job {
+                    Ok(n) => done_tx.send((id, n * n)).unwrap(),
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    drop(done_tx);
+
+    for n in 1..=6 {
+        job_tx.send(n).unwrap();
+    }
+    drop(job_tx);
+
+    let results: Vec<(u32, u32)> = done_rx.iter().collect();
+    let total: u32 = results.iter().map(|(_, sq)| sq).sum();
+    println!("{} jobs done, sum of squares = {total}", results.len());
+}
+```
+
+`let job = job_rx.lock().unwrap().recv();` lock নেয়, একটা job পায়, আর **ওই statement-এর শেষে guard drop করে**। কাজের সময় lock ধরা থাকলে একবারে শুধু একজন worker ব্যস্ত থাকতে পারত, আর pool একটা thread-এর চেয়ে দ্রুত হতো না। Job channel বন্ধ হলে `recv()` `Err` ফেরত দেয়, প্রতিটা worker তার loop থেকে বেরিয়ে যায়, তাদের `done_tx` clone drop হয়, আর `main`-এর `collect` শেষ হয়। কোন worker কোন job করল, তা প্রতিবার বদলায়; মোট সবসময় 91।
+
+</Bn>
+</Reveal>
+</Exercise>
+
+<H2 id="quiz" en="Quick quiz" bn="ছোট্ট quiz" />
+
+<Quiz
+  q={{ en: 'Why does this fail to compile?', bn: 'এটা compile হয় না কেন?' }}
+  code={raceFail}
+  options={[
+    { en: 'Two threads would mutably borrow count at the same time: a data race', bn: 'দুটো thread একই সময়ে count mutable ধার করত: একটা data race' },
+    { en: 'Scoped threads cannot change anything', bn: 'Scoped thread কিছুই বদলাতে পারে না' },
+    { en: 'count must be an i64', bn: 'count-কে i64 হতে হবে' },
+  ]}
+  answer={0}
+  why={{ en: 'Error E0499: cannot borrow `count` as mutable more than once at a time. The ordinary borrowing rules already forbid data races.', bn: 'Error E0499: cannot borrow `count` as mutable more than once at a time। সাধারণ borrowing-এর নিয়মই data race নিষেধ করে।' }}
+/>
+
+<Quiz
+  q={{ en: 'When is a Mutex unlocked?', bn: 'একটা Mutex কখন unlock হয়?' }}
+  options={[
+    { en: 'When the MutexGuard returned by lock() is dropped', bn: 'lock()-এর ফেরত দেওয়া MutexGuard যখন drop হয়' },
+    { en: 'When you call m.unlock()', bn: 'যখন m.unlock() ডাকেন' },
+    { en: 'At the end of the program', bn: 'Program-এর শেষে' },
+  ]}
+  answer={0}
+  why={{ en: 'The guard\'s Drop releases the lock (lesson 35). There is no unlock method, so you cannot forget it.', bn: 'Guard-এর Drop lock ছেড়ে দেয় (lesson 35)। কোনো unlock method নেই, তাই ভুলে যাওয়ার উপায় নেই।' }}
+/>
+
+<Quiz
+  q={{ en: 'Which combination lets many threads change one shared Vec?', bn: 'কোন জুটি অনেক thread-কে একটা ভাগের Vec বদলাতে দেয়?' }}
+  options={[
+    { en: 'Arc<Mutex<Vec<T>>>', bn: 'Arc<Mutex<Vec<T>>>' },
+    { en: 'Rc<RefCell<Vec<T>>>', bn: 'Rc<RefCell<Vec<T>>>' },
+    { en: 'Arc<RefCell<Vec<T>>>', bn: 'Arc<RefCell<Vec<T>>>' },
+  ]}
+  answer={0}
+  why={{ en: 'Rc is not Send, and RefCell is not Sync, so the compiler rejects the other two. Arc + Mutex is the thread-safe pair.', bn: 'Rc Send নয়, আর RefCell Sync নয়, তাই compiler বাকি দুটো বাতিল করে। Arc + Mutex হলো thread-নিরাপদ জুটি।' }}
+/>
+
+<H2 id="takeaways" en="Takeaways" bn="মূল কথা" />
+
+<Note kind="remember">
+<En>
+
+- Data races are compile errors in Rust: the "one writer" rule applies across threads.
+- `Mutex<T>` guards its data; `lock()` gives a `MutexGuard` that unlocks when dropped. Keep locks short.
+- `Arc<Mutex<T>>` = many threads, one changeable value (the thread-safe `Rc<RefCell<T>>`).
+- Atomics (`fetch_add`, `load`) handle single numbers and flags without locks.
+- Rust does not prevent deadlocks: lock in a fixed order, never lock twice in one thread.
+- `Send` (may move to another thread) and `Sync` (may be shared by reference) are checked automatically for every value crossing threads.
+
+**Part 10 complete.** You can now split work across threads, pass messages, and share state safely.
+
+</En>
+<Bn>
+
+- Rust-এ data race হলো compile error: "একজন লেখক" নিয়ম thread জুড়েও খাটে।
+- `Mutex<T>` তার data পাহারা দেয়; `lock()` দেয় একটা `MutexGuard`, যা drop হলে unlock করে। Lock ছোট রাখুন।
+- `Arc<Mutex<T>>` = অনেক thread, একটা বদলানো যায় এমন value (thread-নিরাপদ `Rc<RefCell<T>>`)।
+- Atomic (`fetch_add`, `load`) lock ছাড়াই একটা সংখ্যা আর flag সামলায়।
+- Rust deadlock আটকায় না: নির্দিষ্ট ক্রমে lock করুন, এক thread-এ কখনো দুবার lock নয়।
+- `Send` (অন্য thread-এ move করা যায়) আর `Sync` (reference দিয়ে ভাগ করা যায়) thread পার হওয়া প্রতিটা value-র জন্য আপনাআপনি যাচাই হয়।
+
+**Part 10 শেষ।** এখন আপনি thread জুড়ে কাজ ভাগ করতে, বার্তা পাঠাতে আর নিরাপদে state ভাগ করতে পারেন।
+
+</Bn>
+</Note>
+
+<En>
+
+**Next:** Part 11, async Rust. Threads are great for heavy calculations, but what about a server waiting on ten thousand slow network connections at once? Ten thousand threads would be too many. Async solves this with **tasks**.
+
+</En>
+<Bn>
+
+**পরের lesson:** Part 11, async Rust। ভারী হিসাবের জন্য thread দারুণ, কিন্তু একটা server যদি একসাথে দশ হাজার ধীর network connection-এর জন্য অপেক্ষা করে? দশ হাজার thread অনেক বেশি। Async এর সমাধান করে **task** দিয়ে।
+
+</Bn>
